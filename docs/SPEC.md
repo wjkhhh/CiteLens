@@ -1,0 +1,307 @@
+﻿# 产品 / 框架需求说明
+
+本文档定义本项目的产品范围、架构边界与分层演进目标。后续开发与验收以本文档为准；暂不落地的优化项统一记录在 `docs/OPTIMIZATION_BACKLOG.md`。
+
+## 1. 背景
+
+本项目是一个基于 Python 的模块化 RAG MCP Server，结合多阶段检索增强生成（RAG, Retrieval-Augmented Generation）与模型上下文协议（MCP, Model Context Protocol），目标是搭建一个可扩展、高可观测、易迭代的智能问答与知识检索框架。
+
+项目定位为本地优先、可观测、可复现的知识库检索服务与调试工作台。系统同时提供标准 MCP 接口，可接入 GitHub Copilot、Claude Desktop、Cursor 等 MCP Client，使用户既可通过 Web 工作台溯源调试，也可直接在已有 AI 助手中查询私有知识库。
+
+## 2. 项目目标
+
+- 提供符合 MCP 标准的本地知识检索 Server，通过 Stdio 与 MCP Client 通信。
+- 实现从文档摄取、解析、切分、索引到查询、检索、重排和引用返回的完整 RAG 主链路。
+- 采用可插拔架构，支持替换 LLM、Embedding、Splitter、VectorStore、Reranker、Evaluator 等组件。
+- MVP 默认支持 PDF 文档摄取，并将 PDF 解析为规范化 Markdown 文本，便于高质量切分和检索。
+- MVP 默认实现混合检索：Dense Embedding + Sparse BM25 + RRF 融合，可选接入 Rerank。
+- MVP 必须返回可追溯 citations，并具备低置信拒答机制。
+- MVP 必须记录最小 Query/Ingestion Trace，方便定位检索和摄取问题。
+- Dashboard、Ragas/DeepEval、多格式文档、多模态增强作为分阶段扩展，不阻塞 MVP 闭环。
+- 保持本地优先、易部署、可观测、可扩展的工程形态。
+
+## 3. MVP 范围与分层交付
+
+### 3.1 MVP 必做
+
+MVP 目标是形成一个小而完整的 RAG + MCP 闭环：
+
+- Python 工程骨架：`pyproject.toml`、`src/`、`tests/`、配置加载、基础导入测试。
+- PDF 摄取：MarkItDown first，将 PDF 转为 canonical Markdown；失败时给出明确错误，不静默吞掉。
+- Chunking：基于 Markdown 的递归切分，保留 source、page、chunk_index、offset 等定位信息。
+- 本地索引：Chroma 负责 dense vector，BM25 负责 sparse index，SQLite 负责摄取历史。
+- 查询链路：`scripts/query.py` 可返回 Top-K chunks、scores、citations。
+- MCP Tool：`query_knowledge_hub(query, top_k?, collection?)` 可通过 Stdio 调用，并返回 Markdown + structured citations。
+- 拒答机制：当检索结果低于阈值或没有 citations 时，返回明确的 no-answer 响应。
+- 最小可观测性：写入 JSONL trace，记录 ingestion/query 的关键阶段和耗时。
+- 自动化验证：`scripts/verify.ps1` 可运行 Python lint/test/e2e，未配置项必须明确 `SKIP`。
+
+### 3.2 M1 强化
+
+M1 用于把 MVP 做稳：
+
+- PDF 解析 fallback：在 MarkItDown 质量不足或失败时，接入 PyMuPDF、pdfplumber 或 OCR。
+- `DocumentManager` / `IndexManifest`：协调 Chroma、BM25、SQLite、图片文件的一致性删除、重建和修复。
+- MCP 协议测试：以子进程启动 server，验证 stdout 只包含合法 JSON-RPC 消息。
+- 轻量评估：先实现 hit@k、MRR、citation coverage、no-answer accuracy。
+
+### 3.3 M2 扩展
+
+M2 用于增强可视化、评估和检索质量：
+
+- Streamlit Dashboard：系统总览、数据浏览、摄取管理、Query Trace、Ingestion Trace、评估面板。
+- Rerank provider：Cross-Encoder、LLM Rerank，并带超时和 fallback。
+- Ragas / DeepEval：作为 optional extras 接入，不作为默认必装依赖。
+- Image Caption：保留独立字段和 metadata，再按配置决定是否拼接进检索文本。
+
+### 3.4 M3 未来方向
+
+- DOCX、PPTX、XLSX、HTML、代码仓库等多格式摄取。
+- 云端部署、多租户、权限控制、团队共享。
+- Agentic RAG：暴露更细粒度 tools，如 list_directory、preview_document、verify_fact、self_check。
+
+## 4. 非目标
+
+当前阶段暂不追求以下能力：
+
+- MVP 不建设独立 Chat UI，优先通过 MCP Client 使用。
+- MVP 不支持分布式部署、多租户、高并发生产环境。
+- MVP 不支持所有文档格式；以 PDF 为主，后续再扩展 DOCX、PPTX、XLSX、HTML、代码仓库等。
+- 不强绑定任何单一模型供应商或云服务。
+- 不默认引入重量级数据库服务；本地持久化优先使用 SQLite、Chroma 和文件系统。
+- MVP 不做复杂多模态向量检索；图片能力先以元数据和 caption 字段预留，是否参与检索由后续阶段决定。
+
+## 5. 用户与使用场景
+
+### 5.1 目标用户
+
+- 需要本地私有知识库检索能力，并希望接入 Copilot / Claude / Cursor 等 AI 助手的用户。
+- 需要在本地对 PDF 检索、重排、多跳策略与引证核验进行可观测调试与基准评测的工程师。
+- 希望基于模块化 RAG 框架二次开发业务知识库、Agent 工具或垂直领域问答系统的开发者。
+
+### 5.2 核心场景
+
+- 用户将 PDF 文档摄取到本地知识库，系统完成解析、切分、embedding、BM25 索引和向量入库。
+- 用户在 MCP Client 中调用 `query_knowledge_hub`，系统返回相关片段、答案上下文和可追溯引用。
+- 开发者通过 CLI 脚本执行 ingest、query、evaluate，验证完整链路。
+- 开发者通过 trace 文件定位摄取和检索坏 Case。
+- 后续阶段中，开发者可通过 Dashboard 浏览已摄入文档、Chunk、图片、Trace 和评估结果。
+
+## 6. 功能需求
+
+### 6.1 数据摄取链路
+
+- 支持文件完整性检查：摄取前计算 SHA256，若文件已成功处理且未变化，应跳过重复处理。
+- 默认使用 SQLite 记录摄取历史，数据库路径建议为 `data/db/ingestion_history.db`。
+- 当前阶段优先实现 PDF Loader，将 PDF 转为 canonical Markdown 子集。
+- 默认 PDF 解析策略为 MarkItDown first；fallback 解析器放入 M1，不阻塞 MVP。
+- canonical Markdown 至少应保留标题、段落、列表、代码块、页码标记和图片引用占位。
+- Loader 输出统一 `Document` 对象，至少包含 `id`、`source`、`text`、`metadata`。
+- metadata 至少包含 `source_path`、`doc_type`、`page` 或等价定位信息、标题/层级信息、图片引用列表。
+- Loader 不负责切分，只负责格式统一、结构抽取和引用收集。
+- Splitter 默认使用 LangChain `RecursiveCharacterTextSplitter`，基于 Markdown 标题、段落、列表、代码块等结构切分。
+- Chunk 必须保留稳定定位信息，例如 `source`、`chunk_index`、`start_offset`、`end_offset`。
+- Transform 在 MVP 只保留规则清洗和 metadata 规范化；ChunkRefiner、OCR、ImageCaptioning 放入后续扩展。
+- Image Caption 不应默认直接污染正文检索字段；应保留为 `image_captions` 或 metadata，并由配置决定是否参与检索。
+- Embed 与 Upsert 应支持批处理、幂等 upsert、metadata 写入和失败回退。
+- Dense 向量默认写入 Chroma。
+- Sparse 索引默认使用 BM25，持久化到 `data/db/bm25/`。
+- 图片文件保存到 `data/images/{collection}/` 的能力作为 M2 扩展；MVP 只需保留图片引用 metadata。
+
+### 6.2 检索与问答链路
+
+- 查询链路默认假设上游 MCP Client 已完成会话上下文补全和指代消歧。
+- QueryProcessor 负责关键词提取、过滤条件解析和查询结构构造。
+- DenseRetriever 通过 Embedding + VectorStore 查询语义相似 Chunk。
+- SparseRetriever 通过 BM25 查询关键词候选，并能根据 chunk id 回查文本和 metadata。
+- Fusion 使用 RRF（Reciprocal Rank Fusion）融合 Dense 与 Sparse 结果。
+- MVP 默认策略为 hybrid；dense only、sparse only、hybrid + rerank 可配置预留。
+- Rerank 支持三种模式：none、Cross-Encoder、LLM Rerank；MVP 可先使用 none，后续接入 provider。
+- Rerank 失败、超时或未配置时，应回退到 Fusion 排名。
+- 查询结果必须包含可追溯引用，至少包括 source、chunk id、page 或等价定位信息、score。
+- no-answer 判定必须配置化，至少包含 `min_score`、`min_sources`、`citation_required`。
+- 当没有满足阈值的 citation 时，禁止生成确定性回答，应返回明确的 no-answer 响应和可诊断原因。
+
+### 6.3 MCP 服务能力
+
+- 实现符合 MCP 规范的 Server，优先使用 Python 官方 MCP SDK。
+- 本地传输协议优先采用 Stdio。
+- stdout 仅输出合法 MCP 消息，日志和调试信息必须输出到 stderr 或日志文件。
+- 支持 JSON-RPC 2.0 协议处理和 `initialize` 阶段能力协商。
+- MVP 至少暴露 `query_knowledge_hub(query, top_k?, collection?)`。
+- M1/M2 可继续暴露 `list_collections()`、`get_document_summary(document_id | source_path)`。
+- MCP Tool 返回应优先包含清晰 Markdown 文本，并附带结构化 citations。
+- 对支持多模态内容的 Client，可在 M2 返回图片资源链接或图片内容作为补充。
+
+### 6.4 可插拔组件
+
+- LLM 层通过 `BaseLLM` 和 Factory 封装，支持 Azure OpenAI、OpenAI、Ollama、DeepSeek 等 provider。
+- Embedding 层通过 `BaseEmbedding` 和 Factory 封装，支持云端与本地 embedding provider。
+- Splitter 层通过 `BaseSplitter` 和 Factory 封装，默认实现为 Recursive Splitter。
+- VectorStore 层通过 `BaseVectorStore` 和 Factory 封装，默认实现为 Chroma。
+- Reranker 层通过 `BaseReranker` 和 Factory 封装，默认提供 NoneReranker 作为回退。
+- Evaluator 层通过 `BaseEvaluator` 和 Factory 封装，MVP 先支持轻量本地指标，Ragas/DeepEval 作为 optional provider。
+- 所有组件应配置驱动，切换 provider 不应要求修改上层业务逻辑。
+
+### 6.5 可观测性与 Dashboard
+
+- MVP 应记录 Query Trace：`query_processing`、`dense_retrieval`、`sparse_retrieval`、`fusion`、`no_answer_decision` 等阶段。
+- MVP 应记录 Ingestion Trace：`load`、`split`、`embed`、`upsert` 等阶段。
+- 每个阶段应记录 `elapsed_ms`、`method`、输入输出数量、候选分数、错误与 fallback 信息。
+- Trace 默认持久化为 JSON Lines，例如 `logs/traces.jsonl`。
+- Dashboard 作为 M2 扩展，默认使用 Streamlit 构建，包含六个页面：
+  - 系统总览：展示当前组件配置和数据统计。
+  - 数据浏览器：查看文档、Chunk、metadata 和图片。
+  - Ingestion 管理：上传文件、触发摄取、查看进度、删除文档。
+  - Query 追踪：查看查询历史、Dense/Sparse 对比、Rerank 前后变化。
+  - Ingestion 追踪：查看摄取历史和阶段耗时。
+  - 评估面板：运行评估任务并查看指标。
+- Dashboard 应基于 Trace 中的 `method` 和 `provider` 字段动态渲染，避免组件切换后需要改 UI。
+
+### 6.6 评估体系
+
+- MVP 支持基于 golden test set 的轻量检索质量评估。
+- 评估集格式应包含 query、expected_chunk_ids、expected_sources、expected_answerable 等字段。
+- MVP 指标优先实现 hit@k、MRR、citation coverage、no-answer accuracy。
+- Ragas/DeepEval 在 M2 作为 optional extras 接入，未安装时应给出明确 ImportError 或降级提示。
+- 支持 CompositeEvaluator 并行执行多个 evaluator 并汇总结果。
+- 应提供 `scripts/evaluate.py` 或等价入口运行离线评估。
+- 应提供 E2E recall 回归测试，防止检索质量退化。
+
+### 6.7 命令行入口
+
+- `scripts/ingest.py`：摄取文件或目录到指定 collection。
+- `scripts/query.py`：执行本地查询，支持 verbose 模式展示 Dense、Sparse、Fusion、no-answer 判定和可选 Rerank 中间结果。
+- `scripts/evaluate.py`：运行评估集并输出指标。
+- `scripts/start_dashboard.py`：M2 启动 Streamlit Dashboard。
+- `scripts/verify.ps1`：统一运行 lint、test、build、e2e 或对应 Python 验证命令。
+
+## 7. 非功能需求
+
+- 性能：摄取链路支持批处理；Rerank 仅对 Top-M 候选执行，避免成本和耗时失控。
+- 可靠性：关键步骤失败应有明确错误信息；可选增强失败不应阻塞主链路；Rerank 应支持 fallback。
+- 幂等性：重复摄取相同文件时应基于 hash 跳过或幂等更新，避免重复索引。
+- 一致性：涉及 Chroma、BM25、SQLite、图片文件的跨存储操作必须记录 manifest，并提供后续 reconcile 能力。
+- 可追溯性：每个查询结果必须能追溯到原文档、chunk 和页码或等价定位信息。
+- 可维护性：核心模块边界清晰，抽象接口与具体 provider 分离。
+- 可测试性：抽象层应有契约测试；核心链路应有 unit、integration、e2e 测试。
+- 本地优先：默认无需 Docker、外部数据库或复杂云资源即可运行 MVP。
+- 安全性：API Key 不应写入代码；配置和 `.env` 示例应区分真实密钥与占位值。
+- 兼容性：MCP Stdio 模式下 stdout 不得混入普通日志，避免破坏协议通信。
+
+## 8. 技术约束
+
+- 语言：Python。
+- 包管理：默认待定，建议在阶段 A 固化为 `uv` 或 `pip + pyproject.toml`。
+- MCP：优先使用 Python 官方 `mcp` SDK。
+- PDF 解析：MVP 默认 MarkItDown；M1 增加 fallback。
+- 文本切分：默认 LangChain `RecursiveCharacterTextSplitter`。
+- 向量存储：默认 Chroma，本地持久化目录建议为 `data/db/chroma/`。
+- 稀疏检索：默认 BM25，索引持久化目录建议为 `data/db/bm25/`。
+- 轻量持久化：默认 SQLite，用于摄取历史、索引 manifest、图片索引映射等。
+- Dashboard：M2 默认 Streamlit。
+- 评估：MVP 使用轻量指标；M2 支持 Ragas、DeepEval、自定义 evaluator。
+- 配置：建议使用 `config/settings.yaml`，并支持环境变量覆盖敏感字段。
+- 测试：pytest 为默认测试框架，可结合 ruff、mypy、coverage 和 e2e 测试。
+
+## 9. 接口与数据模型
+
+### 9.1 核心数据对象
+
+- `Document`：Loader 输出的规范化文档对象。
+  - 字段：`id`、`source`、`text`、`metadata`、`collection`、`content_hash`、`parser_version`、`created_at`
+- `Chunk`：Splitter 输出的检索单元。
+  - 字段：`id`、`document_id`、`chunk_index`、`text`、`metadata`、`start_offset`、`end_offset`、`chunker_version`
+- `ChunkRecord`：用于写入向量库和稀疏索引的记录。
+  - 字段：`chunk_id`、`text`、`embedding`、`embedding_model`、`embedding_dim`、`sparse_terms`、`metadata`
+- `RetrievalResult`：检索候选结果。
+  - 字段：`chunk_id`、`text`、`metadata`、`dense_score`、`sparse_score`、`fusion_score`、`rerank_score`
+- `Citation`：返回给 MCP Client 的引用信息。
+  - 字段：`source`、`chunk_id`、`page`、`score`、`snippet`
+- `TraceContext`：一次 ingestion 或 query 的全链路追踪上下文。
+  - 字段：`trace_id`、`trace_type`、`started_at`、`finished_at`、`stages`
+- `IndexManifest`：一次摄取产生的跨存储清单。
+  - 字段：`document_id`、`collection`、`source_path`、`content_hash`、`chunk_ids`、`vector_store_ids`、`bm25_doc_ids`、`image_ids`、`created_at`
+
+### 9.2 MCP Tool 契约
+
+`query_knowledge_hub` 输入：
+
+```json
+{
+  "query": "如何配置 Azure OpenAI？",
+  "top_k": 5,
+  "collection": "default"
+}
+```
+
+输出应包含：
+
+- Markdown 答案或检索摘要。
+- 结构化 citations。
+- no-answer 判定信息。
+- 可选 trace id。
+- M2 可选图片或资源引用。
+
+### 9.3 配置结构
+
+建议配置文件为 `config/settings.yaml`，至少包含：
+
+- `llm`
+- `embedding`
+- `vector_store`
+- `retrieval`
+- `no_answer`
+- `reranker`
+- `evaluation`
+- `observability`
+- `dashboard`
+
+## 10. 配置与环境变量
+
+| 名称 | 必填 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `OPENAI_API_KEY` | 否 | 无 | 使用 OpenAI LLM 或 Embedding 时需要 |
+| `AZURE_OPENAI_API_KEY` | 否 | 无 | 使用 Azure OpenAI 时需要 |
+| `AZURE_OPENAI_ENDPOINT` | 否 | 无 | Azure OpenAI endpoint |
+| `DEEPSEEK_API_KEY` | 否 | 无 | 使用 DeepSeek provider 时需要 |
+| `OLLAMA_BASE_URL` | 否 | `http://localhost:11434` | 使用 Ollama 本地模型时需要 |
+| `AGENT_MINI_SETTINGS` | 否 | `config/settings.yaml` | 配置文件路径 |
+| `AGENT_MINI_DATA_DIR` | 否 | `data` | 本地数据目录 |
+| `AGENT_MINI_LOG_DIR` | 否 | `logs` | 日志和 trace 目录 |
+
+## 11. 验收与验证要求
+
+- 能初始化 Python 包结构并通过导入测试。
+- 能运行 `scripts/verify.ps1`，并根据项目配置执行 ruff、pytest、build、e2e 或明确跳过。
+- 能摄取样例 PDF 并写入 Chroma、BM25、SQLite 摄取历史。
+- 能通过 `scripts/query.py` 查询样例知识库并返回 Top-K chunks。
+- 能通过 MCP Client 模拟 `initialize`、`tools/list`、`tools/call`。
+- MCP server 子进程测试必须证明 stdout 只包含合法 JSON-RPC 消息，日志只能进入 stderr 或日志文件。
+- `query_knowledge_hub` 返回内容必须包含 citations 或明确 no-answer。
+- 能生成 Query Trace 与 Ingestion Trace。
+- 能运行 golden test set 轻量评估并输出 hit@k、MRR、citation coverage、no-answer accuracy。
+- Dashboard、Ragas/DeepEval、Image Caption 等扩展能力只有在进入对应阶段时才作为必验项。
+
+## 12. 项目阶段
+
+- 阶段 A：工程骨架与测试基座。
+- 阶段 B：Libs 可插拔层。
+- 阶段 C：Ingestion Pipeline MVP。
+- 阶段 D：Retrieval MVP。
+- 阶段 E：MCP Server 层与 Tools。
+- 阶段 F：Trace 基础设施与打点。
+- 阶段 G：M1 稳定性强化。
+- 阶段 H：Dashboard 与高级评估扩展。
+- 阶段 I：端到端验收与文档收口。
+
+## 13. 风险与待确认事项
+
+- 默认包管理工具尚未确认，可选 `uv`、`pip`、`poetry` 或 `pdm`。
+- MarkItDown 对复杂 PDF、表格、扫描件和图片抽取的效果需要样例验证。
+- Chroma、BM25、SQLite 多存储之间的一致性删除和失败回滚需要重点设计。
+- Rerank 模型的默认选择、成本、延迟和本地可用性需要确认。
+- Vision caption 是否默认开启、使用哪个视觉模型、失败时如何降级需要确认。
+- MCP 协议版本应跟踪当前稳定版本，并在实现时确认 SDK API。
+- Dashboard 是否进入 M2，需在 MVP + M1 完成后根据实际调试需求确认。
+- 评估指标阈值需要基于实际 golden test set 再确定。

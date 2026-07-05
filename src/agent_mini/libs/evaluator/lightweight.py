@@ -1,0 +1,60 @@
+# 功能：实现无外部依赖的轻量检索评估指标。
+"""Lightweight local retrieval metrics."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from agent_mini.core.types import RetrievalResult
+from agent_mini.libs.evaluator.base import BaseEvaluator
+
+
+class LightweightEvaluator(BaseEvaluator):
+    """Computes dependency-free retrieval metrics for golden test sets."""
+
+    def evaluate(
+        self,
+        *,
+        query: str,
+        results: list[RetrievalResult],
+        expected_chunk_ids: list[str] | None = None,
+        expected_sources: list[str] | None = None,
+        expected_answerable: bool | None = None,
+        answered: bool | None = None,
+    ) -> dict[str, Any]:
+        expected = expected_chunk_ids or []
+        rank = _first_matching_rank(results, expected)
+        hit = 1.0 if rank is not None else 0.0
+        mrr = 1.0 / rank if rank is not None else 0.0
+
+        metrics: dict[str, Any] = {
+            "query": query,
+            "hit": hit,
+            "rank": rank,
+            "mrr": mrr,
+            "result_count": len(results),
+        }
+
+        if expected_answerable is not None and answered is not None:
+            metrics["no_answer_correct"] = 1.0 if expected_answerable == answered else 0.0
+
+        if expected_sources:
+            result_sources = {str(item.metadata.get("source", "")) for item in results}
+            matched = len(set(expected_sources) & result_sources)
+            metrics["source_coverage"] = matched / len(set(expected_sources))
+
+        return metrics
+
+
+def _first_matching_rank(
+    results: list[RetrievalResult],
+    expected_chunk_ids: list[str],
+) -> int | None:
+    expected = set(expected_chunk_ids)
+    if not expected:
+        return None
+
+    for index, result in enumerate(results, start=1):
+        if result.chunk_id in expected:
+            return index
+    return None

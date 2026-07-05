@@ -1,0 +1,73 @@
+﻿# 优化与扩展 Backlog
+
+本文档记录当前没有直接写入 MVP 必做范围、但值得后续优化或扩展的方向。使用原则：只有当对应阶段的前置能力已经稳定，且有真实样例或测试能验证收益时，才把条目提升到 `docs/SPEC.md` 和 `docs/ACCEPTANCE.md` 的必做项。
+
+## 1. PDF 解析 fallback 与质量基准
+
+- 建议内容：在 MarkItDown 之外增加 PyMuPDF、pdfplumber 或 OCR fallback；为复杂 PDF、扫描件、表格、页眉页脚定义解析质量基准。
+- 何时修改：MVP 已能稳定摄取普通 PDF 后，进入 M1 强化阶段时修改。
+- 修改位置：`docs/SPEC.md` 的数据摄取链路、`docs/ACCEPTANCE.md` 的 M1 验收、后续实施计划。
+- 触发信号：样例 PDF 出现表格丢失、页码错乱、扫描件无文本、标题层级严重丢失。
+
+## 2. 多存储一致性与修复机制
+
+- 建议内容：增加 `DocumentManager`、`IndexManifest` 和 `reconcile` 命令，用于协调 Chroma、BM25、SQLite、图片文件之间的写入、删除、重建和一致性检查。
+- 何时修改：MVP 能完成 ingest/query 后，开始支持删除、重复摄取、索引重建之前修改。
+- 修改位置：`docs/SPEC.md` 的非功能需求和数据模型、`docs/ACCEPTANCE.md` 的 M1 验收、`docs/IMPLEMENTATION_PLAN.md` 的阶段 G。
+- 触发信号：需要删除文档、重建索引、切换 embedding model、清理孤儿 chunk 或孤儿图片。
+
+## 3. Image Caption 检索策略
+
+- 建议内容：不要默认把图片 caption 混入正文；先独立保存为 `image_captions` 或 metadata，再通过配置决定是否拼接到检索文本，后续可做加权检索或图片专用召回。
+- 何时修改：MVP 文本 RAG 稳定后，且样例文档中图片、图表、流程图对问答质量有明显价值时修改。
+- 修改位置：`docs/SPEC.md` 的 Transform、数据模型、MCP 返回结构；`docs/ACCEPTANCE.md` 的 M2 验收。
+- 触发信号：用户需要“根据图表回答”“搜流程图”“返回图片引用”等能力。
+
+## 4. Ragas / DeepEval 高级评估
+
+- 建议内容：将 Ragas、DeepEval 作为 optional extras 接入，保留 ImportError 降级；默认评估先用 hit@k、MRR、citation coverage、no-answer accuracy。
+- 何时修改：golden test set 已经稳定，轻量指标能持续跑通后，进入 M2 评估增强阶段修改。
+- 修改位置：`docs/SPEC.md` 的评估体系、`docs/ACCEPTANCE.md` 的 M2 验收、依赖配置。
+- 触发信号：需要评估 faithfulness、answer relevancy、context precision，或需要比较不同 RAG 策略的生成质量。
+
+## 5. Streamlit Dashboard
+
+- 建议内容：构建六页面 Dashboard：系统总览、数据浏览器、Ingestion 管理、Query 追踪、Ingestion 追踪、评估面板。
+- 何时修改：MVP + M1 已经能生成稳定 trace，且 CLI 调试开始低效时修改。
+- 修改位置：`docs/SPEC.md` 的可观测性与 Dashboard、`docs/ACCEPTANCE.md` 的 M2 验收、实施计划阶段 H。
+- 触发信号：需要频繁查看 chunk、metadata、trace、评估历史，或需要对外演示项目。
+
+## 6. Rerank provider 扩展
+
+- 建议内容：接入 Cross-Encoder 和 LLM Rerank，支持 Top-M 限制、超时、失败 fallback 和结构化排序结果。
+- 何时修改：Hybrid 检索 baseline 稳定，并且 golden test set 显示 Top-K 顺序质量不足时修改。
+- 修改位置：`docs/SPEC.md` 的检索链路和可插拔组件、`docs/ACCEPTANCE.md` 的 M2 验收。
+- 触发信号：召回能找到正确 chunk，但排序靠后，导致最终引用或回答质量不稳定。
+
+## 7. 多格式文档摄取
+
+- 建议内容：扩展 DOCX、PPTX、XLSX、HTML、代码仓库等 Loader，并为不同格式定义 metadata 与结构保留策略。
+- 何时修改：PDF MVP 稳定，且目标使用场景明确需要更多文档格式时修改。
+- 修改位置：`docs/SPEC.md` 的非目标、数据摄取链路、项目阶段；新增对应验收集。
+- 触发信号：用户知识库主数据源不是 PDF，或需要演示跨格式知识库。
+
+## 8. Agentic RAG 工具扩展
+
+- 建议内容：在 MCP Server 端暴露更细粒度 tools，例如 `list_directory`、`preview_document`、`verify_fact`、`self_check`，支持多步检索和自主验证。
+- 何时修改：标准 `query_knowledge_hub` 稳定，且出现跨文档对比、多步研究、事实核查等复杂查询需求时修改。
+- 修改位置：`docs/SPEC.md` 的 MCP 服务能力、接口契约、实施计划未来阶段。
+- 触发信号：单次检索无法可靠回答复杂问题，需要 Client/Agent 自主拆解任务。
+
+## 9. 云端部署与权限控制
+
+- 建议内容：Dockerfile、远程部署、API Gateway、AuthN/AuthZ、namespace 隔离、多用户并发和 embedding 缓存策略。
+- 何时修改：本地单用户 MCP Server 已稳定，并明确要给团队共享或部署到远端时修改。
+- 修改位置：`docs/SPEC.md` 的非目标和技术约束，新增部署文档。
+- 触发信号：需要多人访问、远程访问、权限隔离或生产环境运行。
+
+## 10. 包管理工具定稿
+
+- 建议内容：在 `uv`、`pip + pyproject.toml`、Poetry、PDM 中选择一种，并固定安装、锁文件、验证脚本和 CI 命令。
+- 何时修改：开始阶段 A 工程骨架实现之前必须确认。
+- 修改位置：`docs/SPEC.md` 技术约束、`scripts/verify.ps1`、README、实施计划阶段 A。
+- 触发信号：准备创建 `pyproject.toml` 或添加真实依赖。

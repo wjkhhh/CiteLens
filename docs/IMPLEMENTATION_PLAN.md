@@ -1,0 +1,130 @@
+# 实施计划
+
+本文档用于记录项目的阶段拆分、里程碑状态与验证方式，遵循 `docs/SPEC.md` 中的 MVP/M1/M2/M3 分层。
+
+## 1. 当前阶段
+
+- 阶段名称：阶段 C：Ingestion Pipeline MVP
+- 目标：实现 PDF Loader、文件完整性检查、chunking、索引写入契约和 ingestion trace。
+- 状态：待开始
+
+## 2. 执行原则
+
+- 每个阶段都应产生可验证结果。
+- 优先完成 MVP 小闭环，再扩展 Dashboard、Ragas、Image Caption、多格式摄取等能力。
+- 遇到不确定需求时，先记录假设，再继续推进可逆的小步实现。
+- 每次实现后运行 `scripts/verify.ps1`。`r`n- 暂不实现的优化必须记录到 `docs/OPTIMIZATION_BACKLOG.md`，并说明何时适合修改。
+
+## 3. 阶段计划
+
+### 阶段 0：项目文档与验证骨架
+
+- [x] 创建需求文档：`docs/SPEC.md`
+- [x] 创建验收文档：`docs/ACCEPTANCE.md`
+- [x] 创建实施计划：`docs/IMPLEMENTATION_PLAN.md`
+- [x] 创建验证脚本：`scripts/verify.ps1`
+
+### 阶段 A：工程骨架与测试基座
+
+- [x] 确认包管理工具：采用 `pip + pyproject.toml` 作为阶段 A 默认方案。
+- [x] 创建 Python 包结构：`src/agent_mini/`、`tests/`。
+- [x] 创建 `pyproject.toml`，配置 pytest、ruff、build、基础依赖。
+- [x] 创建配置加载模块，支持 `config/settings.yaml` 与环境变量覆盖。
+- [x] 更新 `scripts/verify.ps1`，接入 Python lint/test/build 命令。
+- [x] 添加基础导入测试和配置加载测试。
+
+### 阶段 B：Libs 可插拔层
+
+- [x] 定义核心数据类型：`Document`、`Chunk`、`ChunkRecord`、`RetrievalResult`、`Citation`、`TraceContext`、`IndexManifest`。
+- [x] 定义 `BaseLLM`、`BaseEmbedding`、`BaseSplitter`、`BaseVectorStore`、`BaseReranker`、`BaseEvaluator`。
+- [x] 提供默认实现壳子：Recursive Splitter、Chroma VectorStore、NoneReranker、轻量 Evaluator。
+- [x] 为抽象层添加契约测试。
+
+### 阶段 C：Ingestion Pipeline MVP
+
+- [ ] 实现 PDF Loader：MarkItDown first，输出 canonical Markdown。
+- [ ] 实现 SHA256 文件完整性检查和 SQLite 摄取历史。
+- [ ] 实现 Markdown chunking，保留 source/page/chunk_index/offset metadata。
+- [ ] 实现 embedding 批处理与 Chroma upsert。
+- [ ] 实现 BM25 索引构建与持久化。
+- [ ] 写入 Ingestion Trace JSONL。
+- [ ] 提供 `scripts/ingest.py`。
+
+### 阶段 D：Retrieval MVP
+
+- [ ] 实现 DenseRetriever。
+- [ ] 实现 SparseRetriever。
+- [ ] 实现 RRF Fusion。
+- [ ] 实现 no-answer 阈值配置：`min_score`、`min_sources`、`citation_required`。
+- [ ] 提供 `scripts/query.py`，支持 verbose 输出。
+- [ ] 写入 Query Trace JSONL。
+- [ ] 添加最小 golden test set 与轻量评估指标。
+
+### 阶段 E：MCP Server 层与 Tools
+
+- [ ] 实现 MCP Stdio Server。
+- [ ] 确保 stdout 只输出合法 MCP/JSON-RPC 消息。
+- [ ] 实现 `query_knowledge_hub(query, top_k?, collection?)`。
+- [ ] 返回 Markdown + structured citations 或明确 no-answer。
+- [ ] 添加子进程协议测试：`initialize`、`tools/list`、`tools/call`。
+
+### 阶段 F：端到端 MVP 验收
+
+- [ ] 准备样例 PDF 与 golden test set。
+- [ ] 运行 ingest -> query -> MCP tool -> evaluate 的完整流程。
+- [ ] 确认 `scripts/verify.ps1` 能覆盖 lint/test/e2e。
+- [ ] 更新 README 快速开始。
+
+### 阶段 G：M1 稳定性强化
+
+- [ ] 增加 PDF fallback 解析器和解析质量基准。
+- [ ] 引入 `DocumentManager` / `IndexManifest`。
+- [ ] 增加删除、重建、reconcile 跨存储一致性能力。
+- [ ] 补充 MCP 协议边界测试和错误路径测试。
+
+### 阶段 H：M2 Dashboard 与高级评估扩展
+
+- [ ] 实现 Streamlit Dashboard 六页面。
+- [ ] 接入 Cross-Encoder / LLM Rerank provider。
+- [ ] 将 Ragas / DeepEval 作为 optional evaluator 接入。
+- [ ] 增强 Image Caption 字段、配置和返回能力。
+
+### 阶段 I：M3 长期扩展
+
+- [ ] 多格式文档摄取。
+- [ ] Agentic RAG tools。
+- [ ] 云端部署、权限控制、多租户和并发能力。
+
+## 4. 验证策略
+
+统一入口：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/verify.ps1
+```
+
+MVP 后验证阶段：
+
+- lint：`ruff check .` 和 `ruff format --check .`
+- test：`pytest`
+- e2e：最小 ingest/query/MCP/evaluate 冒烟测试
+- protocol：MCP 子进程 stdout/stderr 协议测试
+
+## 5. 进度记录
+
+| 日期 | 阶段 | 内容 | 结果 |
+| --- | --- | --- | --- |
+| 2026-07-04 | 阶段 0 | 创建项目规格、验收、计划文档与验证脚本骨架 | 完成 |
+| 2026-07-05 | 文档与范围收敛 | 收紧 SPEC 为 MVP/M1/M2/M3，补充验收标准和优化 backlog | 完成 |
+| 2026-07-05 | 阶段 A | 创建 Python 工程骨架、配置加载、基础测试和 Python 优先验证脚本 | 完成 |
+| 2026-07-05 | 阶段 B | 定义核心数据类型、可插拔接口、默认壳子和契约测试 | 完成 |
+| 2026-07-05 | 环境补全 | 在 `.venv` Python 3.11.7 中安装 dev 依赖，补齐 ruff/pytest/build 验证 | 完成 |
+
+## 6. 待确认事项
+
+- 默认 embedding provider 与是否需要本地 Ollama fallback。
+- MarkItDown 样例 PDF 解析质量是否满足 MVP。
+- no-answer 阈值的初始默认值。
+
+
+

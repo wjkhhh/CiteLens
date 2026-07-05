@@ -1,0 +1,17 @@
+project:
+  name: agent-mini
+
+paths:
+  data_dir: data
+  log_dir: logs
+
+collections:
+  default: default
+
+retrieval:
+  top_k: 5
+
+no_answer:
+  min_score: 0.2
+  min_sources: 1
+  citation_required: true

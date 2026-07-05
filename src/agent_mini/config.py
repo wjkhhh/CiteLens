@@ -1,0 +1,134 @@
+# 功能：加载项目配置文件与环境变量，生成运行时 Settings。
+"""Configuration loading for agent-mini."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+DEFAULT_SETTINGS_PATH = Path("config/settings.yaml")
+
+
+@dataclass(frozen=True)
+class Settings:
+    project_name: str = "agent-mini"
+    settings_path: Path | None = None
+    data_dir: Path = Path("data")
+    log_dir: Path = Path("logs")
+    default_collection: str = "default"
+    retrieval_top_k: int = 5
+    no_answer_min_score: float = 0.2
+    no_answer_min_sources: int = 1
+    citation_required: bool = True
+
+    @classmethod
+    def load(cls, path: str | os.PathLike[str] | None = None) -> Settings:
+        settings_path = _resolve_settings_path(path)
+        raw = _load_settings_file(settings_path) if settings_path and settings_path.exists() else {}
+
+        data_dir = Path(os.environ.get("AGENT_MINI_DATA_DIR", _get(raw, "paths.data_dir", "data")))
+        log_dir = Path(os.environ.get("AGENT_MINI_LOG_DIR", _get(raw, "paths.log_dir", "logs")))
+
+        return cls(
+            project_name=str(_get(raw, "project.name", "agent-mini")),
+            settings_path=settings_path,
+            data_dir=data_dir,
+            log_dir=log_dir,
+            default_collection=str(_get(raw, "collections.default", "default")),
+            retrieval_top_k=int(_get(raw, "retrieval.top_k", 5)),
+            no_answer_min_score=float(_get(raw, "no_answer.min_score", 0.2)),
+            no_answer_min_sources=int(_get(raw, "no_answer.min_sources", 1)),
+            citation_required=bool(_get(raw, "no_answer.citation_required", True)),
+        )
+
+
+def _resolve_settings_path(path: str | os.PathLike[str] | None) -> Path | None:
+    if path is not None:
+        return Path(path)
+
+    env_path = os.environ.get("AGENT_MINI_SETTINGS")
+    if env_path:
+        return Path(env_path)
+
+    return DEFAULT_SETTINGS_PATH if DEFAULT_SETTINGS_PATH.exists() else None
+
+
+def _load_settings_file(path: Path) -> dict[str, Any]:
+    try:
+        import yaml  # type: ignore[import-untyped]
+    except ImportError:
+        return _parse_simple_yaml(path.read_text(encoding="utf-8"))
+
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if data is None:
+        return {}
+    if not isinstance(data, dict):
+        raise ValueError(f"Settings file must contain a mapping: {path}")
+    return data
+
+
+def _parse_simple_yaml(text: str) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    stack: list[tuple[int, dict[str, Any]]] = [(-1, result)]
+
+    for line_number, line in enumerate(text.splitlines(), start=1):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if ":" not in stripped:
+            raise ValueError(f"Unsupported settings line {line_number}: {line}")
+
+        indent = len(line) - len(line.lstrip(" "))
+        key, raw_value = stripped.split(":", 1)
+        key = key.strip()
+        raw_value = raw_value.strip()
+
+        while stack and indent <= stack[-1][0]:
+            stack.pop()
+        parent = stack[-1][1]
+
+        if raw_value == "":
+            child: dict[str, Any] = {}
+            parent[key] = child
+            stack.append((indent, child))
+        else:
+            parent[key] = _parse_scalar(raw_value)
+
+    return result
+
+
+def _parse_scalar(value: str) -> Any:
+    lower = value.lower()
+    if lower == "true":
+        return True
+    if lower == "false":
+        return False
+    if lower in {"null", "none"}:
+        return None
+
+    quoted = (value.startswith('"') and value.endswith('"')) or (
+        value.startswith("'") and value.endswith("'")
+    )
+    if quoted:
+        return value[1:-1]
+
+    try:
+        return int(value)
+    except ValueError:
+        pass
+
+    try:
+        return float(value)
+    except ValueError:
+        return value
+
+
+def _get(data: dict[str, Any], dotted_key: str, default: Any) -> Any:
+    current: Any = data
+    for part in dotted_key.split("."):
+        if not isinstance(current, dict) or part not in current:
+            return default
+        current = current[part]
+    return current

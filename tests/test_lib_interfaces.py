@@ -1,0 +1,74 @@
+# 功能：验证可插拔接口、默认重排器、轻量评估器和递归切分器契约。
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+
+class LibInterfaceTests(unittest.TestCase):
+    def test_none_reranker_preserves_candidate_order(self) -> None:
+        from agent_mini.core.types import RetrievalResult
+        from agent_mini.libs.reranker import NoneReranker
+
+        candidates = [
+            RetrievalResult(chunk_id="a", text="A", metadata={}, fusion_score=0.4),
+            RetrievalResult(chunk_id="b", text="B", metadata={}, fusion_score=0.3),
+        ]
+
+        reranked = NoneReranker().rerank("query", candidates)
+
+        self.assertEqual([item.chunk_id for item in reranked], ["a", "b"])
+        self.assertIsNot(reranked, candidates)
+
+    def test_lightweight_evaluator_reports_retrieval_metrics(self) -> None:
+        from agent_mini.core.types import RetrievalResult
+        from agent_mini.libs.evaluator import LightweightEvaluator
+
+        results = [
+            RetrievalResult(chunk_id="wrong", text="", metadata={}, fusion_score=0.8),
+            RetrievalResult(chunk_id="expected", text="", metadata={}, fusion_score=0.7),
+        ]
+
+        metrics = LightweightEvaluator().evaluate(
+            query="question",
+            results=results,
+            expected_chunk_ids=["expected"],
+            expected_answerable=True,
+            answered=True,
+        )
+
+        self.assertEqual(metrics["hit"], 1.0)
+        self.assertEqual(metrics["rank"], 2)
+        self.assertEqual(metrics["mrr"], 0.5)
+        self.assertEqual(metrics["no_answer_correct"], 1.0)
+
+    def test_abstract_interfaces_define_expected_methods(self) -> None:
+        from agent_mini.libs.embedding import BaseEmbedding
+        from agent_mini.libs.llm import BaseLLM
+        from agent_mini.libs.splitter import BaseSplitter
+        from agent_mini.libs.vector_store import BaseVectorStore
+
+        self.assertIn("generate", BaseLLM.__abstractmethods__)
+        self.assertIn("embed_texts", BaseEmbedding.__abstractmethods__)
+        self.assertIn("split", BaseSplitter.__abstractmethods__)
+        self.assertIn("upsert", BaseVectorStore.__abstractmethods__)
+        self.assertIn("query", BaseVectorStore.__abstractmethods__)
+
+    def test_recursive_splitter_creates_positioned_chunks(self) -> None:
+        from agent_mini.core.types import Document
+        from agent_mini.libs.splitter import RecursiveSplitter
+
+        document = Document(id="doc", source="doc.md", text="abcdef", metadata={"page": 1})
+
+        chunks = RecursiveSplitter(chunk_size=3, chunk_overlap=1).split(document)
+
+        self.assertEqual([chunk.text for chunk in chunks], ["abc", "cde", "ef"])
+        self.assertEqual(chunks[0].start_offset, 0)
+        self.assertEqual(chunks[1].start_offset, 2)
+        self.assertEqual(chunks[0].metadata["page"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
