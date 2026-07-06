@@ -1,51 +1,104 @@
 # 验收标准
 
-本文档定义项目任务完成时必须满足的验收条件。当前验收重点是 Python RAG MCP Server 的 MVP 闭环；M1/M2/M3 扩展项在进入对应阶段后再提升为必验项。
+本文档定义项目各阶段完成时必须满足的验收条件。当前项目已完成阶段 A-D，下一阶段是阶段 E：MCP Server 层与 Tools。M1/M2/M3 扩展项只有进入对应阶段后才提升为必验项。
 
-## 1. 总体验收
+## 1. 当前验收状态
 
-- [ ] 需求已记录在 `docs/SPEC.md`。
-- [ ] 暂不实现但值得保留的优化项已记录在 `docs/OPTIMIZATION_BACKLOG.md`。
-- [ ] 实施步骤已记录或更新在 `docs/IMPLEMENTATION_PLAN.md`。
-- [ ] 可运行一键验证脚本 `scripts/verify.ps1`。
-- [ ] 暂未配置的验证项会输出 `SKIP`，不会造成误失败。
-- [ ] 最终交付说明包含变更摘要、验证结果和已知风险。
+- 当前阶段：阶段 E 待开始。
+- 最近完成：阶段 D Retrieval MVP。
+- 最新验证命令：`powershell -ExecutionPolicy Bypass -File scripts/verify.ps1`。
+- 最新验证结果：lint 通过、format 通过、26 tests 通过、build 通过、e2e SKIP。
+- 当前 e2e SKIP 原因：MCP Server 与端到端脚本尚未实现；进入阶段 E/F 后补齐。
 
-## 2. MVP 功能验收
+## 2. 总体验收
 
-- [ ] Python 工程结构可导入，基础包、配置加载和测试目录存在。
-- [ ] 可摄取一个样例 PDF，并产出 canonical Markdown 或明确失败原因。
-- [ ] Chunk 保留 `source`、`page` 或等价定位、`chunk_index`、offset、metadata。
-- [ ] 相同文件重复摄取时能基于 SHA256 跳过或幂等更新。
-- [ ] Dense 索引写入 Chroma，Sparse 索引写入 BM25，本地摄取历史写入 SQLite。
-- [ ] `scripts/query.py` 能返回 Top-K chunks、scores 和 citations。
-- [ ] `query_knowledge_hub` 能通过 MCP Stdio 被调用，返回 Markdown + structured citations。
-- [ ] 无满足阈值的 citation 时，返回明确 no-answer，而不是生成确定性回答。
-- [ ] Query 和 Ingestion 至少写入 JSONL trace，包含阶段名、耗时、method 和错误/fallback 信息。
+- [x] 需求已记录在 `docs/SPEC.md`。
+- [x] 暂不实现但值得保留的优化项已记录在 `docs/OPTIMIZATION_BACKLOG.md`。
+- [x] 实施步骤已记录或更新在 `docs/IMPLEMENTATION_PLAN.md`。
+- [x] 可运行一键验证脚本 `scripts/verify.ps1`。
+- [x] 暂未配置的验证项会输出 `SKIP`，不造成误失败。
+- [ ] MCP Server 层完成后，最终 MVP 交付说明需包含变更摘要、验证结果和已知风险。
 
-## 3. MCP 协议验收
+## 3. 阶段 A 验收：工程骨架与测试基座
+
+- [x] Python 工程结构可导入，包含 `src/agent_mini/` 与 `tests/`。
+- [x] `pyproject.toml` 配置 pytest、ruff、build 和 Python 版本要求。
+- [x] `Settings` 可加载默认值、`config/settings.yaml` 和环境变量覆盖。
+- [x] `scripts/verify.ps1` 优先使用项目 `.venv`，并覆盖 lint/test/build/e2e。
+- [x] 基础配置和导入测试通过。
+
+## 4. 阶段 B 验收：可插拔接口层
+
+- [x] 核心数据类型存在：`Document`、`Chunk`、`ChunkRecord`、`RetrievalResult`、`Citation`、`TraceContext`、`IndexManifest`。
+- [x] 抽象接口存在：`BaseLLM`、`BaseEmbedding`、`BaseSplitter`、`BaseVectorStore`、`BaseReranker`、`BaseEvaluator`。
+- [x] 默认壳子/实现存在：`RecursiveSplitter`、`ChromaStore`、`NoneReranker`、`LightweightEvaluator`。
+- [x] 抽象层和默认实现有契约测试。
+
+## 5. 阶段 C 验收：Ingestion Pipeline MVP
+
+- [x] PDF Loader 可将 PDF 转换为 canonical Markdown，默认 MarkItDown first。
+- [x] 默认 PDF Loader 在未安装 MarkItDown 或解析失败时给出明确错误。
+- [x] 支持 SHA256 文件完整性检查。
+- [x] SQLite 摄取历史可记录 processing/success/failed，并支持重复文件跳过。
+- [x] Markdown chunking 保留 `source`、`page`、`chunk_index`、`start_offset`、`end_offset` metadata。
+- [x] Embedding 批处理可生成 `ChunkRecord`。
+- [x] Dense 索引可写入当前本地 JSON 版 `ChromaStore`。
+- [x] Sparse 索引可写入并持久化 BM25。
+- [x] Ingestion Trace JSONL 记录 `load`、`split`、`embed`、`vector_upsert`、`bm25_upsert` 等阶段。
+- [x] `scripts/ingest.py` 可通过 CLI 加载，并通过 provider 工厂创建摄取管线。
+
+## 6. 阶段 D 验收：Retrieval MVP
+
+- [x] `DenseRetriever` 可通过 Embedding + VectorStore 返回候选 chunks。
+- [x] `SparseRetriever` 可通过 BM25 返回关键词候选 chunks。
+- [x] RRF Fusion 可融合 dense/sparse 排名。
+- [x] no-answer 阈值支持 `min_score`、`min_sources`、`citation_required`。
+- [x] 查询结果包含 `RetrievalResult`、scores 和 citations。
+- [x] citations 能回溯到 source、chunk id、page 或等价定位。
+- [x] `scripts/query.py` 可输出检索结果、citations 和 no-answer 状态。
+- [x] Query Trace JSONL 记录 `dense_retrieve`、`sparse_retrieve`、`fusion`、`no_answer` 等阶段。
+- [x] `scripts/evaluate.py` 可读取 golden JSONL 并输出轻量指标。
+- [x] 轻量评估指标包含 hit、MRR、no-answer correctness、source coverage。
+- [x] 已提供最小 golden JSONL 文件：`data/golden/minimal.jsonl`。
+
+## 7. Provider 工厂层验收
+
+- [x] `create_embedding(settings)` 可创建默认 `HashEmbedding`。
+- [x] `create_vector_store(settings)` 可创建当前本地 JSON 版 `ChromaStore`。
+- [x] `create_bm25(settings)` 可创建 `BM25Indexer`。
+- [x] `create_ingestion_pipeline(settings)` 统一创建摄取管线。
+- [x] `create_retrieval_pipeline(settings)` 统一创建查询管线。
+- [x] 未知 provider 会抛出清晰 `ProviderConfigError`。
+- [x] 当前已支持的 provider 名称：`hash`、`local_chroma`、`bm25`。
+- [ ] 真实 Chroma、Ollama、OpenAI、Qdrant、FAISS 等 provider 尚未实现，进入后续阶段后另行验收。
+
+## 8. 阶段 E 验收：MCP Server 层与 Tools
 
 - [ ] Server 支持 `initialize`、`tools/list`、`tools/call` 的最小调用路径。
-- [ ] 子进程测试证明 stdout 只包含合法 JSON-RPC 消息。
-- [ ] 普通日志、调试信息和错误堆栈只能输出到 stderr 或日志文件。
-- [ ] Tool 错误返回遵循 MCP/JSON-RPC 错误结构，不直接污染 stdout。
+- [ ] stdout 只包含合法 MCP/JSON-RPC 消息。
+- [ ] 普通日志、调试信息和错误堆栈只输出到 stderr 或日志文件。
+- [ ] 实现 `query_knowledge_hub(query, top_k?, collection?)`。
+- [ ] Tool 返回 Markdown + structured citations 或明确 no-answer。
+- [ ] Tool 错误返回遵循 MCP/JSON-RPC 错误结构，不污染 stdout。
+- [ ] 添加 MCP 子进程协议测试。
 
-## 4. RAG 质量验收
+## 9. 阶段 F 验收：端到端 MVP
 
-- [ ] golden test set 至少包含 answerable 和 unanswerable 两类问题。
-- [ ] 轻量评估输出 hit@k、MRR、citation coverage、no-answer accuracy。
-- [ ] citations 能回溯到原文 source、chunk id、页码或等价定位。
-- [ ] 检索阈值、`min_sources`、`citation_required` 可配置。
+- [ ] 准备可提交的样例 PDF 或测试 fixture。
+- [ ] 完成 ingest -> query -> MCP tool -> evaluate 端到端流程。
+- [ ] `scripts/verify.ps1` 覆盖或调用最小 e2e 验证；未配置时不再只依赖 npm/package.json 判断。
+- [ ] README 快速开始覆盖安装、摄取、查询、评估和 MCP 启动。
 
-## 5. 质量验收
+## 10. 当前已知限制
 
-- [ ] 代码结构清晰，符合项目既有约定。
-- [ ] 没有无关重构、无关格式化或临时调试代码。
-- [ ] 关键逻辑有测试或可替代的验证说明。
-- [ ] 错误信息便于定位问题。
-- [ ] API Key、endpoint 等敏感配置不写入代码或测试快照。
+- 当前 `ChromaStore` 是本地 JSON 持久化实现，保留 ChromaStore 接口名；不是真实 `chromadb` 依赖。
+- 当前默认 embedding 是 `HashEmbedding`，用于本地 deterministic MVP 和测试；不代表真实语义检索质量。
+- 当前 Splitter 是无外部依赖的 `RecursiveSplitter`，不是 LangChain `RecursiveCharacterTextSplitter`。
+- 默认 PDF 解析依赖 MarkItDown；复杂 PDF、表格、扫描件和 OCR fallback 尚未实现。
+- 当前没有 LLM 生成回答，只返回检索结果、citations 和 no-answer 状态。
+- MCP Server 尚未实现，因此完整 MVP 对外工具调用链路仍未完成。
 
-## 6. 自动化验证
+## 11. 自动化验证
 
 在 PowerShell 中运行：
 
@@ -53,42 +106,16 @@
 powershell -ExecutionPolicy Bypass -File scripts/verify.ps1
 ```
 
-期望结果：
+当前期望结果：
 
-- [ ] lint 阶段通过或明确跳过。
-- [ ] test 阶段通过或明确跳过。
-- [ ] build 阶段通过或明确跳过。
-- [ ] e2e 阶段通过或明确跳过。
+- [x] `ruff check .` 通过。
+- [x] `ruff format --check .` 通过。
+- [x] `pytest` 通过。
+- [x] `python -m build` 通过。
+- [ ] e2e 在阶段 E/F 补齐前允许 `SKIP`。
 
-进入 Python MVP 后，验证脚本应优先接入：
+## 12. M1/M2/M3 扩展触发条件
 
-- [ ] `ruff check .`
-- [ ] `ruff format --check .`
-- [ ] `pytest`
-- [ ] MCP 子进程协议测试。
-- [ ] 最小 ingest/query/evaluate 冒烟测试。
-
-## 7. M1/M2 扩展验收触发条件
-
-以下内容当前不是 MVP 必验项，进入对应阶段后再启用：
-
-- [ ] M1：PDF fallback 解析器和解析质量基准。
-- [ ] M1：`DocumentManager` / `IndexManifest` / `reconcile` 跨存储一致性能力。
-- [ ] M2：Streamlit Dashboard 六页面可启动、可渲染、可读取 trace。
-- [ ] M2：Rerank provider 超时和 fallback。
-- [ ] M2：Ragas/DeepEval optional evaluator。
-- [ ] M2：Image Caption 独立字段、可配置拼接和图片引用返回。
-
-## 8. 文档验收
-
-- [ ] 新增行为或约束已写入相关文档。
-- [ ] 环境变量、命令和运行方式已说明。
-- [ ] 剩余 TODO 明确，不影响当前交付使用。
-- [ ] 暂缓实现的架构建议已写入 `docs/OPTIMIZATION_BACKLOG.md`，并说明适合修改的阶段。
-
-## 9. 发布 / 合并前验收
-
-- [ ] 工作区无意外文件。
-- [ ] 验证命令已运行并记录结果。
-- [ ] 已知问题已列出。
-- [ ] 后续任务建议已列出。
+- M1：PDF fallback、`DocumentManager` / `IndexManifest`、跨存储 reconcile、MCP 边界测试强化。
+- M2：Streamlit Dashboard、Rerank provider、Ragas/DeepEval optional evaluator、Image Caption 策略。
+- M3：多格式摄取、Agentic RAG、云端部署、权限控制、多租户和并发能力。

@@ -1,0 +1,40 @@
+# 功能：提供无外部依赖的确定性文本向量化实现，供阶段 C 本地摄取测试和默认流程使用。
+from __future__ import annotations
+
+import hashlib
+import math
+import re
+
+from agent_mini.libs.embedding.base import BaseEmbedding
+
+_TOKEN_PATTERN = re.compile(r"\w+", re.UNICODE)
+
+
+class HashEmbedding(BaseEmbedding):
+    """Deterministic hashing embedding used as the local MVP default."""
+
+    def __init__(self, *, dimension: int = 128, model_name: str = "hash-embedding-v1") -> None:
+        if dimension <= 0:
+            raise ValueError("dimension must be positive")
+        self.dimension = dimension
+        self.model_name = model_name
+
+    def embed_texts(self, texts: list[str]) -> list[list[float]]:
+        return [self._embed_one(text) for text in texts]
+
+    def _embed_one(self, text: str) -> list[float]:
+        vector = [0.0] * self.dimension
+        for token in _tokenize(text):
+            digest = hashlib.sha256(token.encode("utf-8")).digest()
+            bucket = int.from_bytes(digest[:4], "big") % self.dimension
+            sign = 1.0 if digest[4] % 2 == 0 else -1.0
+            vector[bucket] += sign
+
+        norm = math.sqrt(sum(value * value for value in vector))
+        if norm == 0:
+            return vector
+        return [value / norm for value in vector]
+
+
+def _tokenize(text: str) -> list[str]:
+    return [match.group(0).lower() for match in _TOKEN_PATTERN.finditer(text)]

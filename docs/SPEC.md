@@ -1,4 +1,4 @@
-﻿# 产品 / 框架需求说明
+# 产品 / 框架需求说明
 
 本文档定义本项目的产品范围、架构边界与分层演进目标。后续开发与验收以本文档为准；暂不落地的优化项统一记录在 `docs/OPTIMIZATION_BACKLOG.md`。
 
@@ -29,7 +29,7 @@ MVP 目标是形成一个小而完整的 RAG + MCP 闭环：
 - Python 工程骨架：`pyproject.toml`、`src/`、`tests/`、配置加载、基础导入测试。
 - PDF 摄取：MarkItDown first，将 PDF 转为 canonical Markdown；失败时给出明确错误，不静默吞掉。
 - Chunking：基于 Markdown 的递归切分，保留 source、page、chunk_index、offset 等定位信息。
-- 本地索引：Chroma 负责 dense vector，BM25 负责 sparse index，SQLite 负责摄取历史。
+- 本地索引：当前以 JSON 持久化版 `ChromaStore` 负责 dense vector，BM25 负责 sparse index，SQLite 负责摄取历史；真实 Chroma 依赖作为后续可替换实现。
 - 查询链路：`scripts/query.py` 可返回 Top-K chunks、scores、citations。
 - MCP Tool：`query_knowledge_hub(query, top_k?, collection?)` 可通过 Stdio 调用，并返回 Markdown + structured citations。
 - 拒答机制：当检索结果低于阈值或没有 citations 时，返回明确的 no-answer 响应。
@@ -43,7 +43,7 @@ M1 用于把 MVP 做稳：
 - PDF 解析 fallback：在 MarkItDown 质量不足或失败时，接入 PyMuPDF、pdfplumber 或 OCR。
 - `DocumentManager` / `IndexManifest`：协调 Chroma、BM25、SQLite、图片文件的一致性删除、重建和修复。
 - MCP 协议测试：以子进程启动 server，验证 stdout 只包含合法 JSON-RPC 消息。
-- 轻量评估：先实现 hit@k、MRR、citation coverage、no-answer accuracy。
+- 多存储稳定性：补齐删除、重建、reconcile 和跨存储一致性测试。
 
 ### 3.3 M2 扩展
 
@@ -99,12 +99,12 @@ M2 用于增强可视化、评估和检索质量：
 - Loader 输出统一 `Document` 对象，至少包含 `id`、`source`、`text`、`metadata`。
 - metadata 至少包含 `source_path`、`doc_type`、`page` 或等价定位信息、标题/层级信息、图片引用列表。
 - Loader 不负责切分，只负责格式统一、结构抽取和引用收集。
-- Splitter 默认使用 LangChain `RecursiveCharacterTextSplitter`，基于 Markdown 标题、段落、列表、代码块等结构切分。
+- Splitter 当前默认使用无外部依赖的 `RecursiveSplitter`；LangChain `RecursiveCharacterTextSplitter` 作为后续可替换实现。
 - Chunk 必须保留稳定定位信息，例如 `source`、`chunk_index`、`start_offset`、`end_offset`。
 - Transform 在 MVP 只保留规则清洗和 metadata 规范化；ChunkRefiner、OCR、ImageCaptioning 放入后续扩展。
 - Image Caption 不应默认直接污染正文检索字段；应保留为 `image_captions` 或 metadata，并由配置决定是否参与检索。
 - Embed 与 Upsert 应支持批处理、幂等 upsert、metadata 写入和失败回退。
-- Dense 向量默认写入 Chroma。
+- Dense 向量当前默认写入本地 JSON 版 `ChromaStore`，保留 `BaseVectorStore` 接口以便后续替换为真实 Chroma。
 - Sparse 索引默认使用 BM25，持久化到 `data/db/bm25/`。
 - 图片文件保存到 `data/images/{collection}/` 的能力作为 M2 扩展；MVP 只需保留图片引用 metadata。
 
@@ -136,19 +136,19 @@ M2 用于增强可视化、评估和检索质量：
 ### 6.4 可插拔组件
 
 - LLM 层通过 `BaseLLM` 和 Factory 封装，支持 Azure OpenAI、OpenAI、Ollama、DeepSeek 等 provider。
-- Embedding 层通过 `BaseEmbedding` 和 Factory 封装，支持云端与本地 embedding provider。
+- Embedding 层通过 `BaseEmbedding` 和 Factory 封装；当前默认实现为 `HashEmbedding`，Ollama/OpenAI/sentence-transformers 等真实 provider 尚未接入。
 - Splitter 层通过 `BaseSplitter` 和 Factory 封装，默认实现为 Recursive Splitter。
-- VectorStore 层通过 `BaseVectorStore` 和 Factory 封装，默认实现为 Chroma。
+- VectorStore 层通过 `BaseVectorStore` 和 Factory 封装，当前默认实现为本地 JSON 版 `ChromaStore`；真实 Chroma、Qdrant、FAISS 等 provider 尚未接入。
 - Reranker 层通过 `BaseReranker` 和 Factory 封装，默认提供 NoneReranker 作为回退。
 - Evaluator 层通过 `BaseEvaluator` 和 Factory 封装，MVP 先支持轻量本地指标，Ragas/DeepEval 作为 optional provider。
 - 所有组件应配置驱动，切换 provider 不应要求修改上层业务逻辑。
 
 ### 6.5 可观测性与 Dashboard
 
-- MVP 应记录 Query Trace：`query_processing`、`dense_retrieval`、`sparse_retrieval`、`fusion`、`no_answer_decision` 等阶段。
+- MVP 应记录 Query Trace：当前阶段名为 `dense_retrieve`、`sparse_retrieve`、`fusion`、`no_answer`。
 - MVP 应记录 Ingestion Trace：`load`、`split`、`embed`、`upsert` 等阶段。
 - 每个阶段应记录 `elapsed_ms`、`method`、输入输出数量、候选分数、错误与 fallback 信息。
-- Trace 默认持久化为 JSON Lines，例如 `logs/traces.jsonl`。
+- Trace 默认持久化为 JSON Lines：`logs/ingestion_trace.jsonl` 和 `logs/query_trace.jsonl`。
 - Dashboard 作为 M2 扩展，默认使用 Streamlit 构建，包含六个页面：
   - 系统总览：展示当前组件配置和数据统计。
   - 数据浏览器：查看文档、Chunk、metadata 和图片。
@@ -170,8 +170,8 @@ M2 用于增强可视化、评估和检索质量：
 
 ### 6.7 命令行入口
 
-- `scripts/ingest.py`：摄取文件或目录到指定 collection。
-- `scripts/query.py`：执行本地查询，支持 verbose 模式展示 Dense、Sparse、Fusion、no-answer 判定和可选 Rerank 中间结果。
+- `scripts/ingest.py`：当前支持摄取单个 PDF 文件到指定 collection；目录批量摄取后续扩展。
+- `scripts/query.py`：当前执行本地查询并输出结果、scores、citations 与 no-answer 状态；verbose 中间过程后续扩展。
 - `scripts/evaluate.py`：运行评估集并输出指标。
 - `scripts/start_dashboard.py`：M2 启动 Streamlit Dashboard。
 - `scripts/verify.ps1`：统一运行 lint、test、build、e2e 或对应 Python 验证命令。
@@ -181,7 +181,7 @@ M2 用于增强可视化、评估和检索质量：
 - 性能：摄取链路支持批处理；Rerank 仅对 Top-M 候选执行，避免成本和耗时失控。
 - 可靠性：关键步骤失败应有明确错误信息；可选增强失败不应阻塞主链路；Rerank 应支持 fallback。
 - 幂等性：重复摄取相同文件时应基于 hash 跳过或幂等更新，避免重复索引。
-- 一致性：涉及 Chroma、BM25、SQLite、图片文件的跨存储操作必须记录 manifest，并提供后续 reconcile 能力。
+- 一致性：当前已记录 SQLite 摄取历史；涉及 ChromaStore、BM25、SQLite、图片文件的 manifest 与 reconcile 能力进入 M1。
 - 可追溯性：每个查询结果必须能追溯到原文档、chunk 和页码或等价定位信息。
 - 可维护性：核心模块边界清晰，抽象接口与具体 provider 分离。
 - 可测试性：抽象层应有契约测试；核心链路应有 unit、integration、e2e 测试。
@@ -192,11 +192,11 @@ M2 用于增强可视化、评估和检索质量：
 ## 8. 技术约束
 
 - 语言：Python。
-- 包管理：默认待定，建议在阶段 A 固化为 `uv` 或 `pip + pyproject.toml`。
+- 包管理：当前采用 `pip + pyproject.toml`，开发依赖通过 `.[dev]` 安装。
 - MCP：优先使用 Python 官方 `mcp` SDK。
 - PDF 解析：MVP 默认 MarkItDown；M1 增加 fallback。
-- 文本切分：默认 LangChain `RecursiveCharacterTextSplitter`。
-- 向量存储：默认 Chroma，本地持久化目录建议为 `data/db/chroma/`。
+- 文本切分：当前默认无外部依赖 `RecursiveSplitter`；LangChain splitter 后续可替换。
+- 向量存储：当前默认本地 JSON 版 `ChromaStore`，持久化目录为 `data/db/chroma/`；真实 Chroma 后续接入。
 - 稀疏检索：默认 BM25，索引持久化目录建议为 `data/db/bm25/`。
 - 轻量持久化：默认 SQLite，用于摄取历史、索引 manifest、图片索引映射等。
 - Dashboard：M2 默认 Streamlit。
@@ -248,6 +248,7 @@ M2 用于增强可视化、评估和检索质量：
 建议配置文件为 `config/settings.yaml`，至少包含：
 
 - `llm`
+- `providers`：当前支持 `embedding=hash`、`vector_store=local_chroma`、`sparse_store=bm25`。
 - `embedding`
 - `vector_store`
 - `retrieval`
@@ -269,12 +270,15 @@ M2 用于增强可视化、评估和检索质量：
 | `AGENT_MINI_SETTINGS` | 否 | `config/settings.yaml` | 配置文件路径 |
 | `AGENT_MINI_DATA_DIR` | 否 | `data` | 本地数据目录 |
 | `AGENT_MINI_LOG_DIR` | 否 | `logs` | 日志和 trace 目录 |
+| `AGENT_MINI_EMBEDDING_PROVIDER` | 否 | `hash` | 当前仅支持 `hash` |
+| `AGENT_MINI_VECTOR_STORE_PROVIDER` | 否 | `local_chroma` | 当前仅支持 `local_chroma` |
+| `AGENT_MINI_SPARSE_STORE_PROVIDER` | 否 | `bm25` | 当前仅支持 `bm25` |
 
 ## 11. 验收与验证要求
 
 - 能初始化 Python 包结构并通过导入测试。
 - 能运行 `scripts/verify.ps1`，并根据项目配置执行 ruff、pytest、build、e2e 或明确跳过。
-- 能摄取样例 PDF 并写入 Chroma、BM25、SQLite 摄取历史。
+- 能摄取样例 PDF 并写入当前本地 JSON 版 `ChromaStore`、BM25、SQLite 摄取历史。
 - 能通过 `scripts/query.py` 查询样例知识库并返回 Top-K chunks。
 - 能通过 MCP Client 模拟 `initialize`、`tools/list`、`tools/call`。
 - MCP server 子进程测试必须证明 stdout 只包含合法 JSON-RPC 消息，日志只能进入 stderr 或日志文件。
@@ -290,18 +294,19 @@ M2 用于增强可视化、评估和检索质量：
 - 阶段 C：Ingestion Pipeline MVP。
 - 阶段 D：Retrieval MVP。
 - 阶段 E：MCP Server 层与 Tools。
-- 阶段 F：Trace 基础设施与打点。
+- 阶段 F：端到端 MVP 验收。
 - 阶段 G：M1 稳定性强化。
 - 阶段 H：Dashboard 与高级评估扩展。
-- 阶段 I：端到端验收与文档收口。
+- 阶段 I：M3 长期扩展。
 
 ## 13. 风险与待确认事项
 
-- 默认包管理工具尚未确认，可选 `uv`、`pip`、`poetry` 或 `pdm`。
+- 包管理当前已采用 `pip + pyproject.toml`；是否引入锁文件或切换 `uv` 后续再确认。
 - MarkItDown 对复杂 PDF、表格、扫描件和图片抽取的效果需要样例验证。
-- Chroma、BM25、SQLite 多存储之间的一致性删除和失败回滚需要重点设计。
+- 当前 `ChromaStore` 为 JSON 持久化实现，真实 Chroma provider 和跨存储一致性删除/失败回滚需要重点设计。
 - Rerank 模型的默认选择、成本、延迟和本地可用性需要确认。
 - Vision caption 是否默认开启、使用哪个视觉模型、失败时如何降级需要确认。
 - MCP 协议版本应跟踪当前稳定版本，并在实现时确认 SDK API。
 - Dashboard 是否进入 M2，需在 MVP + M1 完成后根据实际调试需求确认。
 - 评估指标阈值需要基于实际 golden test set 再确定。
+

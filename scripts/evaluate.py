@@ -1,0 +1,35 @@
+# 功能：提供阶段 D golden test set 轻量评估命令行入口。
+from __future__ import annotations
+
+import argparse
+import json
+
+from agent_mini.config import Settings
+from agent_mini.evaluation import evaluate_golden, load_golden_cases
+from agent_mini.providers import create_retrieval_pipeline
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Evaluate retrieval against a golden JSONL file.")
+    parser.add_argument("--golden", required=True, help="Golden JSONL file path.")
+    parser.add_argument("--settings", default=None, help="Optional settings YAML path.")
+    parser.add_argument("--top-k", type=int, default=None, help="Number of chunks to retrieve.")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    settings = Settings.load(args.settings)
+    pipeline = create_retrieval_pipeline(settings)
+    cases = load_golden_cases(args.golden)
+    summary = evaluate_golden(
+        pipeline=pipeline,
+        cases=cases,
+        top_k=args.top_k or settings.retrieval_top_k,
+    )
+    print(json.dumps(summary, ensure_ascii=False, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

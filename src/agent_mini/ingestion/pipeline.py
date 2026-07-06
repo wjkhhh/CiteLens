@@ -1,0 +1,182 @@
+# 功能：编排 PDF 加载、Markdown 切分、Embedding、向量写入、BM25 写入和摄取追踪。
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import TypeVar
+
+from agent_mini.core.types import Document, TraceContext
+from agent_mini.ingestion.encoding import DenseEncoder
+from agent_mini.ingestion.file_integrity import SQLiteFileIntegrityStore, compute_file_sha256
+from agent_mini.ingestion.loaders.base import BaseLoader
+from agent_mini.ingestion.storage.bm25 import BM25Indexer
+from agent_mini.ingestion.trace import JsonlTraceLogger
+from agent_mini.libs.embedding.base import BaseEmbedding
+from agent_mini.libs.splitter.base import BaseSplitter
+from agent_mini.libs.vector_store.base import BaseVectorStore
+
+T = TypeVar("T")
+
+
+@dataclass(frozen=True)
+class IngestionResult:
+    """Summary of one ingestion attempt."""
+
+    source_path: str
+    collection: str
+    content_hash: str
+    skipped: bool = False
+    document: Document | None = None
+    chunk_ids: list[str] | None = None
+    vector_count: int = 0
+    bm25_count: int = 0
+    trace_id: str | None = None
+
+    def to_dict(self) -> dict[str, object]:
+        payload = asdict(self)
+        if self.document is not None:
+            payload["document"] = self.document.to_dict()
+        payload["chunk_ids"] = self.chunk_ids or []
+        return payload
+
+
+class IngestionPipeline:
+    """Runs the MVP ingestion flow for one source file."""
+
+    def __init__(
+        self,
+        *,
+        loader: BaseLoader,
+        splitter: BaseSplitter,
+        embedding: BaseEmbedding,
+        vector_store: BaseVectorStore,
+        bm25: BM25Indexer,
+        integrity_store: SQLiteFileIntegrityStore,
+        trace_logger: JsonlTraceLogger | None = None,
+    ) -> None:
+        self.loader = loader
+        self.splitter = splitter
+        self.encoder = DenseEncoder(embedding)
+        self.vector_store = vector_store
+        self.bm25 = bm25
+        self.integrity_store = integrity_store
+        self.trace_logger = trace_logger
+
+    def run(self, path: str | Path, *, collection: str = "default") -> IngestionResult:
+        source_path = Path(path)
+        content_hash = compute_file_sha256(source_path)
+        trace = TraceContext.start("ingestion")
+
+        try:
+            if self.integrity_store.should_skip(content_hash):
+                trace.record_stage(
+                    "skip",
+                    method="SQLiteFileIntegrityStore.should_skip",
+                    elapsed_ms=0.0,
+                    details={"reason": "unchanged", "source_path": str(source_path)},
+                )
+                return self._finish(
+                    trace,
+                    IngestionResult(
+                        source_path=str(source_path),
+                        collection=collection,
+                        content_hash=content_hash,
+                        skipped=True,
+                        chunk_ids=[],
+                        trace_id=trace.trace_id,
+                    ),
+                )
+
+            self.integrity_store.mark_processing(source_path, file_hash=content_hash)
+            document = self._timed(
+                trace,
+                "load",
+                self.loader.__class__.__name__,
+                lambda: self.loader.load(source_path, collection=collection),
+            )
+            chunks = self._timed(
+                trace,
+                "split",
+                self.splitter.__class__.__name__,
+                lambda: self.splitter.split(document),
+            )
+            records = self._timed(
+                trace,
+                "embed",
+                self.encoder.__class__.__name__,
+                lambda: self.encoder.encode(chunks),
+            )
+            vector_count = self._timed(
+                trace,
+                "vector_upsert",
+                self.vector_store.__class__.__name__,
+                lambda: self.vector_store.upsert(records),
+            )
+            bm25_count = self._timed(
+                trace,
+                "bm25_upsert",
+                self.bm25.__class__.__name__,
+                lambda: self.bm25.upsert(records),
+            )
+            chunk_ids = [chunk.id for chunk in chunks]
+            self.integrity_store.mark_success(
+                source_path,
+                file_hash=content_hash,
+                chunk_count=len(chunk_ids),
+            )
+            return self._finish(
+                trace,
+                IngestionResult(
+                    source_path=str(source_path),
+                    collection=collection,
+                    content_hash=content_hash,
+                    document=document,
+                    chunk_ids=chunk_ids,
+                    vector_count=vector_count,
+                    bm25_count=bm25_count,
+                    trace_id=trace.trace_id,
+                ),
+            )
+        except Exception as exc:
+            self.integrity_store.mark_failed(
+                source_path,
+                file_hash=content_hash,
+                error_msg=str(exc),
+            )
+            trace.record_stage(
+                "error",
+                method=exc.__class__.__name__,
+                elapsed_ms=0.0,
+                details={"source_path": str(source_path)},
+                error=str(exc),
+            )
+            self._write_trace(trace)
+            raise
+
+    def _timed(self, trace: TraceContext, stage: str, method: str, action: Callable[[], T]) -> T:
+        started = time.perf_counter()
+        result = action()
+        elapsed_ms = (time.perf_counter() - started) * 1000
+        trace.record_stage(stage, method=method, elapsed_ms=elapsed_ms, details=_summarize(result))
+        return result
+
+    def _finish(self, trace: TraceContext, result: IngestionResult) -> IngestionResult:
+        trace.finish()
+        self._write_trace(trace)
+        return result
+
+    def _write_trace(self, trace: TraceContext) -> None:
+        if self.trace_logger is not None:
+            self.trace_logger.write(trace)
+
+
+def _summarize(value: object) -> dict[str, object]:
+    if isinstance(value, list):
+        return {"count": len(value)}
+    if isinstance(value, Document):
+        return {"document_id": value.id, "text_length": len(value.text)}
+    if isinstance(value, int):
+        return {"count": value}
+    return {}

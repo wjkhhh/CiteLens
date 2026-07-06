@@ -22,6 +22,10 @@ class Settings:
     no_answer_min_score: float = 0.2
     no_answer_min_sources: int = 1
     citation_required: bool = True
+    embedding_provider: str = "hash"
+    embedding_dimension: int = 128
+    vector_store_provider: str = "local_chroma"
+    sparse_store_provider: str = "bm25"
 
     @classmethod
     def load(cls, path: str | os.PathLike[str] | None = None) -> Settings:
@@ -41,6 +45,25 @@ class Settings:
             no_answer_min_score=float(_get(raw, "no_answer.min_score", 0.2)),
             no_answer_min_sources=int(_get(raw, "no_answer.min_sources", 1)),
             citation_required=bool(_get(raw, "no_answer.citation_required", True)),
+            embedding_provider=str(
+                os.environ.get(
+                    "AGENT_MINI_EMBEDDING_PROVIDER",
+                    _get(raw, "providers.embedding", "hash"),
+                )
+            ),
+            embedding_dimension=int(_get(raw, "providers.embedding_dimension", 128)),
+            vector_store_provider=str(
+                os.environ.get(
+                    "AGENT_MINI_VECTOR_STORE_PROVIDER",
+                    _get(raw, "providers.vector_store", "local_chroma"),
+                )
+            ),
+            sparse_store_provider=str(
+                os.environ.get(
+                    "AGENT_MINI_SPARSE_STORE_PROVIDER",
+                    _get(raw, "providers.sparse_store", "bm25"),
+                )
+            ),
         )
 
 
