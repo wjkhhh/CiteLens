@@ -1,4 +1,4 @@
-# 功能：验证阶段 E MCP handler 的协议响应、工具列表、工具调用和错误结构。
+# 功能：验证阶段 E/G MCP handler 的协议响应、工具列表、工具调用、生成答案渲染和错误结构。
 from __future__ import annotations
 
 from agent_mini.core.types import Citation, RetrievalResult
@@ -77,6 +77,30 @@ def test_tools_call_returns_markdown_and_structured_citations():
     assert result["structuredContent"]["citations"][0]["chunk_id"] == "chunk-alpha"
 
 
+def test_tools_call_prefers_generated_answer_in_markdown():
+    pipeline = FakePipeline(_answerable_response(answer="Use the alpha retrieval handbook."))
+    server = McpServer(lambda: pipeline)
+
+    response = server.handle_message(
+        {
+            "jsonrpc": "2.0",
+            "id": 33,
+            "method": "tools/call",
+            "params": {
+                "name": "query_knowledge_hub",
+                "arguments": {"query": "alpha retrieval", "top_k": 1},
+            },
+        }
+    )
+
+    result = response["result"]
+    markdown = result["content"][0]["text"]
+    assert markdown.startswith("## Knowledge Hub Answer")
+    assert "Use the alpha retrieval handbook." in markdown
+    assert "chunk-alpha" in result["structuredContent"]["citations"][0]["chunk_id"]
+    assert result["structuredContent"]["answer"] == "Use the alpha retrieval handbook."
+
+
 def test_tools_call_returns_json_rpc_error_for_unknown_tool():
     server = McpServer(lambda: FakePipeline(_answerable_response()))
 
@@ -101,10 +125,11 @@ def test_notifications_do_not_return_a_response():
     assert response is None
 
 
-def _answerable_response() -> RetrievalResponse:
+def _answerable_response(answer: str | None = None) -> RetrievalResponse:
     return RetrievalResponse(
         query="alpha retrieval",
         answerable=True,
+        answer=answer,
         results=[
             RetrievalResult(
                 chunk_id="chunk-alpha",

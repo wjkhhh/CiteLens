@@ -1,4 +1,4 @@
-# 功能：编排阶段 D 本地检索流程，输出融合结果、引用、no-answer 判断和 Query Trace。
+# 功能：编排阶段 D/G 检索流程，输出引用、no-answer、可选 LLM 答案和 Query Trace。
 from __future__ import annotations
 
 import time
@@ -10,11 +10,18 @@ from agent_mini.core.types import Citation, RetrievalResult, TraceContext
 from agent_mini.ingestion.storage.bm25 import BM25Indexer
 from agent_mini.ingestion.trace import JsonlTraceLogger
 from agent_mini.libs.embedding.base import BaseEmbedding
+from agent_mini.libs.llm.base import BaseLLM
 from agent_mini.libs.vector_store.base import BaseVectorStore
 from agent_mini.retrieval.fusion import reciprocal_rank_fusion
 from agent_mini.retrieval.retrievers import DenseRetriever, SparseRetriever
 
 T = TypeVar("T")
+
+ANSWER_SYSTEM_PROMPT = (
+    "You are an answer synthesis layer for a local RAG system. "
+    "Answer only from the provided context. If the context is insufficient, "
+    "say that the knowledge hub does not contain enough information."
+)
 
 
 @dataclass(frozen=True)
@@ -24,6 +31,7 @@ class RetrievalResponse:
     results: list[RetrievalResult]
     citations: list[Citation]
     no_answer_reason: str | None = None
+    answer: str | None = None
 
     def to_dict(self) -> dict[str, object]:
         payload = asdict(self)
@@ -45,6 +53,8 @@ class RetrievalPipeline:
         min_sources: int = 1,
         citation_required: bool = True,
         trace_logger: JsonlTraceLogger | None = None,
+        llm: BaseLLM | None = None,
+        enable_answer_synthesis: bool = False,
     ) -> None:
         self.dense_retriever = DenseRetriever(embedding, vector_store)
         self.sparse_retriever = SparseRetriever(bm25)
@@ -52,6 +62,8 @@ class RetrievalPipeline:
         self.min_sources = min_sources
         self.citation_required = citation_required
         self.trace_logger = trace_logger
+        self.llm = llm
+        self.enable_answer_synthesis = enable_answer_synthesis
 
     def query(
         self,
@@ -96,12 +108,20 @@ class RetrievalPipeline:
                 },
             )
 
+            answer = self._maybe_synthesize_answer(
+                query=query,
+                results=results,
+                citations=citations,
+                no_answer_reason=no_answer_reason,
+                trace=trace,
+            )
             response = RetrievalResponse(
                 query=query,
                 answerable=no_answer_reason is None,
                 results=results if no_answer_reason is None else [],
                 citations=citations if no_answer_reason is None else [],
                 no_answer_reason=no_answer_reason,
+                answer=answer if no_answer_reason is None else None,
             )
             self._finish_trace(trace)
             return response
@@ -129,6 +149,63 @@ class RetrievalPipeline:
         if self.citation_required and not citations:
             return "missing_citations"
         return None
+
+    def _maybe_synthesize_answer(
+        self,
+        *,
+        query: str,
+        results: list[RetrievalResult],
+        citations: list[Citation],
+        no_answer_reason: str | None,
+        trace: TraceContext,
+    ) -> str | None:
+        if not self.enable_answer_synthesis:
+            return None
+        if no_answer_reason is not None:
+            trace.record_stage(
+                "answer_synthesis",
+                method="skipped",
+                elapsed_ms=0.0,
+                details={"generated": False, "reason": no_answer_reason},
+            )
+            return None
+        if self.llm is None:
+            trace.record_stage(
+                "answer_synthesis",
+                method="skipped",
+                elapsed_ms=0.0,
+                details={"generated": False, "reason": "llm_not_configured"},
+            )
+            return None
+
+        started = time.perf_counter()
+        try:
+            prompt = _build_answer_prompt(query, results, citations)
+            answer = self.llm.generate(prompt, system_prompt=ANSWER_SYSTEM_PROMPT).strip()
+        except Exception as exc:
+            elapsed_ms = (time.perf_counter() - started) * 1000
+            trace.record_stage(
+                "answer_synthesis",
+                method=self.llm.__class__.__name__,
+                elapsed_ms=elapsed_ms,
+                details={"generated": False, "reason": "llm_error"},
+                error=str(exc),
+            )
+            return None
+
+        elapsed_ms = (time.perf_counter() - started) * 1000
+        generated = bool(answer)
+        trace.record_stage(
+            "answer_synthesis",
+            method=self.llm.__class__.__name__,
+            elapsed_ms=elapsed_ms,
+            details={
+                "generated": generated,
+                "context_chunks": len(results),
+                "citation_count": len(citations),
+            },
+        )
+        return answer if generated else None
 
     def _timed(
         self,
@@ -165,6 +242,39 @@ def _citations_from_results(results: list[RetrievalResult]) -> list[Citation]:
             )
         )
     return citations
+
+
+def _build_answer_prompt(
+    query: str,
+    results: list[RetrievalResult],
+    citations: list[Citation],
+) -> str:
+    citation_by_chunk = {citation.chunk_id: citation for citation in citations}
+    context_blocks = []
+    for index, result in enumerate(results, start=1):
+        citation = citation_by_chunk.get(result.chunk_id)
+        source = citation.source if citation else result.metadata.get("source", "unknown")
+        page = citation.page if citation else result.metadata.get("page")
+        location = f"{source} p.{page}" if page is not None else str(source)
+        context_blocks.append(
+            "\n".join(
+                [
+                    f"[{index}] chunk_id={result.chunk_id}",
+                    f"source={location}",
+                    result.text[:1200],
+                ]
+            )
+        )
+    context = "\n\n".join(context_blocks)
+    return (
+        "Question:\n"
+        f"{query}\n\n"
+        "Context chunks:\n"
+        f"{context}\n\n"
+        "Instructions:\n"
+        "Answer in the same language as the question when possible. "
+        "Use only the context chunks above. Keep the answer concise."
+    )
 
 
 def _summarize(value: object) -> dict[str, object]:

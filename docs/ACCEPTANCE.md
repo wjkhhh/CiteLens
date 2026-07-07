@@ -4,10 +4,10 @@
 
 ## 1. 当前验收状态
 
-- 当前阶段：阶段 F 最小端到端 MVP 验收已完成；正在补充 M1 前置真实 provider adapter。
-- 最近完成：阶段 F ingest -> query -> MCP tool -> evaluate 最小闭环测试。
+- 当前阶段：阶段 F 最小端到端 MVP 验收已完成；阶段 G 正在补充 M1 稳定性能力，包括真实 provider adapter 和默认关闭的 LLM answer synthesis。
+- 最近完成：阶段 G 可选 LLM answer synthesis 已接入查询/MCP 返回结构，默认关闭。
 - 最新验证命令：`powershell -ExecutionPolicy Bypass -File scripts/verify.ps1`。
-- 最新完整验证结果：Python 3.11.7 下 lint 通过、format 通过、33 tests 通过、build 通过、MCP e2e 与阶段 F MVP e2e 通过。
+- 最新完整验证结果：Python 3.11.7 下 lint 通过、format 通过、45 tests 通过、build 通过、MCP e2e 与阶段 F MVP e2e 通过。
 - 当前验证注意：请确保使用项目 `.venv`（Python 3.11.7）运行验证。
 
 ## 2. 总体验收
@@ -71,6 +71,7 @@
 - [x] 未知 provider 会抛出清晰 `ProviderConfigError`。
 - [x] 当前已支持的 provider 名称：`hash`、`local_chroma`、`bm25`。
 - [x] Qdrant、DashScope/OpenAI-compatible embedding、DeepSeek/OpenAI-compatible LLM adapter 已实现；真实服务连通性通过 `scripts/verify_real_services.py` 单独验收。
+- [x] 查询管线支持默认关闭的可选 LLM answer synthesis；开启后仅在 no-answer 未触发时基于检索 chunks 生成 `answer`。
 - [ ] 真实 Chroma、Ollama、FAISS、Ragas/DeepEval、rerank 等 provider 尚未实现，进入后续阶段后另行验收。
 
 ## 8. 阶段 E 验收：MCP Server 层与 Tools
@@ -91,16 +92,25 @@
 - [x] `scripts/verify.ps1` 覆盖或调用最小 e2e 验证；未配置时不再只依赖 npm/package.json 判断。
 - [x] README 快速开始覆盖安装、摄取、查询、评估和 MCP 启动。
 
-## 10. 当前已知限制
+## 10. 阶段 G 验收：M1 可选 LLM answer synthesis
+
+- [x] `AGENT_MINI_ENABLE_LLM_ANSWER` 默认关闭，避免影响本地 deterministic MVP。
+- [x] 开启后 `create_retrieval_pipeline(settings)` 注入 LLM provider。
+- [x] no-answer 触发时不会调用 LLM。
+- [x] LLM 生成失败或返回空文本时回退到检索结果。
+- [x] Query Trace 可记录 `answer_synthesis` 阶段。
+- [x] MCP Markdown 在存在 `answer` 时优先展示生成答案，同时保留 structured citations。
+
+## 11. 当前已知限制
 
 - 当前 `ChromaStore` 是本地 JSON 持久化实现，保留 ChromaStore 接口名；不是真实 `chromadb` 依赖。
 - 当前默认 embedding 是 `HashEmbedding`，用于本地 deterministic MVP 和测试；不代表真实语义检索质量。
 - 当前 Splitter 是无外部依赖的 `RecursiveSplitter`，不是 LangChain `RecursiveCharacterTextSplitter`。
 - 默认 PDF 解析依赖 MarkItDown；复杂 PDF、表格、扫描件和 OCR fallback 尚未实现。
-- DeepSeek/OpenAI-compatible LLM adapter 已接入并可 smoke 验证；当前 query/MCP 仍没有 LLM 生成回答，只返回检索结果、citations 和 no-answer 状态。
+- DeepSeek/OpenAI-compatible LLM adapter 已接入并可 smoke 验证；query/MCP 的 LLM 生成回答必须显式开启，默认关闭。
 - MCP Server 当前为最小 JSON-RPC/Stdio 实现，尚未接入官方 MCP SDK。
 
-## 11. 自动化验证
+## 12. 自动化验证
 
 在 PowerShell 中运行：
 
@@ -116,7 +126,7 @@ powershell -ExecutionPolicy Bypass -File scripts/verify.ps1
 - [x] `python -m build` 通过。
 - [x] e2e 已覆盖 MCP stdio 和阶段 F MVP 闭环。
 
-## 12. M1/M2/M3 扩展触发条件
+## 13. M1/M2/M3 扩展触发条件
 
 - M1：PDF fallback、`DocumentManager` / `IndexManifest`、跨存储 reconcile、MCP 边界测试强化。
 - M2：Streamlit Dashboard、Rerank provider、Ragas/DeepEval optional evaluator、Image Caption 策略。

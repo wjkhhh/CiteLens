@@ -1,4 +1,4 @@
-# 功能：验证配置加载、默认值、环境变量覆盖和真实服务 provider 映射行为。
+# 功能：验证配置加载、默认值、环境变量覆盖、真实服务 provider 映射和 LLM 合成开关行为。
 import os
 import sys
 import tempfile
@@ -26,6 +26,7 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(settings.log_dir, Path("logs"))
         self.assertEqual(settings.retrieval_top_k, 5)
         self.assertTrue(settings.citation_required)
+        self.assertFalse(settings.llm_answer_enabled)
 
     def test_settings_file_and_environment_overrides(self) -> None:
         from agent_mini.config import Settings
@@ -43,6 +44,8 @@ class SettingsTests(unittest.TestCase):
                         "  min_score: 0.42",
                         "  min_sources: 2",
                         "  citation_required: false",
+                        "llm:",
+                        "  answer_enabled: true",
                     ]
                 ),
                 encoding="utf-8",
@@ -66,6 +69,18 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(settings.no_answer_min_score, 0.42)
         self.assertEqual(settings.no_answer_min_sources, 2)
         self.assertFalse(settings.citation_required)
+        self.assertTrue(settings.llm_answer_enabled)
+
+    def test_environment_can_enable_llm_answer_synthesis(self) -> None:
+        from agent_mini.config import Settings
+
+        old_env = _set_env({"AGENT_MINI_ENABLE_LLM_ANSWER": "true"})
+        try:
+            settings = Settings.load(path="missing-settings.yaml")
+        finally:
+            _restore_env(old_env)
+
+        self.assertTrue(settings.llm_answer_enabled)
 
     def test_external_env_aliases_map_to_real_service_settings(self) -> None:
         from agent_mini.config import Settings
@@ -97,6 +112,7 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(settings.qdrant_collection, "external_vectors")
         self.assertEqual(settings.llm_provider, "deepseek")
         self.assertEqual(settings.llm_model_id, "deepseek-v4-pro")
+        self.assertFalse(settings.llm_answer_enabled)
 
 
 def _set_env(values: dict[str, str]) -> dict[str, str | None]:

@@ -95,6 +95,7 @@ def create_ingestion_pipeline(settings: Settings) -> IngestionPipeline:
 
 
 def create_retrieval_pipeline(settings: Settings) -> RetrievalPipeline:
+    llm = create_llm(settings) if settings.llm_answer_enabled else None
     return RetrievalPipeline(
         embedding=create_embedding(settings),
         vector_store=create_vector_store(settings),
@@ -103,4 +104,6 @@ def create_retrieval_pipeline(settings: Settings) -> RetrievalPipeline:
         min_sources=settings.no_answer_min_sources,
         citation_required=settings.citation_required,
         trace_logger=JsonlTraceLogger(settings.log_dir / "query_trace.jsonl"),
+        llm=llm,
+        enable_answer_synthesis=settings.llm_answer_enabled,
     )

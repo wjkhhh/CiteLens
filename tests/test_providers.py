@@ -1,4 +1,4 @@
-# 功能：验证 provider 工厂层能按 Settings 创建默认本地组件和真实服务 adapter。
+# 功能：验证 provider 工厂创建默认组件、真实服务 adapter 和可选 LLM 查询管线。
 from __future__ import annotations
 
 import pytest
@@ -15,6 +15,7 @@ from agent_mini.providers import (
     create_bm25,
     create_embedding,
     create_llm,
+    create_retrieval_pipeline,
     create_vector_store,
 )
 
@@ -78,3 +79,35 @@ def test_provider_factories_create_real_service_adapters(tmp_path):
     assert vector_store.collection == "external_vectors"
     assert isinstance(llm, OpenAICompatibleLLM)
     assert llm.model == "deepseek-v4-pro"
+
+
+def test_retrieval_pipeline_does_not_create_llm_when_answer_synthesis_is_disabled(tmp_path):
+    settings = Settings(
+        data_dir=tmp_path,
+        llm_provider="deepseek",
+        llm_base_url="https://api.deepseek.com/v1",
+        llm_api_key="llm-key",
+        llm_model_id="deepseek-v4-pro",
+        llm_answer_enabled=False,
+    )
+
+    pipeline = create_retrieval_pipeline(settings)
+
+    assert pipeline.llm is None
+    assert pipeline.enable_answer_synthesis is False
+
+
+def test_retrieval_pipeline_creates_llm_when_answer_synthesis_is_enabled(tmp_path):
+    settings = Settings(
+        data_dir=tmp_path,
+        llm_provider="deepseek",
+        llm_base_url="https://api.deepseek.com/v1",
+        llm_api_key="llm-key",
+        llm_model_id="deepseek-v4-pro",
+        llm_answer_enabled=True,
+    )
+
+    pipeline = create_retrieval_pipeline(settings)
+
+    assert isinstance(pipeline.llm, OpenAICompatibleLLM)
+    assert pipeline.enable_answer_synthesis is True

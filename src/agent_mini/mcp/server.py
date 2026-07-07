@@ -1,4 +1,4 @@
-# 功能：实现阶段 E 最小 MCP JSON-RPC/Stdio Server 和 query_knowledge_hub 工具。
+# 功能：实现阶段 E/G 最小 MCP JSON-RPC/Stdio Server 和 query_knowledge_hub 工具。
 """Minimal dependency-free MCP JSON-RPC server for stdio transport."""
 
 from __future__ import annotations
@@ -173,6 +173,20 @@ def _format_markdown(response: RetrievalResponse) -> str:
     if not response.answerable:
         reason = response.no_answer_reason or "unknown"
         return f"## Knowledge Hub\n\nNo answer: {reason}."
+
+    if response.answer:
+        lines = ["## Knowledge Hub Answer", "", response.answer.strip()]
+        if response.citations:
+            lines.extend(["", "## Citations", ""])
+            for index, citation in enumerate(response.citations, start=1):
+                location = (
+                    f"{citation.source} p.{citation.page}"
+                    if citation.page is not None
+                    else citation.source
+                )
+                score_text = f" score={citation.score:.4f}" if citation.score is not None else ""
+                lines.append(f"{index}. {location} chunk={citation.chunk_id}{score_text}")
+        return "\n".join(lines).strip()
 
     lines = ["## Knowledge Hub Results", ""]
     for index, result in enumerate(response.results, start=1):

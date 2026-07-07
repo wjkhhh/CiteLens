@@ -41,6 +41,7 @@ class Settings:
     llm_base_url: str = ""
     llm_model_id: str = ""
     llm_timeout: int = 60
+    llm_answer_enabled: bool = False
 
     @classmethod
     def load(cls, path: str | os.PathLike[str] | None = None) -> Settings:
@@ -117,6 +118,9 @@ class Settings:
             llm_base_url=llm_base_url,
             llm_model_id=str(_env("LLM_MODEL_ID", _get(raw, "llm.model", ""))),
             llm_timeout=int(_env("LLM_TIMEOUT", _get(raw, "llm.timeout", 60))),
+            llm_answer_enabled=_parse_bool(
+                _env("AGENT_MINI_ENABLE_LLM_ANSWER", _get(raw, "llm.answer_enabled", False))
+            ),
         )
 
 
@@ -206,6 +210,18 @@ def _parse_scalar(value: str) -> Any:
         return float(value)
     except ValueError:
         return value
+
+
+def _parse_bool(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        lowered = value.strip().lower()
+        if lowered in {"1", "true", "yes", "on"}:
+            return True
+        if lowered in {"0", "false", "no", "off"}:
+            return False
+    return bool(value)
 
 
 def _get(data: dict[str, Any], dotted_key: str, default: Any) -> Any:

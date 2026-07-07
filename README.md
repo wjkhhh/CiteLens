@@ -1,6 +1,6 @@
 # agent-mini
 
-agent-mini 是一个本地优先的 Python RAG MCP Server 项目。当前已完成阶段 A-F：工程骨架、可插拔接口层、PDF 摄取链路、本地 hybrid retrieval、query trace、轻量评估、最小 MCP Stdio Server 与 `query_knowledge_hub` tool，以及 ingest -> query -> MCP -> evaluate 的端到端 MVP 验收闭环。
+agent-mini 是一个本地优先的 Python RAG MCP Server 项目。当前已完成阶段 A-F：工程骨架、可插拔接口层、PDF 摄取链路、本地 hybrid retrieval、query trace、轻量评估、最小 MCP Stdio Server 与 `query_knowledge_hub` tool，以及 ingest -> query -> MCP -> evaluate 的端到端 MVP 验收闭环。阶段 G 已开始补充 M1 稳定性能力，包含默认关闭的可选 LLM answer synthesis。
 
 ## 当前能力
 
@@ -17,6 +17,7 @@ agent-mini 是一个本地优先的 Python RAG MCP Server 项目。当前已完�
 - Trace：`logs/ingestion_trace.jsonl`、`logs/query_trace.jsonl`
 - Evaluation：golden JSONL + hit/MRR/no-answer/source coverage 指标
 - MCP：最小 JSON-RPC/Stdio Server，暴露 `query_knowledge_hub` tool
+- LLM answer synthesis：默认关闭，开启后仅基于已检索 chunks 生成答案
 
 ## 安装
 
@@ -44,7 +45,7 @@ powershell -ExecutionPolicy Bypass -File scripts\verify.ps1
 - `python -m build`
 - e2e 已加入 MCP stdio 子进程测试和阶段 F MVP 端到端闭环测试；完整验证需运行 `scripts/verify.ps1`
 
-最近完整验证状态：33 tests passed，lint/format/build/e2e 通过，其中 e2e 覆盖 MCP stdio 和阶段 F MVP 闭环。
+最近完整验证状态：45 tests passed，lint/format/build/e2e 通过，其中 e2e 覆盖 MCP stdio 和阶段 F MVP 闭环。
 
 ## 摄取 PDF
 
@@ -70,8 +71,9 @@ powershell -ExecutionPolicy Bypass -File scripts\verify.ps1
 - `results`
 - `citations`
 - `no_answer_reason`
+- `answer`：仅在显式开启 LLM answer synthesis 且检索可回答时出现
 
-当前不会调用 LLM 生成自然语言答案，只返回检索结果、引用和 no-answer 状态。
+默认不会调用 LLM 生成自然语言答案，只返回检索结果、引用和 no-answer 状态。如需启用可选生成层，配置 `AGENT_MINI_ENABLE_LLM_ANSWER=true`，并提供 `LLM_BASE_URL`、`LLM_MODEL_ID`、`LLM_API_KEY`。生成只在 no-answer 未触发时运行，失败时回退为原检索结果。
 
 ## 运行轻量评估
 
@@ -120,6 +122,7 @@ golden JSONL case 示例：
 - `EMBED_MODEL_TYPE` / `EMBED_MODEL_NAME` / `EMBED_BASE_URL` / `EMBED_API_KEY`
 - `QDRANT_URL` / `QDRANT_API_KEY` / `QDRANT_COLLECTION` / `QDRANT_VECTOR_SIZE`
 - `LLM_BASE_URL` / `LLM_MODEL_ID` / `LLM_API_KEY`
+- `AGENT_MINI_ENABLE_LLM_ANSWER=true`：显式开启查询/MCP 的可选 LLM answer synthesis
 
 真实服务验证为显式 opt-in，不进入默认 `scripts/verify.ps1`，避免无网络或服务未启动时破坏本地 MVP 验证：
 
@@ -136,7 +139,7 @@ golden JSONL case 示例：
 - 默认 `HashEmbedding` 适合 deterministic MVP 和测试；真实语义检索可切换到 `dashscope` embedding。
 - Splitter 当前是无外部依赖的 `RecursiveSplitter`，不是 LangChain splitter。
 - Rerank provider 尚未接入。
-- DeepSeek LLM provider 已可 smoke 验证，但 query/MCP 仍未生成自然语言答案，只返回检索结果和 citations。
+- DeepSeek LLM provider 已可 smoke 验证；query/MCP 可通过 `AGENT_MINI_ENABLE_LLM_ANSWER=true` 显式开启自然语言答案合成，默认仍只返回检索结果和 citations。
 - 真实 PDF 解析质量基准、fallback 和 OCR 尚未实现，计划在 M1 强化阶段处理。
 
 ## 文档入口
