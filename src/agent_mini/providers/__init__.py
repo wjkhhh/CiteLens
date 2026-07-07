@@ -1,11 +1,12 @@
-# 功能：导出 provider 工厂层，统一创建默认 embedding、向量库、稀疏索引和管线组件。
-"""Provider factories for built-in local components."""
+# 功能：导出 provider 工厂层，统一创建默认与真实服务 provider 组件。
+"""Provider factories for built-in local and optional real-service components."""
 
 from agent_mini.providers.factory import (
     ProviderConfigError,
     create_bm25,
     create_embedding,
     create_ingestion_pipeline,
+    create_llm,
     create_retrieval_pipeline,
     create_vector_store,
 )
@@ -15,6 +16,7 @@ __all__ = [
     "create_bm25",
     "create_embedding",
     "create_ingestion_pipeline",
+    "create_llm",
     "create_retrieval_pipeline",
     "create_vector_store",
 ]

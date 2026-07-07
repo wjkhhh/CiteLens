@@ -1,4 +1,4 @@
-# 功能：验证配置加载、默认值和环境变量覆盖行为。
+# 功能：验证配置加载、默认值、环境变量覆盖和真实服务 provider 映射行为。
 import os
 import sys
 import tempfile
@@ -48,20 +48,16 @@ class SettingsTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            old_env = {
-                "AGENT_MINI_DATA_DIR": os.environ.get("AGENT_MINI_DATA_DIR"),
-                "AGENT_MINI_LOG_DIR": os.environ.get("AGENT_MINI_LOG_DIR"),
-            }
-            os.environ["AGENT_MINI_DATA_DIR"] = "custom-data"
-            os.environ["AGENT_MINI_LOG_DIR"] = "custom-logs"
+            old_env = _set_env(
+                {
+                    "AGENT_MINI_DATA_DIR": "custom-data",
+                    "AGENT_MINI_LOG_DIR": "custom-logs",
+                }
+            )
             try:
                 settings = Settings.load(settings_path)
             finally:
-                for key, value in old_env.items():
-                    if value is None:
-                        os.environ.pop(key, None)
-                    else:
-                        os.environ[key] = value
+                _restore_env(old_env)
 
         self.assertEqual(settings.project_name, "demo-rag")
         self.assertEqual(settings.data_dir, Path("custom-data"))
@@ -70,6 +66,52 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(settings.no_answer_min_score, 0.42)
         self.assertEqual(settings.no_answer_min_sources, 2)
         self.assertFalse(settings.citation_required)
+
+    def test_external_env_aliases_map_to_real_service_settings(self) -> None:
+        from agent_mini.config import Settings
+
+        old_env = _set_env(
+            {
+                "EMBED_MODEL_TYPE": "dashscope",
+                "EMBED_MODEL_NAME": "text-embedding-v3",
+                "EMBED_BASE_URL": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+                "EMBED_API_KEY": "embed-secret",
+                "QDRANT_URL": "http://localhost:6333",
+                "QDRANT_COLLECTION": "external_vectors",
+                "QDRANT_VECTOR_SIZE": "1024",
+                "QDRANT_DISTANCE": "cosine",
+                "LLM_API_KEY": "llm-secret",
+                "LLM_BASE_URL": "https://api.deepseek.com/v1",
+                "LLM_MODEL_ID": "deepseek-v4-pro",
+            }
+        )
+        try:
+            settings = Settings.load(path="missing-settings.yaml")
+        finally:
+            _restore_env(old_env)
+
+        self.assertEqual(settings.embedding_provider, "dashscope")
+        self.assertEqual(settings.embedding_model, "text-embedding-v3")
+        self.assertEqual(settings.embedding_dimension, 1024)
+        self.assertEqual(settings.vector_store_provider, "qdrant")
+        self.assertEqual(settings.qdrant_collection, "external_vectors")
+        self.assertEqual(settings.llm_provider, "deepseek")
+        self.assertEqual(settings.llm_model_id, "deepseek-v4-pro")
+
+
+def _set_env(values: dict[str, str]) -> dict[str, str | None]:
+    old_env = {key: os.environ.get(key) for key in values}
+    for key, value in values.items():
+        os.environ[key] = value
+    return old_env
+
+
+def _restore_env(values: dict[str, str | None]) -> None:
+    for key, value in values.items():
+        if value is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = value
 
 
 if __name__ == "__main__":

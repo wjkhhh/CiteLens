@@ -24,47 +24,107 @@ class Settings:
     citation_required: bool = True
     embedding_provider: str = "hash"
     embedding_dimension: int = 128
+    embedding_model: str = "hash-embedding-v1"
+    embedding_base_url: str = ""
+    embedding_api_key: str = ""
+    embedding_timeout: int = 30
     vector_store_provider: str = "local_chroma"
     sparse_store_provider: str = "bm25"
+    qdrant_url: str = ""
+    qdrant_api_key: str = ""
+    qdrant_collection: str = "default"
+    qdrant_vector_size: int = 128
+    qdrant_distance: str = "cosine"
+    qdrant_timeout: int = 30
+    llm_provider: str = "none"
+    llm_api_key: str = ""
+    llm_base_url: str = ""
+    llm_model_id: str = ""
+    llm_timeout: int = 60
 
     @classmethod
     def load(cls, path: str | os.PathLike[str] | None = None) -> Settings:
         settings_path = _resolve_settings_path(path)
         raw = _load_settings_file(settings_path) if settings_path and settings_path.exists() else {}
 
-        data_dir = Path(os.environ.get("AGENT_MINI_DATA_DIR", _get(raw, "paths.data_dir", "data")))
-        log_dir = Path(os.environ.get("AGENT_MINI_LOG_DIR", _get(raw, "paths.log_dir", "logs")))
+        data_dir = Path(_env("AGENT_MINI_DATA_DIR", _get(raw, "paths.data_dir", "data")))
+        log_dir = Path(_env("AGENT_MINI_LOG_DIR", _get(raw, "paths.log_dir", "logs")))
+        default_collection = str(_get(raw, "collections.default", "default"))
+
+        embedding_provider = str(
+            _env(
+                "AGENT_MINI_EMBEDDING_PROVIDER",
+                _env("EMBED_MODEL_TYPE", _get(raw, "providers.embedding", "hash")),
+            )
+        )
+        qdrant_url = str(_env("QDRANT_URL", _get(raw, "qdrant.url", "")))
+        vector_store_provider = str(
+            _env(
+                "AGENT_MINI_VECTOR_STORE_PROVIDER",
+                _get(raw, "providers.vector_store", "qdrant" if qdrant_url else "local_chroma"),
+            )
+        )
+        llm_base_url = str(_env("LLM_BASE_URL", _get(raw, "llm.base_url", "")))
+        llm_api_key = str(_env("LLM_API_KEY", _get(raw, "llm.api_key", "")))
+        default_llm_provider = "deepseek" if llm_base_url and llm_api_key else "none"
+        llm_provider = str(
+            _env(
+                "AGENT_MINI_LLM_PROVIDER",
+                _env("LLM_PROVIDER", _get(raw, "providers.llm", default_llm_provider)),
+            )
+        )
 
         return cls(
             project_name=str(_get(raw, "project.name", "agent-mini")),
             settings_path=settings_path,
             data_dir=data_dir,
             log_dir=log_dir,
-            default_collection=str(_get(raw, "collections.default", "default")),
+            default_collection=default_collection,
             retrieval_top_k=int(_get(raw, "retrieval.top_k", 5)),
             no_answer_min_score=float(_get(raw, "no_answer.min_score", 0.2)),
             no_answer_min_sources=int(_get(raw, "no_answer.min_sources", 1)),
             citation_required=bool(_get(raw, "no_answer.citation_required", True)),
-            embedding_provider=str(
-                os.environ.get(
-                    "AGENT_MINI_EMBEDDING_PROVIDER",
-                    _get(raw, "providers.embedding", "hash"),
+            embedding_provider=embedding_provider,
+            embedding_dimension=int(
+                _env(
+                    "EMBEDDING_DIMENSION",
+                    _env("QDRANT_VECTOR_SIZE", _get(raw, "providers.embedding_dimension", 128)),
                 )
             ),
-            embedding_dimension=int(_get(raw, "providers.embedding_dimension", 128)),
-            vector_store_provider=str(
-                os.environ.get(
-                    "AGENT_MINI_VECTOR_STORE_PROVIDER",
-                    _get(raw, "providers.vector_store", "local_chroma"),
-                )
-            ),
+            embedding_model=str(_env("EMBED_MODEL_NAME", _get(raw, "embedding.model", ""))),
+            embedding_base_url=str(_env("EMBED_BASE_URL", _get(raw, "embedding.base_url", ""))),
+            embedding_api_key=str(_env("EMBED_API_KEY", _get(raw, "embedding.api_key", ""))),
+            embedding_timeout=int(_env("EMBED_TIMEOUT", _get(raw, "embedding.timeout", 30))),
+            vector_store_provider=vector_store_provider,
             sparse_store_provider=str(
-                os.environ.get(
+                _env(
                     "AGENT_MINI_SPARSE_STORE_PROVIDER",
                     _get(raw, "providers.sparse_store", "bm25"),
                 )
             ),
+            qdrant_url=qdrant_url,
+            qdrant_api_key=str(_env("QDRANT_API_KEY", _get(raw, "qdrant.api_key", ""))),
+            qdrant_collection=str(
+                _env("QDRANT_COLLECTION", _get(raw, "qdrant.collection", default_collection))
+            ),
+            qdrant_vector_size=int(
+                _env("QDRANT_VECTOR_SIZE", _get(raw, "qdrant.vector_size", 128))
+            ),
+            qdrant_distance=str(_env("QDRANT_DISTANCE", _get(raw, "qdrant.distance", "cosine"))),
+            qdrant_timeout=int(_env("QDRANT_TIMEOUT", _get(raw, "qdrant.timeout", 30))),
+            llm_provider=llm_provider,
+            llm_api_key=llm_api_key,
+            llm_base_url=llm_base_url,
+            llm_model_id=str(_env("LLM_MODEL_ID", _get(raw, "llm.model", ""))),
+            llm_timeout=int(_env("LLM_TIMEOUT", _get(raw, "llm.timeout", 60))),
         )
+
+
+def _env(name: str, default: Any) -> Any:
+    value = os.environ.get(name)
+    if value is None or value == "":
+        return default
+    return value
 
 
 def _resolve_settings_path(path: str | os.PathLike[str] | None) -> Path | None:

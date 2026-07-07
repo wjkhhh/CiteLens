@@ -4,10 +4,10 @@
 
 ## 1. 当前阶段
 
-- 阶段名称：阶段 E：MCP Server 层与 Tools
-- 目标：在阶段 D 本地检索闭环之上，实现 MCP Stdio Server 和 `query_knowledge_hub` tool。
-- 状态：已完成并通过完整验证。
-- 最近完成：阶段 D：Retrieval MVP 已完成。
+- 阶段名称：阶段 F：端到端 MVP 验收
+- 目标：在阶段 E MCP tool 之上，跑通 ingest -> query -> MCP tool -> evaluate 的最小 MVP 闭环。
+- 状态：阶段 F 已完成；真实 provider adapter 接入中，默认本地验证保持不变。
+- 最近完成：阶段 F MVP 端到端 e2e 测试已通过完整验证。
 
 ## 2. 执行原则
 
@@ -80,10 +80,10 @@
 
 ### 阶段 F：端到端 MVP 验收
 
-- [ ] 准备样例 PDF 与 golden test set。
-- [ ] 运行 ingest -> query -> MCP tool -> evaluate 的完整流程。
-- [ ] 确认 `scripts/verify.ps1` 能覆盖 lint/test/e2e。
-- [ ] 更新 README 快速开始。
+- [x] 准备样例 PDF 与 golden test set。
+- [x] 运行 ingest -> query -> MCP tool -> evaluate 的完整流程。
+- [x] 确认 `scripts/verify.ps1` 能覆盖 lint/test/e2e。
+- [x] 更新 README 快速开始。
 
 ### 阶段 G：M1 稳定性强化
 
@@ -140,6 +140,8 @@ MVP 验证阶段：
 | 2026-07-06 | 阶段 D | 完成 Query Trace JSONL、`scripts/evaluate.py`、golden JSONL 加载与轻量指标汇总 | 完成 |
 | 2026-07-06 | 阶段 D 验证 | 运行 `scripts/verify.ps1`：lint 通过、26 tests 通过、build 通过、e2e SKIP | 完成 |
 | 2026-07-07 | 阶段 E | 完成最小 MCP JSON-RPC/Stdio Server、`query_knowledge_hub` tool、handler 测试和 stdio 子进程测试；运行完整验证：lint/format/32 tests/build/MCP e2e 通过 | 完成 |
+| 2026-07-07 | 阶段 F | 新增 deterministic e2e MVP 闭环测试，覆盖摄取、查询、MCP tool、评估和 trace；运行完整验证：lint/format/33 tests/build/2 e2e 通过 | 完成 |
+| 2026-07-07 | Provider 强化 | 接入 DashScope/OpenAI-compatible embedding、Qdrant REST vector store、DeepSeek/OpenAI-compatible LLM adapter 与 opt-in 真实服务 smoke 脚本 | 待完整验证 |
 
 ## 6. 待确认事项
 

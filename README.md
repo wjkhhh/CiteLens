@@ -1,6 +1,6 @@
 # agent-mini
 
-agent-mini 是一个本地优先的 Python RAG MCP Server 项目。当前已完成阶段 A-E：工程骨架、可插拔接口层、PDF 摄取链路、本地 hybrid retrieval、query trace、轻量评估，以及最小 MCP Stdio Server 与 `query_knowledge_hub` tool。下一阶段是阶段 F：端到端 MVP 验收收口。
+agent-mini 是一个本地优先的 Python RAG MCP Server 项目。当前已完成阶段 A-F：工程骨架、可插拔接口层、PDF 摄取链路、本地 hybrid retrieval、query trace、轻量评估、最小 MCP Stdio Server 与 `query_knowledge_hub` tool，以及 ingest -> query -> MCP -> evaluate 的端到端 MVP 验收闭环。
 
 ## 当前能力
 
@@ -42,9 +42,9 @@ powershell -ExecutionPolicy Bypass -File scripts\verify.ps1
 - `ruff format --check .`
 - `pytest`
 - `python -m build`
-- e2e 已加入 MCP stdio 子进程测试；完整验证需运行 `scripts/verify.ps1`
+- e2e 已加入 MCP stdio 子进程测试和阶段 F MVP 端到端闭环测试；完整验证需运行 `scripts/verify.ps1`
 
-最近完整验证状态：32 tests passed，lint/format/build/MCP e2e 通过。
+最近完整验证状态：33 tests passed，lint/format/build/e2e 通过，其中 e2e 覆盖 MCP stdio 和阶段 F MVP 闭环。
 
 ## 摄取 PDF
 
@@ -95,9 +95,13 @@ golden JSONL case 示例：
 
 当前暴露工具：`query_knowledge_hub(query, top_k?, collection?)`。Server 从 stdin 读取一行一个 JSON-RPC 请求，并只向 stdout 写回 JSON-RPC 响应；普通调试信息不应写入 stdout。
 
+## 端到端 MVP 验收
+
+阶段 F 的 e2e 测试使用测试内注入的 deterministic PDF 文本抽取器，只替代 PDF 解析边界；摄取后的 splitter、embedding、vector store、BM25、query、MCP tool、evaluate 和 trace 均走生产代码。这样可以稳定验证 MVP 工程闭环，同时不影响后续在 M1 中提升真实 PDF 解析质量、fallback 和 OCR 能力。
+
 ## 当前内置 Provider
 
-当前 provider 工厂只支持内置本地实现：
+当前 provider 工厂默认使用本地实现，也支持按配置切换到部分真实服务：
 
 | 类型 | 配置值 | 当前实现 |
 | --- | --- | --- |
@@ -113,17 +117,27 @@ golden JSONL case 示例：
 - `AGENT_MINI_EMBEDDING_PROVIDER`
 - `AGENT_MINI_VECTOR_STORE_PROVIDER`
 - `AGENT_MINI_SPARSE_STORE_PROVIDER`
+- `EMBED_MODEL_TYPE` / `EMBED_MODEL_NAME` / `EMBED_BASE_URL` / `EMBED_API_KEY`
+- `QDRANT_URL` / `QDRANT_API_KEY` / `QDRANT_COLLECTION` / `QDRANT_VECTOR_SIZE`
+- `LLM_BASE_URL` / `LLM_MODEL_ID` / `LLM_API_KEY`
 
-真实 Chroma、Ollama、OpenAI、Qdrant、FAISS 等 provider 尚未接入。
+真实服务验证为显式 opt-in，不进入默认 `scripts/verify.ps1`，避免无网络或服务未启动时破坏本地 MVP 验证：
+
+```powershell
+.\.venv\Scripts\python.exe scripts\verify_real_services.py --env-file path\to\external.env
+```
+
+该脚本会加载 env 但不会打印密钥；DashScope embedding、Qdrant 和 DeepSeek 任一配置缺失时会 SKIP，对已配置但连通失败的服务会 FAIL。
 
 ## 当前限制
 
 - MCP Server 当前为最小 JSON-RPC/Stdio 实现，尚未接入官方 SDK。
 - `ChromaStore` 当前不是 `chromadb`，而是保留接口名的 JSON 持久化实现。
-- `HashEmbedding` 适合 deterministic MVP 和测试，不代表真实语义检索质量。
+- 默认 `HashEmbedding` 适合 deterministic MVP 和测试；真实语义检索可切换到 `dashscope` embedding。
 - Splitter 当前是无外部依赖的 `RecursiveSplitter`，不是 LangChain splitter。
 - Rerank provider 尚未接入。
-- 端到端 ingest -> query -> MCP -> evaluate 尚未完成。
+- DeepSeek LLM provider 已可 smoke 验证，但 query/MCP 仍未生成自然语言答案，只返回检索结果和 citations。
+- 真实 PDF 解析质量基准、fallback 和 OCR 尚未实现，计划在 M1 强化阶段处理。
 
 ## 文档入口
 

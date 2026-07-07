@@ -4,10 +4,10 @@
 
 ## 1. 当前验收状态
 
-- 当前阶段：阶段 E 已完成，准备进入阶段 F。
-- 最近完成：阶段 E MCP Server 层与 Tools 最小实现。
+- 当前阶段：阶段 F 最小端到端 MVP 验收已完成；正在补充 M1 前置真实 provider adapter。
+- 最近完成：阶段 F ingest -> query -> MCP tool -> evaluate 最小闭环测试。
 - 最新验证命令：`powershell -ExecutionPolicy Bypass -File scripts/verify.ps1`。
-- 最新完整验证结果：Python 3.11.7 下 lint 通过、format 通过、32 tests 通过、build 通过、MCP e2e 通过。
+- 最新完整验证结果：Python 3.11.7 下 lint 通过、format 通过、33 tests 通过、build 通过、MCP e2e 与阶段 F MVP e2e 通过。
 - 当前验证注意：请确保使用项目 `.venv`（Python 3.11.7）运行验证。
 
 ## 2. 总体验收
@@ -17,7 +17,7 @@
 - [x] 实施步骤已记录或更新在 `docs/IMPLEMENTATION_PLAN.md`。
 - [x] 可运行一键验证脚本 `scripts/verify.ps1`。
 - [x] 暂未配置的验证项会输出 `SKIP`，不造成误失败。
-- [ ] MCP Server 层完成后，最终 MVP 交付说明需包含变更摘要、验证结果和已知风险。
+- [x] MCP Server 层完成后，最终 MVP 交付说明需包含变更摘要、验证结果和已知风险。
 
 ## 3. 阶段 A 验收：工程骨架与测试基座
 
@@ -70,7 +70,8 @@
 - [x] `create_retrieval_pipeline(settings)` 统一创建查询管线。
 - [x] 未知 provider 会抛出清晰 `ProviderConfigError`。
 - [x] 当前已支持的 provider 名称：`hash`、`local_chroma`、`bm25`。
-- [ ] 真实 Chroma、Ollama、OpenAI、Qdrant、FAISS 等 provider 尚未实现，进入后续阶段后另行验收。
+- [x] Qdrant、DashScope/OpenAI-compatible embedding、DeepSeek/OpenAI-compatible LLM adapter 已实现；真实服务连通性通过 `scripts/verify_real_services.py` 单独验收。
+- [ ] 真实 Chroma、Ollama、FAISS、Ragas/DeepEval、rerank 等 provider 尚未实现，进入后续阶段后另行验收。
 
 ## 8. 阶段 E 验收：MCP Server 层与 Tools
 
@@ -85,10 +86,10 @@
 
 ## 9. 阶段 F 验收：端到端 MVP
 
-- [ ] 准备可提交的样例 PDF 或测试 fixture。
-- [ ] 完成 ingest -> query -> MCP tool -> evaluate 端到端流程。
-- [ ] `scripts/verify.ps1` 覆盖或调用最小 e2e 验证；未配置时不再只依赖 npm/package.json 判断。
-- [ ] README 快速开始覆盖安装、摄取、查询、评估和 MCP 启动。
+- [x] 准备可提交的样例 PDF 或测试 fixture。
+- [x] 完成 ingest -> query -> MCP tool -> evaluate 端到端流程。
+- [x] `scripts/verify.ps1` 覆盖或调用最小 e2e 验证；未配置时不再只依赖 npm/package.json 判断。
+- [x] README 快速开始覆盖安装、摄取、查询、评估和 MCP 启动。
 
 ## 10. 当前已知限制
 
@@ -96,7 +97,7 @@
 - 当前默认 embedding 是 `HashEmbedding`，用于本地 deterministic MVP 和测试；不代表真实语义检索质量。
 - 当前 Splitter 是无外部依赖的 `RecursiveSplitter`，不是 LangChain `RecursiveCharacterTextSplitter`。
 - 默认 PDF 解析依赖 MarkItDown；复杂 PDF、表格、扫描件和 OCR fallback 尚未实现。
-- 当前没有 LLM 生成回答，只返回检索结果、citations 和 no-answer 状态。
+- DeepSeek/OpenAI-compatible LLM adapter 已接入并可 smoke 验证；当前 query/MCP 仍没有 LLM 生成回答，只返回检索结果、citations 和 no-answer 状态。
 - MCP Server 当前为最小 JSON-RPC/Stdio 实现，尚未接入官方 MCP SDK。
 
 ## 11. 自动化验证
@@ -113,7 +114,7 @@ powershell -ExecutionPolicy Bypass -File scripts/verify.ps1
 - [x] `ruff format --check .` 通过。
 - [x] `pytest` 通过。
 - [x] `python -m build` 通过。
-- [ ] e2e 在阶段 E/F 补齐前允许 `SKIP`。
+- [x] e2e 已覆盖 MCP stdio 和阶段 F MVP 闭环。
 
 ## 12. M1/M2/M3 扩展触发条件
 

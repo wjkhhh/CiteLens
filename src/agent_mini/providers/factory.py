@@ -1,4 +1,4 @@
-# 功能：根据 Settings 创建项目内置 provider，避免 CLI 和服务层重复初始化组件。
+# 功能：根据 Settings 创建项目内置与真实服务 provider，避免 CLI 和服务层重复初始化组件。
 from __future__ import annotations
 
 from agent_mini.config import Settings
@@ -9,9 +9,13 @@ from agent_mini.ingestion.storage.bm25 import BM25Indexer
 from agent_mini.ingestion.trace import JsonlTraceLogger
 from agent_mini.libs.embedding.base import BaseEmbedding
 from agent_mini.libs.embedding.hash import HashEmbedding
+from agent_mini.libs.embedding.openai_compatible import OpenAICompatibleEmbedding
+from agent_mini.libs.llm.base import BaseLLM
+from agent_mini.libs.llm.openai_compatible import OpenAICompatibleLLM
 from agent_mini.libs.splitter.recursive import RecursiveSplitter
 from agent_mini.libs.vector_store.base import BaseVectorStore
 from agent_mini.libs.vector_store.chroma import ChromaStore
+from agent_mini.libs.vector_store.qdrant import QdrantVectorStore
 from agent_mini.retrieval.pipeline import RetrievalPipeline
 
 
@@ -23,6 +27,18 @@ def create_embedding(settings: Settings) -> BaseEmbedding:
     provider = settings.embedding_provider.lower()
     if provider == "hash":
         return HashEmbedding(dimension=settings.embedding_dimension)
+    if provider in {"dashscope", "openai_compatible", "openai-compatible"}:
+        model = settings.embedding_model or "text-embedding-v3"
+        base_url = (
+            settings.embedding_base_url or "https://dashscope.aliyuncs.com/compatible-mode/v1"
+        )
+        return OpenAICompatibleEmbedding(
+            api_key=settings.embedding_api_key,
+            base_url=base_url,
+            model=model,
+            dimension=settings.embedding_dimension,
+            timeout=settings.embedding_timeout,
+        )
     raise ProviderConfigError(f"Unsupported embedding provider: {settings.embedding_provider}")
 
 
@@ -30,6 +46,15 @@ def create_vector_store(settings: Settings) -> BaseVectorStore:
     provider = settings.vector_store_provider.lower()
     if provider == "local_chroma":
         return ChromaStore(settings.data_dir / "db" / "chroma")
+    if provider == "qdrant":
+        return QdrantVectorStore(
+            url=settings.qdrant_url,
+            collection=settings.qdrant_collection,
+            vector_size=settings.qdrant_vector_size,
+            distance=settings.qdrant_distance,
+            api_key=settings.qdrant_api_key,
+            timeout=settings.qdrant_timeout,
+        )
     raise ProviderConfigError(
         f"Unsupported vector store provider: {settings.vector_store_provider}"
     )
@@ -42,6 +67,19 @@ def create_bm25(settings: Settings) -> BM25Indexer:
     raise ProviderConfigError(
         f"Unsupported sparse store provider: {settings.sparse_store_provider}"
     )
+
+
+def create_llm(settings: Settings) -> BaseLLM:
+    provider = settings.llm_provider.lower()
+    if provider in {"deepseek", "openai_compatible", "openai-compatible"}:
+        base_url = settings.llm_base_url or "https://api.deepseek.com/v1"
+        return OpenAICompatibleLLM(
+            api_key=settings.llm_api_key,
+            base_url=base_url,
+            model=settings.llm_model_id,
+            timeout=settings.llm_timeout,
+        )
+    raise ProviderConfigError(f"Unsupported LLM provider: {settings.llm_provider}")
 
 
 def create_ingestion_pipeline(settings: Settings) -> IngestionPipeline:
