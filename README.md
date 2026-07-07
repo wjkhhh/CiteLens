@@ -1,6 +1,6 @@
 # agent-mini
 
-agent-mini 是一个本地优先的 Python RAG MCP Server 项目。当前已完成阶段 A-D：工程骨架、可插拔接口层、PDF 摄取链路、本地 hybrid retrieval、query trace 和轻量评估。下一阶段是阶段 E：MCP Stdio Server 与 `query_knowledge_hub` tool。
+agent-mini 是一个本地优先的 Python RAG MCP Server 项目。当前已完成阶段 A-E：工程骨架、可插拔接口层、PDF 摄取链路、本地 hybrid retrieval、query trace、轻量评估，以及最小 MCP Stdio Server 与 `query_knowledge_hub` tool。下一阶段是阶段 F：端到端 MVP 验收收口。
 
 ## 当前能力
 
@@ -16,6 +16,7 @@ agent-mini 是一个本地优先的 Python RAG MCP Server 项目。当前已完�
 - no-answer：支持 `min_score`、`min_sources`、`citation_required`
 - Trace：`logs/ingestion_trace.jsonl`、`logs/query_trace.jsonl`
 - Evaluation：golden JSONL + hit/MRR/no-answer/source coverage 指标
+- MCP：最小 JSON-RPC/Stdio Server，暴露 `query_knowledge_hub` tool
 
 ## 安装
 
@@ -41,9 +42,9 @@ powershell -ExecutionPolicy Bypass -File scripts\verify.ps1
 - `ruff format --check .`
 - `pytest`
 - `python -m build`
-- e2e 当前 `SKIP`，待阶段 E/F 补齐 MCP 和端到端验证
+- e2e 已加入 MCP stdio 子进程测试；完整验证需运行 `scripts/verify.ps1`
 
-最近验证状态：26 tests passed，lint/build 通过。
+最近完整验证状态：32 tests passed，lint/format/build/MCP e2e 通过。
 
 ## 摄取 PDF
 
@@ -86,6 +87,14 @@ golden JSONL case 示例：
 
 评估输出包含 case 明细和平均指标，例如 `hit`、`mrr`、`no_answer_correct`、`source_coverage`。
 
+## MCP Stdio Server
+
+```powershell
+.\.venv\Scripts\python.exe scripts\mcp_server.py
+```
+
+当前暴露工具：`query_knowledge_hub(query, top_k?, collection?)`。Server 从 stdin 读取一行一个 JSON-RPC 请求，并只向 stdout 写回 JSON-RPC 响应；普通调试信息不应写入 stdout。
+
 ## 当前内置 Provider
 
 当前 provider 工厂只支持内置本地实现：
@@ -109,7 +118,7 @@ golden JSONL case 示例：
 
 ## 当前限制
 
-- MCP Server 尚未实现，`query_knowledge_hub` 还不能通过 MCP Client 调用。
+- MCP Server 当前为最小 JSON-RPC/Stdio 实现，尚未接入官方 SDK。
 - `ChromaStore` 当前不是 `chromadb`，而是保留接口名的 JSON 持久化实现。
 - `HashEmbedding` 适合 deterministic MVP 和测试，不代表真实语义检索质量。
 - Splitter 当前是无外部依赖的 `RecursiveSplitter`，不是 LangChain splitter。

@@ -1,4 +1,4 @@
-﻿# 实施计划
+# 实施计划
 
 本文档用于记录项目的阶段拆分、里程碑状态与验证方式，遵循 `docs/SPEC.md` 中的 MVP/M1/M2/M3 分层。
 
@@ -6,7 +6,7 @@
 
 - 阶段名称：阶段 E：MCP Server 层与 Tools
 - 目标：在阶段 D 本地检索闭环之上，实现 MCP Stdio Server 和 `query_knowledge_hub` tool。
-- 状态：待开始
+- 状态：已完成并通过完整验证。
 - 最近完成：阶段 D：Retrieval MVP 已完成。
 
 ## 2. 执行原则
@@ -71,11 +71,12 @@
 
 ### 阶段 E：MCP Server 层与 Tools
 
-- [ ] 实现 MCP Stdio Server。
-- [ ] 确保 stdout 只输出合法 MCP/JSON-RPC 消息。
-- [ ] 实现 `query_knowledge_hub(query, top_k?, collection?)`。
-- [ ] 返回 Markdown + structured citations 或明确 no-answer。
-- [ ] 添加子进程协议测试：`initialize`、`tools/list`、`tools/call`。
+- [x] 实现 MCP Stdio Server。
+- [x] 确保 stdout 只输出合法 MCP/JSON-RPC 消息。
+- [x] 实现 `query_knowledge_hub(query, top_k?, collection?)`。
+- [x] 返回 Markdown + structured citations 或明确 no-answer。
+- [x] 添加子进程协议测试：`initialize`、`tools/list`、`tools/call`。
+- [x] 运行完整 `scripts/verify.ps1`，确认阶段 E 测试在项目 `.venv` 下全部通过。
 
 ### 阶段 F：端到端 MVP 验收
 
@@ -138,6 +139,7 @@ MVP 验证阶段：
 | 2026-07-06 | 阶段 D 验证 | 运行 `scripts/verify.ps1`：lint 通过、23 tests 通过、build 通过、e2e SKIP | 完成 |
 | 2026-07-06 | 阶段 D | 完成 Query Trace JSONL、`scripts/evaluate.py`、golden JSONL 加载与轻量指标汇总 | 完成 |
 | 2026-07-06 | 阶段 D 验证 | 运行 `scripts/verify.ps1`：lint 通过、26 tests 通过、build 通过、e2e SKIP | 完成 |
+| 2026-07-07 | 阶段 E | 完成最小 MCP JSON-RPC/Stdio Server、`query_knowledge_hub` tool、handler 测试和 stdio 子进程测试；运行完整验证：lint/format/32 tests/build/MCP e2e 通过 | 完成 |
 
 ## 6. 待确认事项
 
@@ -145,5 +147,3 @@ MVP 验证阶段：
 - MarkItDown 样例 PDF 解析质量是否满足 MVP。
 - no-answer 阈值的初始默认值。
 - 是否在阶段 D 后续将本地 JSON 版 `ChromaStore` 替换为真实 Chroma 依赖，还是等到 MCP 闭环稳定后再替换。
-
-

@@ -1,14 +1,14 @@
 # 验收标准
 
-本文档定义项目各阶段完成时必须满足的验收条件。当前项目已完成阶段 A-D，下一阶段是阶段 E：MCP Server 层与 Tools。M1/M2/M3 扩展项只有进入对应阶段后才提升为必验项。
+本文档定义项目各阶段完成时必须满足的验收条件。当前项目已完成阶段 A-E，下一阶段是阶段 F：端到端 MVP 验收。M1/M2/M3 扩展项只有进入对应阶段后才提升为必验项。
 
 ## 1. 当前验收状态
 
-- 当前阶段：阶段 E 待开始。
-- 最近完成：阶段 D Retrieval MVP。
+- 当前阶段：阶段 E 已完成，准备进入阶段 F。
+- 最近完成：阶段 E MCP Server 层与 Tools 最小实现。
 - 最新验证命令：`powershell -ExecutionPolicy Bypass -File scripts/verify.ps1`。
-- 最新验证结果：lint 通过、format 通过、26 tests 通过、build 通过、e2e SKIP。
-- 当前 e2e SKIP 原因：MCP Server 与端到端脚本尚未实现；进入阶段 E/F 后补齐。
+- 最新完整验证结果：Python 3.11.7 下 lint 通过、format 通过、32 tests 通过、build 通过、MCP e2e 通过。
+- 当前验证注意：请确保使用项目 `.venv`（Python 3.11.7）运行验证。
 
 ## 2. 总体验收
 
@@ -74,13 +74,14 @@
 
 ## 8. 阶段 E 验收：MCP Server 层与 Tools
 
-- [ ] Server 支持 `initialize`、`tools/list`、`tools/call` 的最小调用路径。
-- [ ] stdout 只包含合法 MCP/JSON-RPC 消息。
-- [ ] 普通日志、调试信息和错误堆栈只输出到 stderr 或日志文件。
-- [ ] 实现 `query_knowledge_hub(query, top_k?, collection?)`。
-- [ ] Tool 返回 Markdown + structured citations 或明确 no-answer。
-- [ ] Tool 错误返回遵循 MCP/JSON-RPC 错误结构，不污染 stdout。
-- [ ] 添加 MCP 子进程协议测试。
+- [x] Server 支持 `initialize`、`tools/list`、`tools/call` 的最小调用路径。
+- [x] stdout 只包含合法 MCP/JSON-RPC 消息。
+- [x] 普通日志、调试信息和错误堆栈只输出到 stderr 或日志文件。
+- [x] 实现 `query_knowledge_hub(query, top_k?, collection?)`。
+- [x] Tool 返回 Markdown + structured citations 或明确 no-answer。
+- [x] Tool 错误返回遵循 MCP/JSON-RPC 错误结构，不污染 stdout。
+- [x] 添加 MCP 子进程协议测试。
+- [x] 运行完整 `scripts/verify.ps1`，确认阶段 E 新增测试在项目 `.venv` 下通过。
 
 ## 9. 阶段 F 验收：端到端 MVP
 
@@ -96,7 +97,7 @@
 - 当前 Splitter 是无外部依赖的 `RecursiveSplitter`，不是 LangChain `RecursiveCharacterTextSplitter`。
 - 默认 PDF 解析依赖 MarkItDown；复杂 PDF、表格、扫描件和 OCR fallback 尚未实现。
 - 当前没有 LLM 生成回答，只返回检索结果、citations 和 no-answer 状态。
-- MCP Server 尚未实现，因此完整 MVP 对外工具调用链路仍未完成。
+- MCP Server 当前为最小 JSON-RPC/Stdio 实现，尚未接入官方 MCP SDK。
 
 ## 11. 自动化验证
 

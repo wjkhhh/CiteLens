@@ -1,0 +1,95 @@
+# 功能：以子进程验证阶段 E MCP stdio 入口只在 stdout 输出 JSON-RPC 响应。
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+
+from agent_mini.core.types import ChunkRecord
+from agent_mini.ingestion.storage.bm25 import BM25Indexer
+from agent_mini.libs.embedding.hash import HashEmbedding
+from agent_mini.libs.vector_store.chroma import ChromaStore
+
+
+def test_mcp_stdio_initialize_list_and_call_use_json_rpc_stdout(tmp_path):
+    data_dir = tmp_path / "data"
+    log_dir = tmp_path / "logs"
+    settings_path = tmp_path / "settings.yaml"
+    settings_path.write_text(
+        "\n".join(
+            [
+                "no_answer:",
+                "  min_score: 0.0",
+                "  min_sources: 1",
+                "  citation_required: true",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    _seed_indexes(data_dir)
+    requests = [
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {"protocolVersion": "2025-06-18"},
+        },
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+        {
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {
+                "name": "query_knowledge_hub",
+                "arguments": {"query": "alpha retrieval", "top_k": 1, "collection": "manuals"},
+            },
+        },
+    ]
+    env = {
+        **os.environ,
+        "AGENT_MINI_SETTINGS": str(settings_path),
+        "AGENT_MINI_DATA_DIR": str(data_dir),
+        "AGENT_MINI_LOG_DIR": str(log_dir),
+    }
+
+    result = subprocess.run(
+        [sys.executable, "scripts/mcp_server.py"],
+        input="\n".join(json.dumps(request) for request in requests) + "\n",
+        capture_output=True,
+        check=False,
+        text=True,
+        env=env,
+        timeout=10,
+    )
+
+    assert result.returncode == 0
+    assert result.stderr == ""
+    responses = [json.loads(line) for line in result.stdout.splitlines()]
+    assert [response["id"] for response in responses] == [1, 2, 3]
+    assert responses[0]["result"]["capabilities"]["tools"] == {}
+    assert responses[1]["result"]["tools"][0]["name"] == "query_knowledge_hub"
+    tool_result = responses[2]["result"]
+    assert tool_result["isError"] is False
+    assert "alpha.pdf" in tool_result["content"][0]["text"]
+    assert tool_result["structuredContent"]["citations"][0]["source"] == "alpha.pdf"
+
+
+def _seed_indexes(data_dir):
+    embedding = HashEmbedding(dimension=128)
+    vector_store = ChromaStore(data_dir / "db" / "chroma")
+    bm25 = BM25Indexer(data_dir / "db" / "bm25")
+    text = "Alpha retrieval handbook explains the local MCP knowledge hub."
+    vector = embedding.embed_texts([text])[0]
+    records = [
+        ChunkRecord(
+            chunk_id="chunk-alpha",
+            text=text,
+            metadata={"source": "alpha.pdf", "page": "1", "collection": "manuals"},
+            embedding=vector,
+            embedding_model=embedding.model_name,
+            embedding_dim=128,
+        )
+    ]
+    vector_store.upsert(records)
+    bm25.upsert(records)
