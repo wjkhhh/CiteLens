@@ -12,7 +12,7 @@ agent-mini 是一个本地优先的 Python RAG MCP Server 项目。当前已完�
 - Dense 索引：当前本地 JSON 版 `ChromaStore`
 - Sparse 索引：BM25 JSON 持久化
 - IndexManifest：成功摄取后记录 chunk/vector/BM25 写入清单
-- DocumentManager：支持按 source 删除向量、BM25、SQLite history 和 manifest，并提供轻量 reconcile 报告
+- DocumentManager：支持按 source 删除向量、BM25、SQLite history 和 manifest，并通过 CLI 提供轻量 reconcile 报告
 - Provider 工厂：统一创建 embedding、vector store、BM25、ingestion/retrieval pipeline
 - Retrieval：Dense + Sparse + RRF Fusion
 - no-answer：支持 `min_score`、`min_sources`、`citation_required`
@@ -47,7 +47,7 @@ powershell -ExecutionPolicy Bypass -File scripts\verify.ps1
 - `python -m build`
 - e2e 已加入 MCP stdio 子进程测试和阶段 F MVP 端到端闭环测试；完整验证需运行 `scripts/verify.ps1`
 
-最近完整验证状态：54 tests passed，lint/format/build/e2e 通过，其中 e2e 覆盖 MCP stdio 和阶段 F MVP 闭环。
+最近完整验证状态：57 tests passed，lint/format/build/e2e 通过，其中 e2e 覆盖 MCP stdio 和阶段 F MVP 闭环。
 
 ## 摄取 PDF
 
@@ -142,6 +142,23 @@ golden JSONL case 示例：
 
 该验证会使用临时本地目录保存 BM25、SQLite 和 trace，并在默认模式下按本次 validation 的 metadata 删除写入 Qdrant 的向量。
 
+## 文档索引管理
+
+检查 manifest 与本地 vector/BM25 索引是否一致：
+
+```powershell
+.\.venv\Scripts\python.exe scripts\manage_documents.py reconcile
+```
+
+如需在自动化脚本中把不一致视为失败，可增加 `--fail-on-drift`，发现缺失记录时会返回退出码 2。
+
+按原始 source 删除一个已摄取文档的向量、BM25、SQLite history 和 manifest 记录：
+
+```powershell
+.\.venv\Scripts\python.exe scripts\manage_documents.py delete-by-source --source path\to\file.pdf --collection default
+```
+
+该命令依赖摄取成功后写入的 `IndexManifest`；当前不执行 rebuild/repair 或事务回滚。
 ## 当前限制
 
 - MCP Server 当前为最小 JSON-RPC/Stdio 实现，尚未接入官方 SDK。
@@ -151,7 +168,7 @@ golden JSONL case 示例：
 - Rerank provider 尚未接入。
 - DeepSeek LLM provider 已可 smoke 验证；query/MCP 可通过 `AGENT_MINI_ENABLE_LLM_ANSWER=true` 显式开启自然语言答案合成，默认仍只返回检索结果和 citations。
 - 真实 ingest/query 验证已提供 opt-in 脚本，但仍不进入默认 `scripts/verify.ps1`，以免外部网络或服务状态影响本地回归。
-- DocumentManager 当前提供库级删除和 reconcile 能力，尚未暴露独立 CLI 或 MCP 管理工具。
+- DocumentManager 当前已提供库级能力和独立 CLI；MCP 管理工具、rebuild/repair 与事务回滚尚未实现。
 - 真实 PDF 解析质量基准、fallback 和 OCR 尚未实现，计划在 M1 强化阶段处理。
 
 ## 文档入口

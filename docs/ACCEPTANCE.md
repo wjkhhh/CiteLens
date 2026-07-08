@@ -5,9 +5,9 @@
 ## 1. 当前验收状态
 
 - 当前阶段：阶段 F 最小端到端 MVP 验收已完成；阶段 G 正在补充 M1 稳定性能力，包括真实 provider adapter 和默认关闭的 LLM answer synthesis。
-- 最近完成：阶段 G 新增 `DocumentManager` / `IndexManifest` 最小一致性地基，并保留可选 LLM answer synthesis 默认关闭。
+- 最近完成：阶段 G 新增 `DocumentManager` / `IndexManifest` 最小一致性地基，并暴露 `scripts/manage_documents.py` 本地管理 CLI；可选 LLM answer synthesis 仍默认关闭。
 - 最新验证命令：`powershell -ExecutionPolicy Bypass -File scripts/verify.ps1`。
-- 最新完整验证结果：Python 3.11.7 下 lint 通过、format 通过、54 tests 通过、build 通过、MCP e2e 与阶段 F MVP e2e 通过。
+- 最新完整验证结果：Python 3.11.7 下 lint 通过、format 通过、57 tests 通过、build 通过、MCP e2e 与阶段 F MVP e2e 通过。
 - 当前验证注意：请确保使用项目 `.venv`（Python 3.11.7）运行验证。
 
 ## 2. 总体验收
@@ -104,6 +104,7 @@
 - [x] 成功摄取后可写入 `IndexManifest`，记录 document、collection、source、content hash、chunk/vector/BM25 ids。
 - [x] `DocumentManager.delete_by_source()` 可基于 manifest 删除 vector store、BM25、SQLite history 和 manifest。
 - [x] `DocumentManager.reconcile()` 可只读报告 manifest 中缺失的 vector/BM25 ids。
+- [x] `scripts/manage_documents.py` 提供 `reconcile` 和 `delete-by-source` CLI，输出稳定 JSON。
 
 ## 11. 当前已知限制
 
@@ -113,7 +114,7 @@
 - 默认 PDF 解析依赖 MarkItDown；复杂 PDF、表格、扫描件和 OCR fallback 尚未实现。
 - DeepSeek/OpenAI-compatible LLM adapter 已接入并可 smoke 验证；query/MCP 的 LLM 生成回答必须显式开启，默认关闭。
 - MCP Server 当前为最小 JSON-RPC/Stdio 实现，尚未接入官方 MCP SDK。
-- DocumentManager 当前为库级能力，尚未提供 CLI/MCP 管理入口；跨存储删除为顺序执行，尚未实现事务回滚。
+- DocumentManager 当前已提供库级能力和本地 CLI；尚未提供 MCP 管理入口，跨存储删除为顺序执行，尚未实现事务回滚。
 
 ## 12. 自动化验证
 

@@ -7,7 +7,7 @@
 - 阶段名称：阶段 G：M1 稳定性强化
 - 目标：在阶段 F MVP 闭环之上，按最小路径补充真实 provider 与可选 LLM answer synthesis，同时保持默认本地验证稳定。
 - 状态：阶段 F 已完成；真实 provider adapter 已接入；可选 LLM answer synthesis 已实现并通过完整验证。
-- 最近完成：阶段 G 新增 `DocumentManager` / `IndexManifest` 最小一致性地基，默认本地验证仍保持外部服务无关。
+- 最近完成：阶段 G 新增 `DocumentManager` / `IndexManifest` 最小一致性地基，并暴露本地文档索引管理 CLI；默认本地验证仍保持外部服务无关。
 
 ## 2. 执行原则
 
@@ -90,6 +90,7 @@
 - [ ] 增加 PDF fallback 解析器和解析质量基准。
 - [x] 引入 `DocumentManager` / `IndexManifest`。
 - [x] 增加删除和 reconcile 跨存储一致性地基。
+- [x] 暴露 `scripts/manage_documents.py`，支持 `reconcile` 与 `delete-by-source`。
 - [ ] 增加重建、修复和事务回滚能力。
 - [x] 沉淀真实 embedding + Qdrant ingest/query/citations/trace/cleanup opt-in 验证脚本。
 - [ ] 补充 MCP 协议边界测试和错误路径测试。
@@ -147,6 +148,7 @@ MVP 验证阶段：
 | 2026-07-07 | 阶段 G | 增加默认关闭的 LLM answer synthesis，开启后仅基于检索 chunks 生成答案并保留 no-answer/citations 边界；完整验证 45 tests/build/2 e2e 通过 | 完成 |
 | 2026-07-07 | 阶段 G | 新增 `scripts/verify_real_ingest_query.py`，将真实 embedding + Qdrant 的摄取、查询、citations、trace 和向量清理验证从手动 inline 命令沉淀为 opt-in 脚本 | 完成 |
 | 2026-07-07 | 阶段 G | 新增 `DocumentManager` / `JsonIndexManifestStore`，摄取成功后记录 manifest，并支持按 source 删除 vector/BM25/SQLite/manifest 与只读 reconcile 缺口报告 | 完成 |
+| 2026-07-08 | 阶段 G | 新增 `scripts/manage_documents.py`，将 DocumentManager 的 reconcile 和 delete-by-source 能力暴露为 JSON CLI，并补充聚焦测试和文档 | 完成 |
 
 ## 6. 待确认事项
 
