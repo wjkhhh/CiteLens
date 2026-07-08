@@ -4,6 +4,8 @@ from __future__ import annotations
 import pytest
 
 from agent_mini.config import Settings
+from agent_mini.ingestion.document_manager import DocumentManager
+from agent_mini.ingestion.manifest import JsonIndexManifestStore
 from agent_mini.ingestion.storage.bm25 import BM25Indexer
 from agent_mini.libs.embedding.hash import HashEmbedding
 from agent_mini.libs.embedding.openai_compatible import OpenAICompatibleEmbedding
@@ -13,8 +15,10 @@ from agent_mini.libs.vector_store.qdrant import QdrantVectorStore
 from agent_mini.providers import (
     ProviderConfigError,
     create_bm25,
+    create_document_manager,
     create_embedding,
     create_llm,
+    create_manifest_store,
     create_retrieval_pipeline,
     create_vector_store,
 )
@@ -32,6 +36,17 @@ def test_provider_factories_create_default_local_components(tmp_path):
     assert vector_store.persist_dir == tmp_path / "db" / "chroma"
     assert isinstance(bm25, BM25Indexer)
     assert bm25.persist_dir == tmp_path / "db" / "bm25"
+
+
+def test_provider_factories_create_manifest_store_and_document_manager(tmp_path):
+    settings = Settings(data_dir=tmp_path)
+
+    manifest_store = create_manifest_store(settings)
+    manager = create_document_manager(settings)
+
+    assert isinstance(manifest_store, JsonIndexManifestStore)
+    assert manifest_store.path == tmp_path / "db" / "manifests" / "index.json"
+    assert isinstance(manager, DocumentManager)
 
 
 def test_provider_factories_reject_unknown_names(tmp_path):

@@ -59,6 +59,32 @@ class BM25Indexer:
     def count(self) -> int:
         return len(self._documents)
 
+    def get_by_ids(self, ids: list[str]) -> list[ChunkRecord]:
+        records: list[ChunkRecord] = []
+        for chunk_id in ids:
+            document = self._documents.get(chunk_id)
+            if document is None:
+                continue
+            records.append(
+                ChunkRecord(
+                    chunk_id=chunk_id,
+                    text=str(document["text"]),
+                    metadata=dict(document.get("metadata", {})),
+                    sparse_terms=dict(document.get("terms", {})),
+                )
+            )
+        return records
+
+    def delete_by_ids(self, ids: list[str]) -> int:
+        deleted = 0
+        for chunk_id in ids:
+            if chunk_id in self._documents:
+                del self._documents[chunk_id]
+                deleted += 1
+        if deleted:
+            self._persist()
+        return deleted
+
     def _score(self, query_terms: list[str], document: dict[str, Any], avg_len: float) -> float:
         k1 = 1.5
         b = 0.75

@@ -11,6 +11,8 @@ agent-mini 是一个本地优先的 Python RAG MCP Server 项目。当前已完�
 - Chunking：保留 `source`、`page`、`chunk_index`、offset metadata
 - Dense 索引：当前本地 JSON 版 `ChromaStore`
 - Sparse 索引：BM25 JSON 持久化
+- IndexManifest：成功摄取后记录 chunk/vector/BM25 写入清单
+- DocumentManager：支持按 source 删除向量、BM25、SQLite history 和 manifest，并提供轻量 reconcile 报告
 - Provider 工厂：统一创建 embedding、vector store、BM25、ingestion/retrieval pipeline
 - Retrieval：Dense + Sparse + RRF Fusion
 - no-answer：支持 `min_score`、`min_sources`、`citation_required`
@@ -45,7 +47,7 @@ powershell -ExecutionPolicy Bypass -File scripts\verify.ps1
 - `python -m build`
 - e2e 已加入 MCP stdio 子进程测试和阶段 F MVP 端到端闭环测试；完整验证需运行 `scripts/verify.ps1`
 
-最近完整验证状态：45 tests passed，lint/format/build/e2e 通过，其中 e2e 覆盖 MCP stdio 和阶段 F MVP 闭环。
+最近完整验证状态：54 tests passed，lint/format/build/e2e 通过，其中 e2e 覆盖 MCP stdio 和阶段 F MVP 闭环。
 
 ## 摄取 PDF
 
@@ -132,6 +134,14 @@ golden JSONL case 示例：
 
 该脚本会加载 env 但不会打印密钥；DashScope embedding、Qdrant 和 DeepSeek 任一配置缺失时会 SKIP，对已配置但连通失败的服务会 FAIL。
 
+真实 ingest/query 链路也提供独立 opt-in 验证，使用 synthetic 文本绕过 PDF 解析边界，后续 embedding、Qdrant、BM25、retrieval、citations、trace 和向量清理均走生产代码：
+
+```powershell
+.\.venv\Scripts\python.exe scripts\verify_real_ingest_query.py --env-file path\to\external.env
+```
+
+该验证会使用临时本地目录保存 BM25、SQLite 和 trace，并在默认模式下按本次 validation 的 metadata 删除写入 Qdrant 的向量。
+
 ## 当前限制
 
 - MCP Server 当前为最小 JSON-RPC/Stdio 实现，尚未接入官方 SDK。
@@ -140,6 +150,8 @@ golden JSONL case 示例：
 - Splitter 当前是无外部依赖的 `RecursiveSplitter`，不是 LangChain splitter。
 - Rerank provider 尚未接入。
 - DeepSeek LLM provider 已可 smoke 验证；query/MCP 可通过 `AGENT_MINI_ENABLE_LLM_ANSWER=true` 显式开启自然语言答案合成，默认仍只返回检索结果和 citations。
+- 真实 ingest/query 验证已提供 opt-in 脚本，但仍不进入默认 `scripts/verify.ps1`，以免外部网络或服务状态影响本地回归。
+- DocumentManager 当前提供库级删除和 reconcile 能力，尚未暴露独立 CLI 或 MCP 管理工具。
 - 真实 PDF 解析质量基准、fallback 和 OCR 尚未实现，计划在 M1 强化阶段处理。
 
 ## 文档入口

@@ -7,10 +7,11 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TypeVar
 
-from agent_mini.core.types import Document, TraceContext
+from agent_mini.core.types import Document, IndexManifest, TraceContext
 from agent_mini.ingestion.encoding import DenseEncoder
 from agent_mini.ingestion.file_integrity import SQLiteFileIntegrityStore, compute_file_sha256
 from agent_mini.ingestion.loaders.base import BaseLoader
+from agent_mini.ingestion.manifest import JsonIndexManifestStore
 from agent_mini.ingestion.storage.bm25 import BM25Indexer
 from agent_mini.ingestion.trace import JsonlTraceLogger
 from agent_mini.libs.embedding.base import BaseEmbedding
@@ -54,6 +55,7 @@ class IngestionPipeline:
         vector_store: BaseVectorStore,
         bm25: BM25Indexer,
         integrity_store: SQLiteFileIntegrityStore,
+        manifest_store: JsonIndexManifestStore | None = None,
         trace_logger: JsonlTraceLogger | None = None,
     ) -> None:
         self.loader = loader
@@ -62,6 +64,7 @@ class IngestionPipeline:
         self.vector_store = vector_store
         self.bm25 = bm25
         self.integrity_store = integrity_store
+        self.manifest_store = manifest_store
         self.trace_logger = trace_logger
 
     def run(self, path: str | Path, *, collection: str = "default") -> IngestionResult:
@@ -126,6 +129,18 @@ class IngestionPipeline:
                 file_hash=content_hash,
                 chunk_count=len(chunk_ids),
             )
+            if self.manifest_store is not None:
+                self.manifest_store.upsert(
+                    IndexManifest(
+                        document_id=document.id,
+                        collection=collection,
+                        source_path=str(source_path),
+                        content_hash=content_hash,
+                        chunk_ids=chunk_ids,
+                        vector_store_ids=chunk_ids,
+                        bm25_doc_ids=chunk_ids,
+                    )
+                )
             return self._finish(
                 trace,
                 IngestionResult(

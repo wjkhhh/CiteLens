@@ -4,9 +4,11 @@
 from agent_mini.providers.factory import (
     ProviderConfigError,
     create_bm25,
+    create_document_manager,
     create_embedding,
     create_ingestion_pipeline,
     create_llm,
+    create_manifest_store,
     create_retrieval_pipeline,
     create_vector_store,
 )
@@ -14,9 +16,11 @@ from agent_mini.providers.factory import (
 __all__ = [
     "ProviderConfigError",
     "create_bm25",
+    "create_document_manager",
     "create_embedding",
     "create_ingestion_pipeline",
     "create_llm",
+    "create_manifest_store",
     "create_retrieval_pipeline",
     "create_vector_store",
 ]

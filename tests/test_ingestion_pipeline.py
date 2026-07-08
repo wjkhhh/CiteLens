@@ -5,6 +5,7 @@ import json
 
 from agent_mini.ingestion.file_integrity import SQLiteFileIntegrityStore
 from agent_mini.ingestion.loaders.pdf import PdfLoader
+from agent_mini.ingestion.manifest import JsonIndexManifestStore
 from agent_mini.ingestion.pipeline import IngestionPipeline
 from agent_mini.ingestion.storage.bm25 import BM25Indexer
 from agent_mini.ingestion.trace import JsonlTraceLogger
@@ -23,6 +24,7 @@ def test_pipeline_ingests_pdf_into_dense_and_bm25_indexes_with_trace(tmp_path):
     vector_store = ChromaStore(tmp_path / "chroma")
     bm25 = BM25Indexer(tmp_path / "bm25")
     integrity_store = SQLiteFileIntegrityStore(tmp_path / "history.sqlite3")
+    manifest_store = JsonIndexManifestStore(tmp_path / "manifests.json")
     trace_logger = JsonlTraceLogger(tmp_path / "traces.jsonl")
     pipeline = IngestionPipeline(
         loader=loader,
@@ -31,6 +33,7 @@ def test_pipeline_ingests_pdf_into_dense_and_bm25_indexes_with_trace(tmp_path):
         vector_store=vector_store,
         bm25=bm25,
         integrity_store=integrity_store,
+        manifest_store=manifest_store,
         trace_logger=trace_logger,
     )
 
@@ -42,6 +45,13 @@ def test_pipeline_ingests_pdf_into_dense_and_bm25_indexes_with_trace(tmp_path):
     assert result.vector_count == len(result.chunk_ids)
     assert result.bm25_count == len(result.chunk_ids)
     assert integrity_store.should_skip(result.content_hash)
+    manifest = manifest_store.get_by_source(str(pdf_path), "manuals")
+    assert manifest is not None
+    assert manifest.document_id == result.document.id
+    assert manifest.content_hash == result.content_hash
+    assert manifest.chunk_ids == result.chunk_ids
+    assert manifest.vector_store_ids == result.chunk_ids
+    assert manifest.bm25_doc_ids == result.chunk_ids
 
     stored_records = vector_store.get_by_ids(result.chunk_ids)
     assert len(stored_records) == len(result.chunk_ids)

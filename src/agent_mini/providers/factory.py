@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 from agent_mini.config import Settings
+from agent_mini.ingestion.document_manager import DocumentManager
 from agent_mini.ingestion.file_integrity import SQLiteFileIntegrityStore
 from agent_mini.ingestion.loaders.pdf import PdfLoader
+from agent_mini.ingestion.manifest import JsonIndexManifestStore
 from agent_mini.ingestion.pipeline import IngestionPipeline
 from agent_mini.ingestion.storage.bm25 import BM25Indexer
 from agent_mini.ingestion.trace import JsonlTraceLogger
@@ -69,6 +71,10 @@ def create_bm25(settings: Settings) -> BM25Indexer:
     )
 
 
+def create_manifest_store(settings: Settings) -> JsonIndexManifestStore:
+    return JsonIndexManifestStore(settings.data_dir / "db" / "manifests" / "index.json")
+
+
 def create_llm(settings: Settings) -> BaseLLM:
     provider = settings.llm_provider.lower()
     if provider in {"deepseek", "openai_compatible", "openai-compatible"}:
@@ -90,6 +96,7 @@ def create_ingestion_pipeline(settings: Settings) -> IngestionPipeline:
         vector_store=create_vector_store(settings),
         bm25=create_bm25(settings),
         integrity_store=SQLiteFileIntegrityStore(settings.data_dir / "ingestion_history.sqlite3"),
+        manifest_store=create_manifest_store(settings),
         trace_logger=JsonlTraceLogger(settings.log_dir / "ingestion_trace.jsonl"),
     )
 
@@ -106,4 +113,13 @@ def create_retrieval_pipeline(settings: Settings) -> RetrievalPipeline:
         trace_logger=JsonlTraceLogger(settings.log_dir / "query_trace.jsonl"),
         llm=llm,
         enable_answer_synthesis=settings.llm_answer_enabled,
+    )
+
+
+def create_document_manager(settings: Settings) -> DocumentManager:
+    return DocumentManager(
+        vector_store=create_vector_store(settings),
+        bm25=create_bm25(settings),
+        integrity_store=SQLiteFileIntegrityStore(settings.data_dir / "ingestion_history.sqlite3"),
+        manifest_store=create_manifest_store(settings),
     )
