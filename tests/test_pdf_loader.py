@@ -4,6 +4,24 @@ from pathlib import Path
 import pytest
 
 from agent_mini.ingestion.loaders import PdfLoader, PdfLoaderError
+from agent_mini.ingestion.loaders.pdf_parsers import (
+    PdfParserConversionError,
+    PdfParserDependencyError,
+)
+
+
+class StubParser:
+    def __init__(self, name: str, *, text: str = "", error: Exception | None = None):
+        self.name = name
+        self.text = text
+        self.error = error
+        self.calls = 0
+
+    def parse(self, path: Path) -> str:
+        self.calls += 1
+        if self.error is not None:
+            raise self.error
+        return self.text
 
 
 def test_pdf_loader_outputs_document_with_markdown_and_metadata(tmp_path: Path) -> None:
@@ -22,7 +40,7 @@ def test_pdf_loader_outputs_document_with_markdown_and_metadata(tmp_path: Path) 
     assert document.metadata["source_path"] == str(pdf_path)
     assert document.metadata["page_count"] == 2
     assert document.metadata["parser"] == "injected-converter"
-    assert document.parser_version == "pdf-loader-v1"
+    assert document.parser_version == "pdf-loader-v2"
     assert document.content_hash is not None
     assert "# guide" in document.text
     assert "<!-- page: 1 -->" in document.text
@@ -39,9 +57,119 @@ def test_pdf_loader_rejects_non_pdf_path(tmp_path: Path) -> None:
         PdfLoader(converter=lambda path: "text").load(text_path)
 
 
-def test_pdf_loader_reports_missing_converter_dependency(tmp_path: Path) -> None:
+def test_pdf_loader_uses_first_acceptable_parser(tmp_path: Path) -> None:
     pdf_path = tmp_path / "guide.pdf"
-    pdf_path.write_bytes(b"%PDF-1.4 fake")
+    pdf_path.write_bytes(b"fake")
+    primary = StubParser("primary", text="alpha")
+    fallback = StubParser("fallback", text="beta")
 
-    with pytest.raises(PdfLoaderError, match="MarkItDown"):
-        PdfLoader().load(pdf_path)
+    document = PdfLoader(parsers=[primary, fallback]).load(pdf_path)
+
+    assert document.metadata["parser"] == "primary"
+    assert document.metadata["fallback_used"] is False
+    assert document.metadata["parser_attempts"] == [
+        {"parser": "primary", "status": "accepted", "reason": None}
+    ]
+    assert fallback.calls == 0
+
+
+@pytest.mark.parametrize(
+    ("error", "status"),
+    [
+        (PdfParserDependencyError("missing"), "dependency_missing"),
+        (PdfParserConversionError("broken"), "parser_error"),
+    ],
+)
+def test_pdf_loader_falls_back_after_parser_error(
+    tmp_path: Path, error: Exception, status: str
+) -> None:
+    pdf_path = tmp_path / "guide.pdf"
+    pdf_path.write_bytes(b"fake")
+
+    document = PdfLoader(
+        parsers=[
+            StubParser("primary", error=error),
+            StubParser("fallback", text="page one\fpage two"),
+        ]
+    ).load(pdf_path)
+
+    assert document.metadata["parser"] == "fallback"
+    assert document.metadata["fallback_used"] is True
+    assert document.metadata["parser_attempts"][0]["status"] == status
+    assert document.metadata["parser_attempts"][1]["status"] == "accepted"
+    assert document.metadata["pdf_quality"]["acceptable"] is True
+    assert document.metadata["page_count"] == 2
+    assert "<!-- page: 1 -->" in document.text
+    assert "<!-- page: 2 -->" in document.text
+
+
+def test_pdf_loader_falls_back_after_quality_rejection(tmp_path: Path) -> None:
+    pdf_path = tmp_path / "guide.pdf"
+    pdf_path.write_bytes(b"fake")
+
+    document = PdfLoader(
+        parsers=[
+            StubParser("primary", text="---"),
+            StubParser("fallback", text="usable text"),
+        ]
+    ).load(pdf_path)
+
+    assert document.metadata["parser_attempts"][0] == {
+        "parser": "primary",
+        "status": "quality_rejected",
+        "reason": "no_alphanumeric_text",
+    }
+
+
+def test_pdf_loader_keeps_converter_as_the_only_parser(tmp_path: Path) -> None:
+    pdf_path = tmp_path / "guide.pdf"
+    pdf_path.write_bytes(b"fake")
+
+    document = PdfLoader(converter=lambda _: "short").load(pdf_path)
+
+    assert document.metadata["parser"] == "injected-converter"
+    assert document.metadata["fallback_used"] is False
+
+
+def test_pdf_loader_rejects_converter_and_parsers_together() -> None:
+    with pytest.raises(ValueError, match="converter and parsers"):
+        PdfLoader(converter=lambda _: "text", parsers=[StubParser("parser", text="text")])
+
+
+def test_pdf_loader_reports_dependency_install_hint(tmp_path: Path) -> None:
+    pdf_path = tmp_path / "guide.pdf"
+    pdf_path.write_bytes(b"fake")
+    parsers = [
+        StubParser("one", error=PdfParserDependencyError("missing")),
+        StubParser("two", error=PdfParserDependencyError("missing")),
+    ]
+
+    with pytest.raises(PdfLoaderError, match=r"agent-mini\[pdf\]"):
+        PdfLoader(parsers=parsers).load(pdf_path)
+
+
+def test_pdf_loader_reports_normalized_attempt_order_without_raw_error(tmp_path: Path) -> None:
+    pdf_path = tmp_path / "broken.pdf"
+    pdf_path.write_bytes(b"fake")
+    parsers = [
+        StubParser("one", error=PdfParserConversionError("secret-one")),
+        StubParser("two", error=PdfParserConversionError("secret-two")),
+    ]
+
+    with pytest.raises(PdfLoaderError) as exc_info:
+        PdfLoader(parsers=parsers).load(pdf_path)
+
+    message = str(exc_info.value)
+    assert "one=parser_error, two=parser_error" in message
+    assert "secret-one" not in message
+    assert "secret-two" not in message
+
+
+def test_pdf_loader_reports_ocr_hint_when_all_text_is_unusable(tmp_path: Path) -> None:
+    pdf_path = tmp_path / "scan.pdf"
+    pdf_path.write_bytes(b"fake")
+
+    with pytest.raises(PdfLoaderError, match="OCR"):
+        PdfLoader(parsers=[StubParser("one", text=""), StubParser("two", text="---")]).load(
+            pdf_path
+        )

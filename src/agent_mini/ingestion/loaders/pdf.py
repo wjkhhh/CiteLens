@@ -1,29 +1,64 @@
-# 功能：将 PDF 文件解析为 canonical Markdown Document，并保留基础 metadata。
-"""PDF loader with a MarkItDown-first conversion strategy."""
+# 功能：编排 PDF parser fallback，评估文本质量并生成 canonical Markdown Document。
+"""PDF loader with parser fallback and quality-aware conversion."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import Literal, TypedDict
 
 from agent_mini.core.types import Document
 from agent_mini.ingestion.file_integrity import compute_file_sha256
 from agent_mini.ingestion.loaders.base import BaseLoader
+from agent_mini.ingestion.loaders.pdf_parsers import (
+    CallablePdfParser,
+    MarkItDownPdfParser,
+    PdfParser,
+    PdfParserConversionError,
+    PdfParserDependencyError,
+    PdfTextQualityPolicy,
+    PdfTextQualityReport,
+    PyMuPdfParser,
+)
 
 PdfConverter = Callable[[Path], str]
+AttemptStatus = Literal["accepted", "dependency_missing", "parser_error", "quality_rejected"]
+
+
+class ParserAttempt(TypedDict):
+    parser: str
+    status: AttemptStatus
+    reason: str | None
 
 
 class PdfLoaderError(RuntimeError):
-    """Raised when a PDF cannot be converted into text."""
+    """Raised when no PDF parser can produce acceptable text."""
 
 
 class PdfLoader(BaseLoader):
-    """Loads PDF files into canonical Markdown."""
+    """Loads PDF files into canonical Markdown using an ordered parser chain."""
 
-    parser_version = "pdf-loader-v1"
+    parser_version = "pdf-loader-v2"
 
-    def __init__(self, converter: PdfConverter | None = None) -> None:
-        self._converter = converter
+    def __init__(
+        self,
+        converter: PdfConverter | None = None,
+        *,
+        parsers: Sequence[PdfParser] | None = None,
+        quality_policy: PdfTextQualityPolicy | None = None,
+    ) -> None:
+        if converter is not None and parsers is not None:
+            raise ValueError("converter and parsers cannot be provided together.")
+        if converter is not None:
+            resolved_parsers: Sequence[PdfParser] = [CallablePdfParser(converter)]
+        elif parsers is not None:
+            resolved_parsers = parsers
+        else:
+            resolved_parsers = [MarkItDownPdfParser(), PyMuPdfParser()]
+        if not resolved_parsers:
+            raise ValueError("At least one PDF parser is required.")
+        self._parsers = tuple(resolved_parsers)
+        self._quality_policy = quality_policy or PdfTextQualityPolicy()
 
     def load(self, path: str | Path, *, collection: str = "default") -> Document:
         pdf_path = Path(path)
@@ -32,7 +67,7 @@ class PdfLoader(BaseLoader):
         if not pdf_path.exists():
             raise FileNotFoundError(pdf_path)
 
-        raw_text = self._convert(pdf_path)
+        raw_text, parser_name, fallback_used, attempts, quality_report = self._convert(pdf_path)
         pages = _split_pages(raw_text)
         markdown = _to_canonical_markdown(title=pdf_path.stem, pages=pages)
         file_hash = compute_file_sha256(pdf_path)
@@ -47,34 +82,66 @@ class PdfLoader(BaseLoader):
                 "title": pdf_path.stem,
                 "page_count": len(pages),
                 "images": [],
-                "parser": "injected-converter" if self._converter else "markitdown",
+                "parser": parser_name,
+                "fallback_used": fallback_used,
+                "parser_attempts": attempts,
+                "pdf_quality": quality_report.to_dict(),
             },
             collection=collection,
             content_hash=file_hash,
             parser_version=self.parser_version,
         )
 
-    def _convert(self, path: Path) -> str:
-        if self._converter is not None:
-            return self._converter(path)
+    def _convert(
+        self, path: Path
+    ) -> tuple[str, str, bool, list[ParserAttempt], PdfTextQualityReport]:
+        attempts: list[ParserAttempt] = []
+        for index, parser in enumerate(self._parsers):
+            try:
+                text = parser.parse(path)
+            except PdfParserDependencyError:
+                attempts.append(
+                    {"parser": parser.name, "status": "dependency_missing", "reason": None}
+                )
+                continue
+            except PdfParserConversionError:
+                attempts.append({"parser": parser.name, "status": "parser_error", "reason": None})
+                continue
 
-        try:
-            from markitdown import MarkItDown  # type: ignore[import-not-found]
-        except ImportError as exc:
+            quality = self._quality_policy.evaluate(text)
+            if not quality.acceptable:
+                attempts.append(
+                    {
+                        "parser": parser.name,
+                        "status": "quality_rejected",
+                        "reason": quality.reason,
+                    }
+                )
+                continue
+
+            attempts.append({"parser": parser.name, "status": "accepted", "reason": None})
+            return text, parser.name, index > 0, attempts, quality
+
+        attempts_text = _format_attempts(attempts)
+        if all(attempt["status"] == "dependency_missing" for attempt in attempts):
             raise PdfLoaderError(
-                "MarkItDown is required for default PDF conversion. "
-                "Install it or inject a converter into PdfLoader."
-            ) from exc
+                "No PDF parser dependency is installed. Install agent-mini[pdf]. "
+                f"Attempts: {attempts_text}"
+            )
+        if any(attempt["status"] == "quality_rejected" for attempt in attempts):
+            raise PdfLoaderError(
+                "No usable text was extracted from the PDF; OCR may be required. "
+                f"Attempts: {attempts_text}"
+            )
+        raise PdfLoaderError(f"All PDF parsers failed. Attempts: {attempts_text}")
 
-        try:
-            result = MarkItDown().convert(str(path))
-        except Exception as exc:  # pragma: no cover - external dependency boundary
-            raise PdfLoaderError(f"Failed to convert PDF with MarkItDown: {path}") from exc
 
-        text_content = getattr(result, "text_content", None)
-        if not isinstance(text_content, str) or not text_content.strip():
-            raise PdfLoaderError(f"MarkItDown returned empty content for PDF: {path}")
-        return text_content
+def _format_attempts(attempts: Sequence[ParserAttempt]) -> str:
+    return ", ".join(
+        f"{attempt['parser']}={attempt['status']}"
+        + (f"({attempt['reason']})" if attempt["reason"] else "")
+        for attempt in attempts
+    )
 
 
 def _split_pages(text: str) -> list[str]:
