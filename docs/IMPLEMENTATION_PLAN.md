@@ -6,8 +6,8 @@
 
 - 阶段名称：阶段 G：M1 稳定性强化
 - 目标：在阶段 F MVP 闭环之上，按最小路径补充真实 provider 与可选 LLM answer synthesis，同时保持默认本地验证稳定。
-- 状态：阶段 F 已完成；真实 provider adapter 已接入；可选 LLM answer synthesis 已实现并通过完整验证。
-- 最近完成：阶段 G 新增 `DocumentManager` / `IndexManifest` 最小一致性地基，并暴露本地文档索引管理 CLI；默认本地验证仍保持外部服务无关。
+- 状态：阶段 F 已完成；真实 provider adapter、可选 LLM answer synthesis 与文本可提取 PDF fallback 已实现并通过完整验证。
+- 最近完成：阶段 G 新增 `DocumentManager` / `IndexManifest` 最小一致性地基，并暴露本地文档索引管理 CLI；MarkItDown -> PyMuPDF fallback、质量报告、metadata 和 trace 已补齐；默认本地验证仍保持外部服务无关。
 
 ## 2. 执行原则
 
@@ -87,7 +87,7 @@
 
 ### 阶段 G：M1 稳定性强化
 
-- [ ] 增加 PDF fallback 解析器和解析质量基准。
+- [x] 增加文本可提取 PDF 的 MarkItDown -> PyMuPDF fallback 解析器和基础文本质量基准，并记录 parser/质量 metadata 与 trace。
 - [x] 引入 `DocumentManager` / `IndexManifest`。
 - [x] 增加删除和 reconcile 跨存储一致性地基。
 - [x] 暴露 `scripts/manage_documents.py`，支持 `reconcile` 与 `delete-by-source`。
@@ -150,6 +150,7 @@ MVP 验证阶段：
 | 2026-07-07 | 阶段 G | 新增 `DocumentManager` / `JsonIndexManifestStore`，摄取成功后记录 manifest，并支持按 source 删除 vector/BM25/SQLite/manifest 与只读 reconcile 缺口报告 | 完成 |
 | 2026-07-08 | 阶段 G | 新增 `scripts/manage_documents.py`，将 DocumentManager 的 reconcile 和 delete-by-source 能力暴露为 JSON CLI，并补充聚焦测试和文档 | 完成 |
 | 2026-07-14 | 阶段 G | 强化 MCP malformed JSON、method/tool、params/arguments 和内部异常边界；诊断分流到 stderr；完整验证 69 tests/build/2 e2e 通过 | 完成 |
+| 2026-07-14 | 阶段 G | 完成文本可提取 PDF 的 MarkItDown -> PyMuPDF fallback、基础质量报告、metadata/trace 与真实两页 PDF opt-in 冒烟；Python 3.11.7 下安装 `pdf` extra 前后完整验证均为 92 tests 通过，真实冒烟结果为 `parser='pymupdf' pages=2 fallback=True quality=True` | 完成 |
 
 ## 6. 待确认事项
 

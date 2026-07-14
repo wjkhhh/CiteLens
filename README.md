@@ -1,12 +1,12 @@
 # agent-mini
 
-agent-mini 是一个本地优先的 Python RAG MCP Server 项目。当前已完成阶段 A-F：工程骨架、可插拔接口层、PDF 摄取链路、本地 hybrid retrieval、query trace、轻量评估、最小 MCP Stdio Server 与 `query_knowledge_hub` tool，以及 ingest -> query -> MCP -> evaluate 的端到端 MVP 验收闭环。阶段 G 已开始补充 M1 稳定性能力，包含默认关闭的可选 LLM answer synthesis。
+agent-mini 是一个本地优先的 Python RAG MCP Server 项目。当前已完成阶段 A-F：工程骨架、可插拔接口层、PDF 摄取链路、本地 hybrid retrieval、query trace、轻量评估、最小 MCP Stdio Server 与 `query_knowledge_hub` tool，以及 ingest -> query -> MCP -> evaluate 的端到端 MVP 验收闭环。阶段 G 已补充 M1 稳定性能力，包含默认关闭的可选 LLM answer synthesis 和文本可提取 PDF 的 parser fallback。
 
 ## 当前能力
 
 - Python 包结构：`src/agent_mini/`、`tests/`、`pyproject.toml`
 - 配置加载：`Settings.load()` 支持 YAML 和环境变量覆盖
-- PDF 摄取：MarkItDown first，输出 canonical Markdown
+- PDF 摄取：MarkItDown first，PyMuPDF fallback，输出 canonical Markdown
 - 文件完整性：SHA256 + SQLite 摄取历史，支持重复文件跳过
 - Chunking：保留 `source`、`page`、`chunk_index`、offset metadata
 - Dense 索引：当前本地 JSON 版 `ChromaStore`
@@ -23,10 +23,10 @@ agent-mini 是一个本地优先的 Python RAG MCP Server 项目。当前已完�
 
 ## 安装
 
-使用项目虚拟环境安装开发依赖：
+使用项目虚拟环境安装开发依赖和 PDF parser extra：
 
 ```powershell
-.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+.\.venv\Scripts\python.exe -m pip install -e ".[dev,pdf]"
 ```
 
 当前项目验证过的虚拟环境 Python 版本是 3.11.7。
@@ -47,7 +47,15 @@ powershell -ExecutionPolicy Bypass -File scripts\verify.ps1
 - `python -m build`
 - e2e 已加入 MCP stdio 子进程测试和阶段 F MVP 端到端闭环测试；完整验证需运行 `scripts/verify.ps1`
 
-最近完整验证状态：69 tests passed，lint/format/build/e2e 通过，其中 e2e 覆盖 MCP stdio 和阶段 F MVP 闭环。
+最近完整验证状态：92 tests passed，lint/format/build/e2e 通过，其中 e2e 覆盖 MCP stdio 和阶段 F MVP 闭环。
+
+真实 PDF fallback 冒烟验证是显式 opt-in，不进入默认 `scripts/verify.ps1`：
+
+```powershell
+.\.venv\Scripts\python.exe scripts\verify_real_pdf_fallback.py
+```
+
+该脚本会生成两页文本 PDF，强制主 parser 失败，并确认 PyMuPDF fallback、页数、fallback 标记和文本质量报告。最近一次结果为 `parser='pymupdf' pages=2 fallback=True quality=True`。
 
 ## 摄取 PDF
 
@@ -57,8 +65,11 @@ powershell -ExecutionPolicy Bypass -File scripts\verify.ps1
 
 说明：
 
-- 默认 PDF 转换依赖 MarkItDown。
-- 复杂 PDF、表格、扫描件和 OCR fallback 尚未实现，计划在 M1 强化。
+- 默认 parser 链为 MarkItDown first；主 parser 缺依赖、转换失败或文本质量不合格时，继续尝试 PyMuPDF。
+- 成功结果会保留 `parser`、`page_count`、`fallback_used`、`parser_attempts` 和 `pdf_quality` metadata；摄取 trace 的 `load` 阶段也会记录 parser、fallback 和质量结果。
+- 扫描件尚未接入 OCR；当所有 parser 只能得到不可用文本时，会明确提示可能需要 OCR。
+- 复杂表格、页眉页脚和版面还原不属于当前质量基准，仍需后续增强。
+- PyMuPDF 采用 AGPL/商业双重许可；商业分发前必须复核适用许可并完成合规评估。
 - 当前 CLI 支持单文件摄取，目录批量摄取后续扩展。
 
 ## 本地查询
@@ -169,7 +180,7 @@ golden JSONL case 示例：
 - DeepSeek LLM provider 已可 smoke 验证；query/MCP 可通过 `AGENT_MINI_ENABLE_LLM_ANSWER=true` 显式开启自然语言答案合成，默认仍只返回检索结果和 citations。
 - 真实 ingest/query 验证已提供 opt-in 脚本，但仍不进入默认 `scripts/verify.ps1`，以免外部网络或服务状态影响本地回归。
 - DocumentManager 当前已提供库级能力和独立 CLI；MCP 管理工具、rebuild/repair 与事务回滚尚未实现。
-- 真实 PDF 解析质量基准、fallback 和 OCR 尚未实现，计划在 M1 强化阶段处理。
+- 文本可提取 PDF 已支持 MarkItDown -> PyMuPDF fallback；OCR、复杂表格和高级版面质量仍未实现。
 
 ## 文档入口
 

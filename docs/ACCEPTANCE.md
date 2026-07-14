@@ -4,10 +4,10 @@
 
 ## 1. 当前验收状态
 
-- 当前阶段：阶段 F 最小端到端 MVP 验收已完成；阶段 G 正在补充 M1 稳定性能力，包括真实 provider adapter 和默认关闭的 LLM answer synthesis。
-- 最近完成：阶段 G 已强化 MCP 协议边界、参数错误路径和内部异常 stderr 分流；`DocumentManager` / `IndexManifest` 与本地管理 CLI 已完成最小一致性地基。
+- 当前阶段：阶段 F 最小端到端 MVP 验收已完成；阶段 G 正在补充 M1 稳定性能力，包括真实 provider adapter、默认关闭的 LLM answer synthesis 和文本可提取 PDF fallback。
+- 最近完成：阶段 G 已强化 MCP 协议边界、参数错误路径和内部异常 stderr 分流；`DocumentManager` / `IndexManifest` 与本地管理 CLI 已完成最小一致性地基；MarkItDown -> PyMuPDF fallback 已完成。
 - 最新验证命令：`powershell -ExecutionPolicy Bypass -File scripts/verify.ps1`。
-- 最新完整验证结果：Python 3.11.7 下 lint 通过、format 通过、69 tests 通过、build 通过、MCP e2e 与阶段 F MVP e2e 通过。
+- 最新完整验证结果：Python 3.11.7 下 lint 通过、format 通过、92 tests 通过、build 通过、MCP e2e 与阶段 F MVP e2e 通过；安装 `pdf` extra 前后完整验证均通过。
 - 当前验证注意：请确保使用项目 `.venv`（Python 3.11.7）运行验证。
 
 ## 2. 总体验收
@@ -37,7 +37,7 @@
 ## 5. 阶段 C 验收：Ingestion Pipeline MVP
 
 - [x] PDF Loader 可将 PDF 转换为 canonical Markdown，默认 MarkItDown first。
-- [x] 默认 PDF Loader 在未安装 MarkItDown 或解析失败时给出明确错误。
+- [x] 默认 PDF Loader 使用 MarkItDown first、PyMuPDF fallback；全部 parser 缺依赖或失败时给出明确错误。
 - [x] 支持 SHA256 文件完整性检查。
 - [x] SQLite 摄取历史可记录 processing/success/failed，并支持重复文件跳过。
 - [x] Markdown chunking 保留 `source`、`page`、`chunk_index`、`start_offset`、`end_offset` metadata。
@@ -94,6 +94,13 @@
 - [x] README 快速开始覆盖安装、摄取、查询、评估和 MCP 启动。
 
 ## 10. 阶段 G 验收：M1 稳定性强化
+
+- [x] 默认 PDF parser chain 为 MarkItDown first、PyMuPDF fallback，覆盖依赖缺失、转换失败和质量拒绝后的继续尝试。
+- [x] PDF 文本质量报告记录非空白字符、字母数字字符、控制字符比例、`acceptable` 和拒绝原因。
+- [x] PDF metadata 保留所选 `parser`、`page_count`、`fallback_used`、`parser_attempts` 和 `pdf_quality`。
+- [x] Ingestion trace 的 `load` 阶段保留 `parser`、`fallback_used` 和 `pdf_quality`。
+- [x] 真实两页 PDF fallback 冒烟脚本通过：`parser='pymupdf' pages=2 fallback=True quality=True`；该验证为 opt-in，不进入默认 `scripts/verify.ps1`。
+- [x] 扫描件没有可用文本时会给出 OCR 可能必需的明确错误；当前未实现 OCR。
 
 - [x] `AGENT_MINI_ENABLE_LLM_ANSWER` 默认关闭，避免影响本地 deterministic MVP。
 - [x] 开启后 `create_retrieval_pipeline(settings)` 注入 LLM provider。
