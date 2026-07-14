@@ -53,9 +53,22 @@ def test_mcp_stdio_initialize_list_and_call_use_json_rpc_stdout(tmp_path):
         "AGENT_MINI_LOG_DIR": str(log_dir),
     }
 
+    protocol_error_lines = [
+        "{not-json",
+        json.dumps({"jsonrpc": "2.0", "id": 4, "method": "unknown/method"}),
+        json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 5,
+                "method": "tools/call",
+                "params": {"name": "query_knowledge_hub", "arguments": []},
+            }
+        ),
+    ]
     result = subprocess.run(
         [sys.executable, "scripts/mcp_server.py"],
-        input="\n".join(json.dumps(request) for request in requests) + "\n",
+        input="\n".join([*(json.dumps(request) for request in requests), *protocol_error_lines])
+        + "\n",
         capture_output=True,
         check=False,
         text=True,
@@ -66,13 +79,19 @@ def test_mcp_stdio_initialize_list_and_call_use_json_rpc_stdout(tmp_path):
     assert result.returncode == 0
     assert result.stderr == ""
     responses = [json.loads(line) for line in result.stdout.splitlines()]
-    assert [response["id"] for response in responses] == [1, 2, 3]
+    assert [response["id"] for response in responses] == [1, 2, 3, None, 4, 5]
     assert responses[0]["result"]["capabilities"]["tools"] == {}
     assert responses[1]["result"]["tools"][0]["name"] == "query_knowledge_hub"
     tool_result = responses[2]["result"]
     assert tool_result["isError"] is False
     assert "alpha.pdf" in tool_result["content"][0]["text"]
     assert tool_result["structuredContent"]["citations"][0]["source"] == "alpha.pdf"
+    assert [response["error"]["code"] for response in responses[3:]] == [
+        -32700,
+        -32601,
+        -32602,
+    ]
+    assert responses[5]["error"]["message"] == "Tool arguments must be an object."
 
 
 def _seed_indexes(data_dir):

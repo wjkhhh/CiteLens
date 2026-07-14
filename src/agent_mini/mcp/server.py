@@ -30,10 +30,15 @@ class McpServer:
         self.default_top_k = default_top_k
         self.default_collection = default_collection
 
-    def handle_message(self, message: dict[str, Any]) -> dict[str, Any] | None:
+    def handle_message(
+        self,
+        message: dict[str, Any],
+        *,
+        error_reporter: Callable[[str], None] | None = None,
+    ) -> dict[str, Any] | None:
         request_id = message.get("id")
         method = message.get("method")
-        params = message.get("params") or {}
+        params = message.get("params", {})
 
         if request_id is None:
             return None
@@ -55,7 +60,10 @@ class McpServer:
         except ValueError as exc:
             return _error(request_id, -32602, str(exc))
         except Exception as exc:
-            return _error(request_id, -32603, f"Internal error: {exc}")
+            if error_reporter is not None:
+                detail = str(exc).replace("\r", "\\r").replace("\n", "\\n")
+                error_reporter(f"{type(exc).__name__}: {detail}")
+            return _error(request_id, -32603, "Internal error.")
 
     def _initialize(self, params: dict[str, Any]) -> dict[str, Any]:
         requested_version = params.get("protocolVersion")
@@ -70,7 +78,7 @@ class McpServer:
 
     def _call_tool(self, params: dict[str, Any]) -> dict[str, Any]:
         name = params.get("name")
-        arguments = params.get("arguments") or {}
+        arguments = params.get("arguments", {})
         if name != TOOL_NAME:
             raise ValueError(f"Unknown tool: {name}")
         if not isinstance(arguments, dict):
@@ -110,27 +118,34 @@ def run_stdio_server(
     output_stream = stdout or sys.stdout
     error_stream = stderr or sys.stderr
 
+    def report_error(message: str) -> None:
+        error_stream.write(message + "\n")
+        error_stream.flush()
+
     for line in input_stream:
         if not line.strip():
             continue
-        response = _handle_line(server, line)
+        response = _handle_line(server, line, error_reporter=report_error)
         if response is None:
             continue
         output_stream.write(json.dumps(response, ensure_ascii=False, separators=(",", ":")) + "\n")
         output_stream.flush()
-        if response.get("error") and response["error"]["code"] == -32700:
-            error_stream.flush()
     return 0
 
 
-def _handle_line(server: McpServer, line: str) -> dict[str, Any] | None:
+def _handle_line(
+    server: McpServer,
+    line: str,
+    *,
+    error_reporter: Callable[[str], None] | None = None,
+) -> dict[str, Any] | None:
     try:
         message = json.loads(line)
     except json.JSONDecodeError as exc:
         return _error(None, -32700, f"Parse error: {exc.msg}")
     if not isinstance(message, dict):
         return _error(None, -32600, "JSON-RPC message must be an object.")
-    return server.handle_message(message)
+    return server.handle_message(message, error_reporter=error_reporter)
 
 
 def _query_tool_schema() -> dict[str, Any]:

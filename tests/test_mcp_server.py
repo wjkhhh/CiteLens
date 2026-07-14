@@ -1,8 +1,13 @@
 # 功能：验证阶段 E/G MCP handler 的协议响应、工具列表、工具调用、生成答案渲染和错误结构。
 from __future__ import annotations
 
+import io
+import json
+
+import pytest
+
 from agent_mini.core.types import Citation, RetrievalResult
-from agent_mini.mcp.server import McpServer
+from agent_mini.mcp.server import McpServer, run_stdio_server
 from agent_mini.retrieval.pipeline import RetrievalResponse
 
 
@@ -20,6 +25,17 @@ class FakePipeline:
     ) -> RetrievalResponse:
         self.calls.append({"query": query, "top_k": top_k, "collection": collection})
         return self.response
+
+
+class ExplodingPipeline:
+    def query(
+        self,
+        query: str,
+        *,
+        top_k: int = 5,
+        collection: str | None = None,
+    ) -> RetrievalResponse:
+        raise RuntimeError("sensitive provider detail\nsecond line")
 
 
 def test_initialize_returns_server_capabilities():
@@ -115,6 +131,126 @@ def test_tools_call_returns_json_rpc_error_for_unknown_tool():
 
     assert response["error"]["code"] == -32602
     assert "Unknown tool" in response["error"]["message"]
+
+
+@pytest.mark.parametrize("params", [None, []])
+def test_params_must_be_an_object_when_provided(params):
+    server = McpServer(lambda: FakePipeline(_answerable_response()))
+
+    response = server.handle_message(
+        {"jsonrpc": "2.0", "id": 5, "method": "tools/list", "params": params}
+    )
+
+    assert response["error"] == {
+        "code": -32602,
+        "message": "JSON-RPC params must be an object.",
+    }
+
+
+@pytest.mark.parametrize("arguments", [None, []])
+def test_tool_arguments_must_be_an_object_when_provided(arguments):
+    server = McpServer(lambda: FakePipeline(_answerable_response()))
+
+    response = server.handle_message(
+        {
+            "jsonrpc": "2.0",
+            "id": 6,
+            "method": "tools/call",
+            "params": {"name": "query_knowledge_hub", "arguments": arguments},
+        }
+    )
+
+    assert response["error"] == {
+        "code": -32602,
+        "message": "Tool arguments must be an object.",
+    }
+
+
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        ({}, "query must be a non-empty string."),
+        ({"query": "alpha", "top_k": 0}, "top_k must be greater than or equal to 1."),
+        ({"query": "alpha", "top_k": True}, "top_k must be an integer."),
+        ({"query": "alpha", "collection": 7}, "collection must be a string when provided."),
+    ],
+)
+def test_tool_arguments_are_validated(arguments, message):
+    server = McpServer(lambda: FakePipeline(_answerable_response()))
+
+    response = server.handle_message(
+        {
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "tools/call",
+            "params": {"name": "query_knowledge_hub", "arguments": arguments},
+        }
+    )
+
+    assert response["error"] == {"code": -32602, "message": message}
+
+
+def test_unknown_method_returns_method_not_found():
+    server = McpServer(lambda: FakePipeline(_answerable_response()))
+
+    response = server.handle_message({"jsonrpc": "2.0", "id": 7, "method": "missing"})
+
+    assert response["error"] == {"code": -32601, "message": "Method not found: missing"}
+
+
+def test_internal_error_is_redacted_and_reported():
+    diagnostics: list[str] = []
+    server = McpServer(ExplodingPipeline)
+
+    response = server.handle_message(
+        {
+            "jsonrpc": "2.0",
+            "id": 8,
+            "method": "tools/call",
+            "params": {"name": "query_knowledge_hub", "arguments": {"query": "alpha"}},
+        },
+        error_reporter=diagnostics.append,
+    )
+
+    assert response["error"] == {"code": -32603, "message": "Internal error."}
+    assert diagnostics == ["RuntimeError: sensitive provider detail\\nsecond line"]
+
+
+def test_stdio_returns_parse_errors_and_ignores_notifications():
+    server = McpServer(lambda: FakePipeline(_answerable_response()))
+    stdout = io.StringIO()
+    stderr = io.StringIO()
+    stdin = io.StringIO(
+        "not-json\n"
+        '["not", "an", "object"]\n'
+        '{"jsonrpc":"2.0","method":"notifications/initialized"}\n'
+    )
+
+    exit_code = run_stdio_server(server, stdin=stdin, stdout=stdout, stderr=stderr)
+
+    responses = [json.loads(line) for line in stdout.getvalue().splitlines()]
+    assert exit_code == 0
+    assert [response["error"]["code"] for response in responses] == [-32700, -32600]
+    assert all(response["id"] is None for response in responses)
+    assert stderr.getvalue() == ""
+
+
+def test_stdio_writes_internal_diagnostics_only_to_stderr():
+    server = McpServer(ExplodingPipeline)
+    stdout = io.StringIO()
+    stderr = io.StringIO()
+    stdin = io.StringIO(
+        '{"jsonrpc":"2.0","id":9,"method":"tools/call",'
+        '"params":{"name":"query_knowledge_hub","arguments":{"query":"alpha"}}}\n'
+    )
+
+    exit_code = run_stdio_server(server, stdin=stdin, stdout=stdout, stderr=stderr)
+
+    response = json.loads(stdout.getvalue())
+    assert exit_code == 0
+    assert response["error"] == {"code": -32603, "message": "Internal error."}
+    assert "sensitive provider detail" not in stdout.getvalue()
+    assert stderr.getvalue() == "RuntimeError: sensitive provider detail\\nsecond line\n"
 
 
 def test_notifications_do_not_return_a_response():

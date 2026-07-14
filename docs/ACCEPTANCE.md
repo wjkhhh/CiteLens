@@ -1,13 +1,13 @@
 # 验收标准
 
-本文档定义项目各阶段完成时必须满足的验收条件。当前项目已完成阶段 A-E，下一阶段是阶段 F：端到端 MVP 验收。M1/M2/M3 扩展项只有进入对应阶段后才提升为必验项。
+本文档定义项目各阶段完成时必须满足的验收条件。当前项目已完成阶段 A-F，正在推进阶段 G：M1 稳定性强化。M2/M3 扩展项只有进入对应阶段后才提升为必验项。
 
 ## 1. 当前验收状态
 
 - 当前阶段：阶段 F 最小端到端 MVP 验收已完成；阶段 G 正在补充 M1 稳定性能力，包括真实 provider adapter 和默认关闭的 LLM answer synthesis。
-- 最近完成：阶段 G 新增 `DocumentManager` / `IndexManifest` 最小一致性地基，并暴露 `scripts/manage_documents.py` 本地管理 CLI；可选 LLM answer synthesis 仍默认关闭。
+- 最近完成：阶段 G 已强化 MCP 协议边界、参数错误路径和内部异常 stderr 分流；`DocumentManager` / `IndexManifest` 与本地管理 CLI 已完成最小一致性地基。
 - 最新验证命令：`powershell -ExecutionPolicy Bypass -File scripts/verify.ps1`。
-- 最新完整验证结果：Python 3.11.7 下 lint 通过、format 通过、57 tests 通过、build 通过、MCP e2e 与阶段 F MVP e2e 通过。
+- 最新完整验证结果：Python 3.11.7 下 lint 通过、format 通过、69 tests 通过、build 通过、MCP e2e 与阶段 F MVP e2e 通过。
 - 当前验证注意：请确保使用项目 `.venv`（Python 3.11.7）运行验证。
 
 ## 2. 总体验收
@@ -105,6 +105,9 @@
 - [x] `DocumentManager.delete_by_source()` 可基于 manifest 删除 vector store、BM25、SQLite history 和 manifest。
 - [x] `DocumentManager.reconcile()` 可只读报告 manifest 中缺失的 vector/BM25 ids。
 - [x] `scripts/manage_documents.py` 提供 `reconcile` 和 `delete-by-source` CLI，输出稳定 JSON。
+- [x] MCP handler 覆盖 malformed JSON、非对象消息、未知 method/tool、非法 params/arguments 和缺失 query。
+- [x] MCP 内部异常返回稳定 `-32603`，异常细节仅写 stderr，stdout 保持逐行合法 JSON-RPC。
+- [x] MCP 子进程测试同时覆盖成功调用与 `-32700`、`-32601`、`-32602` 错误路径。
 
 ## 11. 当前已知限制
 
