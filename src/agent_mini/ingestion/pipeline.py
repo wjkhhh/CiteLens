@@ -191,7 +191,14 @@ def _summarize(value: object) -> dict[str, object]:
     if isinstance(value, list):
         return {"count": len(value)}
     if isinstance(value, Document):
-        return {"document_id": value.id, "text_length": len(value.text)}
+        details: dict[str, object] = {
+            "document_id": value.id,
+            "text_length": len(value.text),
+        }
+        for key in ("parser", "fallback_used", "pdf_quality"):
+            if key in value.metadata:
+                details[key] = value.metadata[key]
+        return details
     if isinstance(value, int):
         return {"count": value}
     return {}

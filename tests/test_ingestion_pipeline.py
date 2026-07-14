@@ -76,6 +76,10 @@ def test_pipeline_ingests_pdf_into_dense_and_bm25_indexes_with_trace(tmp_path):
         "vector_upsert",
         "bm25_upsert",
     }
+    load_stage = next(stage for stage in trace["stages"] if stage["stage"] == "load")
+    assert load_stage["details"]["parser"] == "injected-converter"
+    assert load_stage["details"]["fallback_used"] is False
+    assert load_stage["details"]["pdf_quality"]["acceptable"] is True
 
     skipped = pipeline.run(pdf_path, collection="manuals")
     assert skipped.skipped
