@@ -7,7 +7,7 @@
 - 当前阶段：阶段 F 最小端到端 MVP 验收已完成；阶段 G 正在补充 M1 稳定性能力，包括真实 provider adapter、默认关闭的 LLM answer synthesis 和文本可提取 PDF fallback。
 - 最近完成：阶段 G 已强化 MCP 协议边界、参数错误路径和内部异常 stderr 分流；`DocumentManager` / `IndexManifest` 与本地管理 CLI 已完成最小一致性地基；MarkItDown -> PyMuPDF fallback 已完成。
 - 最新验证命令：`powershell -ExecutionPolicy Bypass -File scripts/verify.ps1`。
-- 最新完整验证结果：Python 3.11.7 下 lint 通过、format 通过、92 tests 通过、build 通过、MCP e2e 与阶段 F MVP e2e 通过；安装 `pdf` extra 前后完整验证均通过。
+- 最新完整验证结果：Python 3.11.7 下 lint 通过、format 通过、96 tests 通过、build 通过、MCP e2e 与阶段 F MVP e2e 通过；安装 `pdf` extra 前后完整验证均通过。
 - 当前验证注意：请确保使用项目 `.venv`（Python 3.11.7）运行验证。
 
 ## 2. 总体验收
@@ -121,7 +121,7 @@
 - 当前 `ChromaStore` 是本地 JSON 持久化实现，保留 ChromaStore 接口名；不是真实 `chromadb` 依赖。
 - 当前默认 embedding 是 `HashEmbedding`，用于本地 deterministic MVP 和测试；不代表真实语义检索质量。
 - 当前 Splitter 是无外部依赖的 `RecursiveSplitter`，不是 LangChain `RecursiveCharacterTextSplitter`。
-- 默认 PDF 解析依赖 MarkItDown；复杂 PDF、表格、扫描件和 OCR fallback 尚未实现。
+- 默认 PDF 解析使用可选的 MarkItDown-first / PyMuPDF fallback chain；复杂 PDF、表格、扫描件和 OCR 仍未实现。
 - DeepSeek/OpenAI-compatible LLM adapter 已接入并可 smoke 验证；query/MCP 的 LLM 生成回答必须显式开启，默认关闭。
 - MCP Server 当前为最小 JSON-RPC/Stdio 实现，尚未接入官方 MCP SDK。
 - DocumentManager 当前已提供库级能力和本地 CLI；尚未提供 MCP 管理入口，跨存储删除为顺序执行，尚未实现事务回滚。

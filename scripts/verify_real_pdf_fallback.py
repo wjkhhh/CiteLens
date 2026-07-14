@@ -8,7 +8,9 @@ from pathlib import Path
 
 from agent_mini.ingestion.loaders.pdf import PdfLoader
 from agent_mini.ingestion.loaders.pdf_parsers import (
+    MarkItDownPdfParser,
     PdfParserConversionError,
+    PdfTextQualityPolicy,
     PyMuPdfParser,
 )
 
@@ -40,6 +42,13 @@ def verify_real_pdf_fallback() -> RealPdfFallbackResult:
                 page.insert_text((72, 72), text)
             document.save(str(pdf_path))
 
+        primary_text = MarkItDownPdfParser().parse(pdf_path)
+        primary_quality = PdfTextQualityPolicy().evaluate(primary_text)
+        if not primary_quality.acceptable:
+            raise RuntimeError("MarkItDown text did not pass the quality policy.")
+        if not all(text in primary_text for text in ("Alpha fallback page", "Beta fallback page")):
+            raise RuntimeError("MarkItDown did not extract the generated PDF text.")
+
         loaded = PdfLoader(parsers=[ForcedFailureParser(), PyMuPdfParser()]).load(
             pdf_path, collection="pdf-smoke"
         )
@@ -66,9 +75,14 @@ def verify_real_pdf_fallback() -> RealPdfFallbackResult:
 
 def main(argv: list[str] | None = None) -> int:
     del argv
-    if importlib.util.find_spec("pymupdf") is None:
+    missing_dependencies = [
+        dependency
+        for dependency in ("markitdown", "pymupdf")
+        if importlib.util.find_spec(dependency) is None
+    ]
+    if missing_dependencies:
         print(
-            "SKIP: Real PDF fallback requires PyMuPDF; install with "
+            "SKIP: Real PDF fallback requires MarkItDown and PyMuPDF; install with "
             'pip install -e ".[pdf]" (agent-mini[pdf]).'
         )
         return 0

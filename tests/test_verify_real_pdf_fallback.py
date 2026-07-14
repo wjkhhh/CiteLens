@@ -5,6 +5,8 @@ import importlib.util
 import sys
 from pathlib import Path
 
+import pytest
+
 SCRIPT_PATH = Path(__file__).resolve().parents[1] / "scripts" / "verify_real_pdf_fallback.py"
 
 
@@ -18,9 +20,16 @@ def _load_script_module():
     return module
 
 
-def test_main_skips_with_install_hint_when_pymupdf_is_missing(monkeypatch, capsys):
+@pytest.mark.parametrize("missing_dependency", ["markitdown", "pymupdf"])
+def test_main_skips_with_install_hint_when_pdf_dependency_is_missing(
+    monkeypatch, capsys, missing_dependency
+):
     module = _load_script_module()
-    monkeypatch.setattr(module.importlib.util, "find_spec", lambda _: None)
+    monkeypatch.setattr(
+        module.importlib.util,
+        "find_spec",
+        lambda dependency: None if dependency == missing_dependency else object(),
+    )
 
     assert module.main([]) == 0
     output = capsys.readouterr().out

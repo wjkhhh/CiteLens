@@ -58,6 +58,45 @@ def test_markitdown_parser_maps_missing_dependency(monkeypatch, tmp_path):
         MarkItDownPdfParser().parse(tmp_path / "guide.pdf")
 
 
+def test_markitdown_parser_returns_text_content(monkeypatch, tmp_path):
+    converted_paths: list[str] = []
+
+    class FakeMarkItDown:
+        def convert(self, path: str) -> SimpleNamespace:
+            converted_paths.append(path)
+            return SimpleNamespace(text_content="converted guide")
+
+    monkeypatch.setitem(sys.modules, "markitdown", SimpleNamespace(MarkItDown=FakeMarkItDown))
+    pdf_path = tmp_path / "guide.pdf"
+
+    assert MarkItDownPdfParser().parse(pdf_path) == "converted guide"
+    assert converted_paths == [str(pdf_path)]
+
+
+def test_markitdown_parser_maps_conversion_failure(monkeypatch, tmp_path):
+    class FakeMarkItDown:
+        def convert(self, path: str) -> SimpleNamespace:
+            del path
+            raise ValueError("broken pdf")
+
+    monkeypatch.setitem(sys.modules, "markitdown", SimpleNamespace(MarkItDown=FakeMarkItDown))
+
+    with pytest.raises(PdfParserConversionError, match="MarkItDown"):
+        MarkItDownPdfParser().parse(tmp_path / "guide.pdf")
+
+
+def test_markitdown_parser_rejects_non_string_text_content(monkeypatch, tmp_path):
+    class FakeMarkItDown:
+        def convert(self, path: str) -> SimpleNamespace:
+            del path
+            return SimpleNamespace(text_content=b"not text")
+
+    monkeypatch.setitem(sys.modules, "markitdown", SimpleNamespace(MarkItDown=FakeMarkItDown))
+
+    with pytest.raises(PdfParserConversionError, match="non-text"):
+        MarkItDownPdfParser().parse(tmp_path / "guide.pdf")
+
+
 def test_pymupdf_parser_preserves_page_boundaries(monkeypatch, tmp_path):
     class FakeDocument:
         def __enter__(self):

@@ -47,7 +47,7 @@ powershell -ExecutionPolicy Bypass -File scripts\verify.ps1
 - `python -m build`
 - e2e 已加入 MCP stdio 子进程测试和阶段 F MVP 端到端闭环测试；完整验证需运行 `scripts/verify.ps1`
 
-最近完整验证状态：92 tests passed，lint/format/build/e2e 通过，其中 e2e 覆盖 MCP stdio 和阶段 F MVP 闭环。
+最近完整验证状态：96 tests passed，lint/format/build/e2e 通过，其中 e2e 覆盖 MCP stdio 和阶段 F MVP 闭环。
 
 真实 PDF fallback 冒烟验证是显式 opt-in，不进入默认 `scripts/verify.ps1`：
 

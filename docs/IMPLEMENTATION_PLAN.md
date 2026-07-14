@@ -57,7 +57,7 @@
 
 - `ChromaStore` 当前为本地 JSON 持久化实现，保留向量库接口；后续进入真实 Chroma 依赖接入时可替换内部实现。
 - 默认 embedding 为 `HashEmbedding`，用于本地确定性 MVP 和测试；真实 embedding provider 可在阶段 D/M1 结合检索质量再替换或配置化。
-- 默认 PDF 转换仍依赖 MarkItDown；测试通过注入 converter 避免外部解析依赖。
+- 默认 PDF 转换使用可选的 MarkItDown-first / PyMuPDF fallback parser chain；测试通过注入 converter 或 parser 避免外部解析依赖。
 
 ### 阶段 D：Retrieval MVP
 
@@ -150,7 +150,7 @@ MVP 验证阶段：
 | 2026-07-07 | 阶段 G | 新增 `DocumentManager` / `JsonIndexManifestStore`，摄取成功后记录 manifest，并支持按 source 删除 vector/BM25/SQLite/manifest 与只读 reconcile 缺口报告 | 完成 |
 | 2026-07-08 | 阶段 G | 新增 `scripts/manage_documents.py`，将 DocumentManager 的 reconcile 和 delete-by-source 能力暴露为 JSON CLI，并补充聚焦测试和文档 | 完成 |
 | 2026-07-14 | 阶段 G | 强化 MCP malformed JSON、method/tool、params/arguments 和内部异常边界；诊断分流到 stderr；完整验证 69 tests/build/2 e2e 通过 | 完成 |
-| 2026-07-14 | 阶段 G | 完成文本可提取 PDF 的 MarkItDown -> PyMuPDF fallback、基础质量报告、metadata/trace 与真实两页 PDF opt-in 冒烟；Python 3.11.7 下安装 `pdf` extra 前后完整验证均为 92 tests 通过，真实冒烟结果为 `parser='pymupdf' pages=2 fallback=True quality=True` | 完成 |
+| 2026-07-14 | 阶段 G | 完成文本可提取 PDF 的 MarkItDown -> PyMuPDF fallback、基础质量报告、metadata/trace 与真实两页 PDF opt-in 冒烟；Python 3.11.7 下安装 `pdf` extra 前后完整验证均为 96 tests 通过，真实冒烟结果为 `parser='pymupdf' pages=2 fallback=True quality=True` | 完成 |
 
 ## 6. 待确认事项
 
