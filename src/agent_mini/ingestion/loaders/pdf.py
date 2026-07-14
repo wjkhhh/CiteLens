@@ -107,6 +107,9 @@ class PdfLoader(BaseLoader):
             except PdfParserConversionError:
                 attempts.append({"parser": parser.name, "status": "parser_error", "reason": None})
                 continue
+            except Exception:
+                attempts.append({"parser": parser.name, "status": "parser_error", "reason": None})
+                continue
 
             quality = self._quality_policy.evaluate(text)
             if not quality.acceptable:

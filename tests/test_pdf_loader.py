@@ -103,6 +103,28 @@ def test_pdf_loader_falls_back_after_parser_error(
     assert "<!-- page: 2 -->" in document.text
 
 
+def test_pdf_loader_normalizes_unexpected_parser_error_before_fallback(
+    tmp_path: Path,
+) -> None:
+    pdf_path = tmp_path / "guide.pdf"
+    pdf_path.write_bytes(b"fake")
+
+    document = PdfLoader(
+        parsers=[
+            StubParser("primary", error=RuntimeError("secret")),
+            StubParser("fallback", text="usable text"),
+        ]
+    ).load(pdf_path)
+
+    assert document.metadata["parser"] == "fallback"
+    assert document.metadata["fallback_used"] is True
+    assert document.metadata["parser_attempts"] == [
+        {"parser": "primary", "status": "parser_error", "reason": None},
+        {"parser": "fallback", "status": "accepted", "reason": None},
+    ]
+    assert "secret" not in repr(document.metadata["parser_attempts"])
+
+
 def test_pdf_loader_falls_back_after_quality_rejection(tmp_path: Path) -> None:
     pdf_path = tmp_path / "guide.pdf"
     pdf_path.write_bytes(b"fake")
