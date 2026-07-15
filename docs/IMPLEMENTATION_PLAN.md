@@ -161,4 +161,4 @@ MVP 验证阶段：
 
 ## 7. 阶段 G 收尾记录
 
-rebuild-by-source 不承担首次摄取；source_missing 返回后不改变存储。reconcile --repair 是文档级 best-effort，未收敛漂移保留非零退出。本阶段保持 query/MCP 合同和默认离线验证不变；真实 Qdrant、阿里 embedding 与 LLM 的主动漂移、repair、二次检索和 cleanup 已验证通过。阶段 G 指定聚焦测试为 51 passed in 7.82s；Python 3.11.7 下 scripts/verify.ps1 通过 Ruff、131 passed、build 和 2 E2E，exit 0。持久化 WAL 与 forced-process-exit recovery 转入 backlog，项目不商业发布，PyMuPDF 商业许可证不构成当前项目风险。
+rebuild-by-source 不承担首次摄取；source_missing 返回后不改变存储。reconcile --repair 是文档级 best-effort，未收敛漂移保留非零退出。本阶段保持 query/MCP 合同和默认离线验证不变；真实 Qdrant、阿里 embedding 与 LLM 的主动漂移、repair、二次检索和 cleanup 已验证通过。阶段 G 指定聚焦测试为 64 passed in 10.59s；Python 3.11.7 下 scripts/verify.ps1 通过 Ruff、144 passed、build 和 2 E2E，exit 0。持久化 WAL 与 forced-process-exit recovery 转入 backlog，项目不商业发布，PyMuPDF 商业许可证不构成当前项目风险。
