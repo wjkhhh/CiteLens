@@ -90,6 +90,39 @@ class SQLiteFileIntegrityStore:
     ) -> IngestionRecord:
         return self._upsert(path, status="failed", file_hash=file_hash, error_msg=error_msg)
 
+    def restore_record(self, record: IngestionRecord) -> IngestionRecord:
+        with self._connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO ingestion_history (
+                    file_hash, file_path, file_size, status, processed_at, error_msg, chunk_count
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(file_hash) DO UPDATE SET
+                    file_path = excluded.file_path,
+                    file_size = excluded.file_size,
+                    status = excluded.status,
+                    processed_at = excluded.processed_at,
+                    error_msg = excluded.error_msg,
+                    chunk_count = excluded.chunk_count
+                """,
+                (
+                    record.file_hash,
+                    record.file_path,
+                    record.file_size,
+                    record.status,
+                    record.processed_at,
+                    record.error_msg,
+                    record.chunk_count,
+                ),
+            )
+            connection.commit()
+
+        restored = self.get_record(record.file_hash)
+        if restored is None:
+            raise RuntimeError("Failed to read ingestion record after restore.")
+        return restored
+
     def remove_record(self, file_hash: str) -> bool:
         with self._connect() as connection:
             cursor = connection.execute(

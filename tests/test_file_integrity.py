@@ -50,3 +50,18 @@ def test_failed_record_does_not_skip_and_can_be_replaced(tmp_path: Path) -> None
     record = store.get_record(file_hash)
     assert record.status == "success"
     assert record.error_msg is None
+
+
+def test_restore_record_restores_exact_captured_history(tmp_path: Path) -> None:
+    sample = tmp_path / "sample.txt"
+    sample.write_text("content", encoding="utf-8")
+    store = SQLiteFileIntegrityStore(tmp_path / "ingestion_history.db")
+
+    file_hash = compute_file_sha256(sample)
+    captured = store.mark_success(sample, file_hash=file_hash, chunk_count=3)
+    store.mark_failed(sample, file_hash=file_hash, error_msg="new failure")
+
+    restored = store.restore_record(captured)
+
+    assert restored == captured
+    assert store.get_record(file_hash) == captured

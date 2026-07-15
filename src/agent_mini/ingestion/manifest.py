@@ -22,11 +22,19 @@ class JsonIndexManifestStore:
     def get_by_document_id(self, document_id: str) -> IndexManifest | None:
         return self._manifests.get(document_id)
 
+    def list_by_source(self, source_path: str, collection: str) -> list[IndexManifest]:
+        return sorted(
+            (
+                manifest
+                for manifest in self._manifests.values()
+                if manifest.source_path == source_path and manifest.collection == collection
+            ),
+            key=lambda manifest: manifest.document_id,
+        )
+
     def get_by_source(self, source_path: str, collection: str) -> IndexManifest | None:
-        for manifest in self._manifests.values():
-            if manifest.source_path == source_path and manifest.collection == collection:
-                return manifest
-        return None
+        matching = self.list_by_source(source_path, collection)
+        return matching[0] if matching else None
 
     def list_all(self) -> list[IndexManifest]:
         return [self._manifests[key] for key in sorted(self._manifests)]

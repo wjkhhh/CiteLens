@@ -25,6 +25,37 @@ def test_manifest_store_persists_and_finds_by_source(tmp_path):
     assert reloaded.list_all() == [manifest]
 
 
+def test_manifest_store_lists_matching_source_sorted_by_document_id(tmp_path):
+    store = JsonIndexManifestStore(tmp_path / "manifests.json")
+    matching_later = IndexManifest(
+        document_id="doc-2",
+        collection="manuals",
+        source_path="guide.pdf",
+        content_hash="def456",
+    )
+    unrelated = IndexManifest(
+        document_id="doc-3",
+        collection="reference",
+        source_path="guide.pdf",
+        content_hash="ghi789",
+    )
+    matching_earlier = IndexManifest(
+        document_id="doc-1",
+        collection="manuals",
+        source_path="guide.pdf",
+        content_hash="abc123",
+    )
+
+    store.upsert(matching_later)
+    store.upsert(unrelated)
+    store.upsert(matching_earlier)
+
+    matching = store.list_by_source("guide.pdf", "manuals")
+
+    assert [manifest.document_id for manifest in matching] == ["doc-1", "doc-2"]
+    assert store.get_by_source("guide.pdf", "manuals") == matching[0]
+
+
 def test_manifest_store_delete_removes_manifest(tmp_path):
     store = JsonIndexManifestStore(tmp_path / "manifests.json")
     manifest = IndexManifest(
