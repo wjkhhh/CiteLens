@@ -1,4 +1,5 @@
 # 功能：验证文件 SHA256 指纹和 SQLite 摄取历史的幂等判定行为。
+from dataclasses import replace
 from pathlib import Path
 
 from agent_mini.ingestion.file_integrity import SQLiteFileIntegrityStore, compute_file_sha256
@@ -58,7 +59,10 @@ def test_restore_record_restores_exact_captured_history(tmp_path: Path) -> None:
     store = SQLiteFileIntegrityStore(tmp_path / "ingestion_history.db")
 
     file_hash = compute_file_sha256(sample)
-    captured = store.mark_success(sample, file_hash=file_hash, chunk_count=3)
+    captured = replace(
+        store.mark_success(sample, file_hash=file_hash, chunk_count=3),
+        processed_at="2001-02-03 04:05:06",
+    )
     store.mark_failed(sample, file_hash=file_hash, error_msg="new failure")
 
     restored = store.restore_record(captured)
