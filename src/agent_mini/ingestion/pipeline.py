@@ -1,4 +1,4 @@
-# 功能：编排 PDF 加载、Markdown 切分、Embedding、向量写入、BM25 写入和摄取追踪。
+# 功能：编排 PDF 摄取、跨存储事务补偿和摄取 trace 持久化。
 from __future__ import annotations
 
 import time
@@ -14,7 +14,11 @@ from agent_mini.ingestion.loaders.base import BaseLoader
 from agent_mini.ingestion.manifest import JsonIndexManifestStore
 from agent_mini.ingestion.storage.bm25 import BM25Indexer
 from agent_mini.ingestion.trace import JsonlTraceLogger
-from agent_mini.ingestion.transaction import IngestionSnapshot, IngestionTransaction
+from agent_mini.ingestion.transaction import (
+    IngestionSnapshot,
+    IngestionTransaction,
+    IngestionTransactionError,
+)
 from agent_mini.libs.embedding.base import BaseEmbedding
 from agent_mini.libs.splitter.base import BaseSplitter
 from agent_mini.libs.vector_store.base import BaseVectorStore
@@ -83,6 +87,9 @@ class IngestionPipeline:
                     "Document hash already belongs to a different source or collection."
                 )
         trace = TraceContext.start("ingestion")
+        transaction: IngestionTransaction | None = None
+        new_manifest: IndexManifest | None = None
+        new_ids: list[str] = []
 
         try:
             if not force and self.integrity_store.should_skip(content_hash):
@@ -92,105 +99,128 @@ class IngestionPipeline:
                     elapsed_ms=0.0,
                     details={"reason": "unchanged", "source_path": str(source_path)},
                 )
-                return self._finish(
-                    trace,
-                    IngestionResult(
-                        source_path=str(source_path),
-                        collection=collection,
-                        content_hash=content_hash,
-                        skipped=True,
-                        chunk_ids=[],
-                        trace_id=trace.trace_id,
-                    ),
-                )
-
-            transaction = None
-            if self.manifest_store is not None:
-                snapshot = IngestionSnapshot.capture(
-                    source_path=source_path,
+                result = IngestionResult(
+                    source_path=str(source_path),
                     collection=collection,
-                    manifest_store=self.manifest_store,
-                    vector_store=self.vector_store,
-                    bm25=self.bm25,
-                    integrity_store=self.integrity_store,
+                    content_hash=content_hash,
+                    skipped=True,
+                    chunk_ids=[],
+                    trace_id=trace.trace_id,
                 )
-                transaction = IngestionTransaction(
-                    snapshot=snapshot,
-                    vector_store=self.vector_store,
-                    bm25=self.bm25,
-                    integrity_store=self.integrity_store,
-                    manifest_store=self.manifest_store,
-                )
+            else:
+                if self.manifest_store is not None:
+                    snapshot = IngestionSnapshot.capture(
+                        source_path=source_path,
+                        collection=collection,
+                        manifest_store=self.manifest_store,
+                        vector_store=self.vector_store,
+                        bm25=self.bm25,
+                        integrity_store=self.integrity_store,
+                    )
+                    transaction = IngestionTransaction(
+                        snapshot=snapshot,
+                        vector_store=self.vector_store,
+                        bm25=self.bm25,
+                        integrity_store=self.integrity_store,
+                        manifest_store=self.manifest_store,
+                    )
 
-            self.integrity_store.mark_processing(source_path, file_hash=content_hash)
-            document = self._timed(
-                trace,
-                "load",
-                self.loader.__class__.__name__,
-                lambda: self.loader.load(source_path, collection=collection),
-            )
-            chunks = self._timed(
-                trace,
-                "split",
-                self.splitter.__class__.__name__,
-                lambda: self.splitter.split(document),
-            )
-            records = self._timed(
-                trace,
-                "embed",
-                self.encoder.__class__.__name__,
-                lambda: self.encoder.encode(chunks),
-            )
-            vector_count = self._timed(
-                trace,
-                "vector_upsert",
-                self.vector_store.__class__.__name__,
-                lambda: self.vector_store.upsert(records),
-            )
-            bm25_count = self._timed(
-                trace,
-                "bm25_upsert",
-                self.bm25.__class__.__name__,
-                lambda: self.bm25.upsert(records),
-            )
-            chunk_ids = [chunk.id for chunk in chunks]
-            self.integrity_store.mark_success(
-                source_path,
-                file_hash=content_hash,
-                chunk_count=len(chunk_ids),
-            )
-            new_manifest = IndexManifest(
-                document_id=document.id,
-                collection=collection,
-                source_path=str(source_path),
-                content_hash=content_hash,
-                chunk_ids=chunk_ids,
-                vector_store_ids=chunk_ids,
-                bm25_doc_ids=chunk_ids,
-            )
-            if self.manifest_store is not None:
-                self.manifest_store.upsert(new_manifest)
-                if transaction is not None:
-                    transaction.cleanup_stale(new_manifest)
-            return self._finish(
-                trace,
-                IngestionResult(
+                self.integrity_store.mark_processing(source_path, file_hash=content_hash)
+                document = self._timed(
+                    trace,
+                    "load",
+                    self.loader.__class__.__name__,
+                    lambda: self.loader.load(source_path, collection=collection),
+                )
+                chunks = self._timed(
+                    trace,
+                    "split",
+                    self.splitter.__class__.__name__,
+                    lambda: self.splitter.split(document),
+                )
+                new_ids = [chunk.id for chunk in chunks]
+                records = self._timed(
+                    trace,
+                    "embed",
+                    self.encoder.__class__.__name__,
+                    lambda: self.encoder.encode(chunks),
+                )
+                vector_count = self._timed(
+                    trace,
+                    "vector_upsert",
+                    self.vector_store.__class__.__name__,
+                    lambda: self.vector_store.upsert(records),
+                )
+                bm25_count = self._timed(
+                    trace,
+                    "bm25_upsert",
+                    self.bm25.__class__.__name__,
+                    lambda: self.bm25.upsert(records),
+                )
+                self.integrity_store.mark_success(
+                    source_path,
+                    file_hash=content_hash,
+                    chunk_count=len(new_ids),
+                )
+                new_manifest = IndexManifest(
+                    document_id=document.id,
+                    collection=collection,
+                    source_path=str(source_path),
+                    content_hash=content_hash,
+                    chunk_ids=new_ids,
+                    vector_store_ids=new_ids,
+                    bm25_doc_ids=new_ids,
+                )
+                if self.manifest_store is not None:
+                    self.manifest_store.upsert(new_manifest)
+                    if transaction is not None:
+                        transaction.cleanup_stale(new_manifest)
+                result = IngestionResult(
                     source_path=str(source_path),
                     collection=collection,
                     content_hash=content_hash,
                     document=document,
-                    chunk_ids=chunk_ids,
+                    chunk_ids=new_ids,
                     vector_count=vector_count,
                     bm25_count=bm25_count,
                     trace_id=trace.trace_id,
-                ),
-            )
+                )
         except Exception as exc:
-            self.integrity_store.mark_failed(
-                source_path,
-                file_hash=content_hash,
-                error_msg=str(exc),
+            if transaction is None:
+                self.integrity_store.mark_failed(
+                    source_path,
+                    file_hash=content_hash,
+                    error_msg=str(exc),
+                )
+                trace.record_stage(
+                    "error",
+                    method=exc.__class__.__name__,
+                    elapsed_ms=0.0,
+                    details={"source_path": str(source_path)},
+                    error=str(exc),
+                )
+                self._write_trace(trace)
+                raise
+
+            compensation = transaction.compensate(new_manifest, new_ids, content_hash)
+            trace.record_stage(
+                "compensation",
+                method=transaction.__class__.__name__,
+                elapsed_ms=0.0,
+                details={
+                    "steps": [
+                        {"name": step.name, "succeeded": step.succeeded} for step in compensation
+                    ]
+                },
             )
+            if not any(
+                record.status == "success" for record in transaction.snapshot.history_records
+            ):
+                self.integrity_store.mark_failed(
+                    source_path,
+                    file_hash=content_hash,
+                    error_msg=str(exc),
+                )
             trace.record_stage(
                 "error",
                 method=exc.__class__.__name__,
@@ -199,7 +229,9 @@ class IngestionPipeline:
                 error=str(exc),
             )
             self._write_trace(trace)
-            raise
+            raise IngestionTransactionError(exc, compensation) from exc
+
+        return self._finish(trace, result)
 
     def _timed(self, trace: TraceContext, stage: str, method: str, action: Callable[[], T]) -> T:
         started = time.perf_counter()

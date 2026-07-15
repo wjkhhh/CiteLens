@@ -12,6 +12,7 @@ from agent_mini.ingestion.manifest import JsonIndexManifestStore
 from agent_mini.ingestion.pipeline import IngestionPipeline
 from agent_mini.ingestion.storage.bm25 import BM25Indexer
 from agent_mini.ingestion.trace import JsonlTraceLogger
+from agent_mini.ingestion.transaction import IngestionTransactionError
 from agent_mini.libs.embedding.hash import HashEmbedding
 from agent_mini.libs.splitter.recursive import RecursiveSplitter
 from agent_mini.libs.vector_store.chroma import ChromaStore
@@ -259,12 +260,184 @@ def test_pipeline_force_removes_all_duplicate_stale_versions(tmp_path):
     assert bm25.get_by_ids(rebuilt.chunk_ids or [])
 
 
+@pytest.mark.parametrize(
+    ("target", "operation"),
+    [
+        ("bm25", "upsert"),
+        ("history", "mark_success"),
+        ("manifest", "upsert"),
+        ("bm25", "delete_by_ids"),
+    ],
+    ids=["bm25-upsert", "history-success", "manifest-upsert", "stale-cleanup"],
+)
+def test_pipeline_restores_previous_version_after_storage_failure(tmp_path, target, operation):
+    pdf_path = tmp_path / "guide.pdf"
+    pdf_path.write_bytes(b"%PDF-1.4 first version")
+    vector_store, bm25, integrity_store, manifest_store, pipeline = _build_pipeline(tmp_path)
+    first = pipeline.run(pdf_path, collection="manuals")
+    old_ids = first.chunk_ids or []
+    manifests_before = manifest_store.list_all()
+    vectors_before = vector_store.get_by_ids(old_ids)
+    bm25_before = bm25.get_by_ids(old_ids)
+    history_before = integrity_store.get_record(first.content_hash)
+
+    pdf_path.write_bytes(b"%PDF-1.4 replacement version")
+    injected_error = RuntimeError(f"injected {target}.{operation} failure")
+    stores = {
+        "vector": vector_store,
+        "bm25": bm25,
+        "history": integrity_store,
+        "manifest": manifest_store,
+    }
+    stores[target] = _FailOnceStore(stores[target], operation, injected_error)
+    failing_pipeline = _pipeline_for_stores(
+        vector_store=stores["vector"],
+        bm25=stores["bm25"],
+        integrity_store=stores["history"],
+        manifest_store=stores["manifest"],
+    )
+    new_ids = _expected_chunk_ids(failing_pipeline, pdf_path, collection="manuals")
+    current_hash = compute_file_sha256(pdf_path)
+
+    with pytest.raises(IngestionTransactionError) as caught:
+        failing_pipeline.run(pdf_path, collection="manuals")
+
+    assert caught.value.original_error is injected_error
+    assert manifest_store.list_all() == manifests_before
+    assert vector_store.get_by_ids(old_ids) == vectors_before
+    assert bm25.get_by_ids(old_ids) == bm25_before
+    assert integrity_store.get_record(first.content_hash) == history_before
+    assert vector_store.get_by_ids(new_ids) == []
+    assert bm25.get_by_ids(new_ids) == []
+    assert integrity_store.get_record(current_hash) is None
+
+
+def test_pipeline_attempts_every_compensation_step_after_partial_failure(tmp_path):
+    pdf_path = tmp_path / "guide.pdf"
+    pdf_path.write_bytes(b"%PDF-1.4 first version")
+    vector_store, bm25, integrity_store, manifest_store, pipeline = _build_pipeline(tmp_path)
+    pipeline.run(pdf_path, collection="manuals")
+    pdf_path.write_bytes(b"%PDF-1.4 replacement version")
+    ingestion_error = RuntimeError("injected bm25 upsert failure")
+    compensation_error = RuntimeError("injected vector deletion failure")
+    failing_pipeline = _pipeline_for_stores(
+        vector_store=_FailOnceStore(vector_store, "delete_by_ids", compensation_error),
+        bm25=_FailOnceStore(bm25, "upsert", ingestion_error),
+        integrity_store=integrity_store,
+        manifest_store=manifest_store,
+        trace_logger=JsonlTraceLogger(tmp_path / "traces.jsonl"),
+    )
+
+    with pytest.raises(IngestionTransactionError) as caught:
+        failing_pipeline.run(pdf_path, collection="manuals")
+
+    error = caught.value
+    expected_steps = [
+        "delete_new_vectors",
+        "delete_new_bm25",
+        "delete_new_manifest",
+        "remove_current_history",
+        "restore_old_vectors",
+        "restore_old_bm25",
+        "restore_old_history",
+        "restore_old_manifests",
+    ]
+    assert error.original_error is ingestion_error
+    assert error.__cause__ is ingestion_error
+    assert [result.name for result in error.compensation] == expected_steps
+    assert error.compensation[0].succeeded is False
+    assert error.compensation[0].error == str(compensation_error)
+    assert all(result.succeeded for result in error.compensation[1:])
+
+    trace = json.loads((tmp_path / "traces.jsonl").read_text(encoding="utf-8"))
+    compensation_stage = next(
+        stage for stage in trace["stages"] if stage["stage"] == "compensation"
+    )
+    assert compensation_stage["details"] == {
+        "steps": [
+            {"name": result.name, "succeeded": result.succeeded} for result in error.compensation
+        ]
+    }
+
+
+def test_pipeline_first_ingestion_failure_removes_partial_state_and_marks_failed(tmp_path):
+    pdf_path = tmp_path / "guide.pdf"
+    pdf_path.write_bytes(b"%PDF-1.4 first version")
+    vector_store = ChromaStore(tmp_path / "chroma")
+    bm25 = BM25Indexer(tmp_path / "bm25")
+    integrity_store = SQLiteFileIntegrityStore(tmp_path / "history.sqlite3")
+    manifest_store = JsonIndexManifestStore(tmp_path / "manifests.json")
+    injected_error = RuntimeError("injected first-ingestion bm25 failure")
+    pipeline = _pipeline_for_stores(
+        vector_store=vector_store,
+        bm25=_FailOnceStore(bm25, "upsert", injected_error),
+        integrity_store=integrity_store,
+        manifest_store=manifest_store,
+    )
+    new_ids = _expected_chunk_ids(pipeline, pdf_path, collection="manuals")
+    current_hash = compute_file_sha256(pdf_path)
+
+    with pytest.raises(IngestionTransactionError) as caught:
+        pipeline.run(pdf_path, collection="manuals")
+
+    assert caught.value.original_error is injected_error
+    assert vector_store.get_by_ids(new_ids) == []
+    assert bm25.count() == 0
+    assert manifest_store.list_all() == []
+    history = integrity_store.get_record(current_hash)
+    assert history is not None
+    assert history.status == "failed"
+    assert history.error_msg == str(injected_error)
+
+
+def test_pipeline_trace_write_failure_does_not_roll_back_committed_stores(tmp_path):
+    pdf_path = tmp_path / "guide.pdf"
+    pdf_path.write_bytes(b"%PDF-1.4 first version")
+    vector_store = ChromaStore(tmp_path / "chroma")
+    bm25 = BM25Indexer(tmp_path / "bm25")
+    integrity_store = SQLiteFileIntegrityStore(tmp_path / "history.sqlite3")
+    manifest_store = JsonIndexManifestStore(tmp_path / "manifests.json")
+    trace_error = RuntimeError("injected trace write failure")
+    trace_logger = _RaisingTraceLogger(trace_error)
+    pipeline = _pipeline_for_stores(
+        vector_store=vector_store,
+        bm25=bm25,
+        integrity_store=integrity_store,
+        manifest_store=manifest_store,
+        trace_logger=trace_logger,
+    )
+    new_ids = _expected_chunk_ids(pipeline, pdf_path, collection="manuals")
+    current_hash = compute_file_sha256(pdf_path)
+
+    with pytest.raises(RuntimeError) as caught:
+        pipeline.run(pdf_path, collection="manuals")
+
+    assert caught.value is trace_error
+    assert trace_logger.write_calls == 1
+    assert vector_store.get_by_ids(new_ids)
+    assert bm25.get_by_ids(new_ids)
+    assert manifest_store.get_by_document_id(current_hash) is not None
+    history = integrity_store.get_record(current_hash)
+    assert history is not None
+    assert history.status == "success"
+
+
 def _build_pipeline(tmp_path):
     vector_store = ChromaStore(tmp_path / "chroma")
     bm25 = BM25Indexer(tmp_path / "bm25")
     integrity_store = SQLiteFileIntegrityStore(tmp_path / "history.sqlite3")
     manifest_store = JsonIndexManifestStore(tmp_path / "manifests.json")
-    pipeline = IngestionPipeline(
+    pipeline = _pipeline_for_stores(
+        vector_store=vector_store,
+        bm25=bm25,
+        integrity_store=integrity_store,
+        manifest_store=manifest_store,
+    )
+    return vector_store, bm25, integrity_store, manifest_store, pipeline
+
+
+def _pipeline_for_stores(*, vector_store, bm25, integrity_store, manifest_store, trace_logger=None):
+    return IngestionPipeline(
         loader=PdfLoader(converter=lambda _: "Alpha beta handbook"),
         splitter=RecursiveSplitter(chunk_size=24, chunk_overlap=0),
         embedding=HashEmbedding(dimension=8),
@@ -272,5 +445,41 @@ def _build_pipeline(tmp_path):
         bm25=bm25,
         integrity_store=integrity_store,
         manifest_store=manifest_store,
+        trace_logger=trace_logger,
     )
-    return vector_store, bm25, integrity_store, manifest_store, pipeline
+
+
+def _expected_chunk_ids(pipeline, pdf_path, *, collection):
+    document = pipeline.loader.load(pdf_path, collection=collection)
+    return [chunk.id for chunk in pipeline.splitter.split(document)]
+
+
+class _FailOnceStore:
+    def __init__(self, delegate, operation, error):
+        self._delegate = delegate
+        self._operation = operation
+        self._error = error
+        self._raised = False
+
+    def __getattr__(self, name):
+        attribute = getattr(self._delegate, name)
+        if name != self._operation or not callable(attribute):
+            return attribute
+
+        def fail_once(*args, **kwargs):
+            if not self._raised:
+                self._raised = True
+                raise self._error
+            return attribute(*args, **kwargs)
+
+        return fail_once
+
+
+class _RaisingTraceLogger:
+    def __init__(self, error):
+        self.error = error
+        self.write_calls = 0
+
+    def write(self, trace):
+        self.write_calls += 1
+        raise self.error
