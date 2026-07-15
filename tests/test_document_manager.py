@@ -3,12 +3,18 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
-from agent_mini.core.types import ChunkRecord, IndexManifest
+from agent_mini.core.types import ChunkRecord, IndexManifest, RetrievalResult
 from agent_mini.ingestion.document_manager import DocumentManager
 from agent_mini.ingestion.file_integrity import SQLiteFileIntegrityStore
+from agent_mini.ingestion.loaders.pdf import PdfLoader
 from agent_mini.ingestion.manifest import JsonIndexManifestStore
+from agent_mini.ingestion.pipeline import IngestionPipeline
 from agent_mini.ingestion.storage.bm25 import BM25Indexer
+from agent_mini.libs.embedding.hash import HashEmbedding
+from agent_mini.libs.splitter.recursive import RecursiveSplitter
+from agent_mini.libs.vector_store.base import BaseVectorStore
 from agent_mini.libs.vector_store.chroma import ChromaStore
 
 
@@ -21,6 +27,44 @@ def _record(chunk_id: str, source: str = "guide.pdf") -> ChunkRecord:
         embedding_dim=3,
         embedding_model="test",
     )
+
+
+class _MemoryVectorStore(BaseVectorStore):
+    def __init__(self) -> None:
+        self.records: dict[str, ChunkRecord] = {}
+
+    def upsert(self, records: list[ChunkRecord]) -> int:
+        for record in records:
+            self.records[record.chunk_id] = record
+        return len(records)
+
+    def query(
+        self,
+        vector: list[float],
+        *,
+        top_k: int,
+        filters: dict[str, Any] | None = None,
+    ) -> list[RetrievalResult]:
+        return []
+
+    def get_by_ids(self, ids: list[str]) -> list[ChunkRecord]:
+        return [self.records[chunk_id] for chunk_id in ids if chunk_id in self.records]
+
+    def delete_by_ids(self, ids: list[str]) -> int:
+        deleted = 0
+        for chunk_id in ids:
+            if chunk_id in self.records:
+                del self.records[chunk_id]
+                deleted += 1
+        return deleted
+
+    def delete_by_metadata(self, filters: dict[str, Any]) -> int:
+        matching_ids = [
+            chunk_id
+            for chunk_id, record in self.records.items()
+            if all(record.metadata.get(key) == value for key, value in filters.items())
+        ]
+        return self.delete_by_ids(matching_ids)
 
 
 @dataclass
@@ -258,25 +302,66 @@ def test_document_manager_rebuild_returns_source_missing_without_changing_stores
     assert after == before
 
 
-def test_document_manager_rebuild_runs_pipeline_with_force_for_indexed_source(tmp_path):
+def test_document_manager_rebuild_repairs_drift_with_real_pipeline(tmp_path):
     source_path = tmp_path / "guide.pdf"
-    source_path.write_text("alpha handbook", encoding="utf-8")
+    source_path.write_bytes(b"%PDF-1.4 deterministic")
     source = str(source_path)
-    pipeline = _RebuildPipeline()
+    vector_store = _MemoryVectorStore()
+    bm25 = BM25Indexer(tmp_path / "bm25")
+    integrity_store = SQLiteFileIntegrityStore(tmp_path / "history.sqlite3")
+    manifest_store = JsonIndexManifestStore(tmp_path / "manifests.json")
+    pipeline = IngestionPipeline(
+        loader=PdfLoader(converter=lambda _: "Alpha beta handbook"),
+        splitter=RecursiveSplitter(chunk_size=24, chunk_overlap=0),
+        embedding=HashEmbedding(dimension=8),
+        vector_store=vector_store,
+        bm25=bm25,
+        integrity_store=integrity_store,
+        manifest_store=manifest_store,
+    )
+    first = pipeline.run(source_path, collection="manuals")
+    assert first.chunk_ids is not None
+
+    vector_store.delete_by_ids(first.chunk_ids)
+    bm25.delete_by_ids(first.chunk_ids)
+    manifest_store.upsert(
+        IndexManifest(
+            document_id=first.content_hash,
+            collection="manuals",
+            source_path=source,
+            content_hash=first.content_hash,
+            chunk_ids=["stale"],
+            vector_store_ids=["stale"],
+            bm25_doc_ids=["stale"],
+        )
+    )
     manager = DocumentManager(
-        vector_store=ChromaStore(tmp_path / "chroma"),
-        bm25=BM25Indexer(tmp_path / "bm25"),
-        integrity_store=SQLiteFileIntegrityStore(tmp_path / "history.sqlite3"),
-        manifest_store=JsonIndexManifestStore(tmp_path / "manifests.json"),
+        vector_store=vector_store,
+        bm25=bm25,
+        integrity_store=integrity_store,
+        manifest_store=manifest_store,
         ingestion_pipeline=pipeline,
     )
-    manager.manifest_store.upsert(_manifest("doc-1", source))
 
     result = manager.rebuild_by_source(source, collection="manuals")
 
+    manifest = manifest_store.get_by_source(source, "manuals")
+    history = integrity_store.get_record(first.content_hash)
     assert result.status == "rebuilt"
-    assert result.document_id == f"rebuilt-{source}"
-    assert pipeline.calls == [_PipelineCall(source, "manuals", True)]
+    assert result.document_id == first.content_hash
+    assert [
+        record.chunk_id for record in vector_store.get_by_ids(first.chunk_ids)
+    ] == first.chunk_ids
+    assert [record.chunk_id for record in bm25.get_by_ids(first.chunk_ids)] == first.chunk_ids
+    assert manifest is not None
+    assert manifest.chunk_ids == first.chunk_ids
+    assert manifest.vector_store_ids == first.chunk_ids
+    assert manifest.bm25_doc_ids == first.chunk_ids
+    assert history is not None
+    assert history.status == "success"
+    assert history.chunk_count == len(first.chunk_ids)
+    assert manager.reconcile().missing_vector_ids == {}
+    assert manager.reconcile().missing_bm25_ids == {}
 
 
 def test_document_manager_repair_rebuilds_all_drifted_sources_best_effort(tmp_path):
