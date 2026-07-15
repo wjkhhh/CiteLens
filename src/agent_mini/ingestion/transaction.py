@@ -31,6 +31,8 @@ class IngestionSnapshot:
         integrity_store: SQLiteFileIntegrityStore,
     ) -> IngestionSnapshot:
         manifests = manifest_store.list_by_source(str(source_path), collection)
+        if not manifests:
+            return cls()
         vector_ids = _unique_ids(
             record_id for manifest in manifests for record_id in manifest.vector_store_ids
         )

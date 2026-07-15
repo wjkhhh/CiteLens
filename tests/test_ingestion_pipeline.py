@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from agent_mini.core.types import ChunkRecord, IndexManifest
-from agent_mini.ingestion.file_integrity import SQLiteFileIntegrityStore
+from agent_mini.ingestion.file_integrity import SQLiteFileIntegrityStore, compute_file_sha256
 from agent_mini.ingestion.loaders.pdf import PdfLoader
 from agent_mini.ingestion.manifest import JsonIndexManifestStore
 from agent_mini.ingestion.pipeline import IngestionPipeline
@@ -123,19 +125,93 @@ def test_pipeline_replaces_stale_records_after_content_changes(tmp_path):
     assert manifest_store.get_by_document_id(second.document.id) is not None
 
 
+@pytest.mark.parametrize("force", [False, True], ids=["normal", "force"])
+def test_pipeline_rejects_cross_collection_hash_collisions_before_writes(tmp_path, force):
+    pdf_path = tmp_path / "guide.pdf"
+    pdf_path.write_bytes(b"%PDF-1.4 shared bytes")
+    vector_store, bm25, integrity_store, manifest_store, pipeline = _build_pipeline(tmp_path)
+
+    first = pipeline.run(pdf_path, collection="manuals")
+    manifests_before = manifest_store.list_all()
+    vector_records_before = vector_store.get_by_ids(first.chunk_ids or [])
+    bm25_records_before = bm25.get_by_ids(first.chunk_ids or [])
+    history_before = integrity_store.get_record(first.content_hash)
+
+    with pytest.raises(ValueError, match="already belongs to a different source or collection"):
+        pipeline.run(pdf_path, collection="archive", force=force)
+
+    assert manifest_store.list_all() == manifests_before
+    assert vector_store.get_by_ids(first.chunk_ids or []) == vector_records_before
+    assert bm25.get_by_ids(first.chunk_ids or []) == bm25_records_before
+    assert integrity_store.get_record(first.content_hash) == history_before
+
+
+def test_pipeline_first_ingestion_avoids_empty_snapshot_reads(tmp_path):
+    class ObservedChromaStore(ChromaStore):
+        def __init__(self, persist_dir):
+            super().__init__(persist_dir)
+            self.get_by_ids_calls = 0
+
+        def get_by_ids(self, ids):
+            self.get_by_ids_calls += 1
+            return super().get_by_ids(ids)
+
+    class ObservedBM25Indexer(BM25Indexer):
+        def __init__(self, persist_dir):
+            super().__init__(persist_dir)
+            self.get_by_ids_calls = 0
+
+        def get_by_ids(self, ids):
+            self.get_by_ids_calls += 1
+            return super().get_by_ids(ids)
+
+    class ObservedIntegrityStore(SQLiteFileIntegrityStore):
+        def __init__(self, db_path):
+            super().__init__(db_path)
+            self.get_record_calls = 0
+
+        def get_record(self, file_hash):
+            self.get_record_calls += 1
+            return super().get_record(file_hash)
+
+    pdf_path = tmp_path / "guide.pdf"
+    pdf_path.write_bytes(b"%PDF-1.4 first ingestion")
+    vector_store = ObservedChromaStore(tmp_path / "chroma")
+    bm25 = ObservedBM25Indexer(tmp_path / "bm25")
+    integrity_store = ObservedIntegrityStore(tmp_path / "history.sqlite3")
+    pipeline = IngestionPipeline(
+        loader=PdfLoader(converter=lambda _: "Alpha beta handbook"),
+        splitter=RecursiveSplitter(chunk_size=24, chunk_overlap=0),
+        embedding=HashEmbedding(dimension=8),
+        vector_store=vector_store,
+        bm25=bm25,
+        integrity_store=integrity_store,
+        manifest_store=JsonIndexManifestStore(tmp_path / "manifests.json"),
+    )
+
+    result = pipeline.run(pdf_path, collection="manuals")
+
+    assert result.chunk_ids
+    assert vector_store.get_by_ids_calls == 0
+    assert bm25.get_by_ids_calls == 0
+    assert integrity_store.get_record_calls == 3
+
+
 def test_pipeline_force_removes_all_duplicate_stale_versions(tmp_path):
     pdf_path = tmp_path / "guide.pdf"
     pdf_path.write_bytes(b"%PDF-1.4 rebuilt version")
     vector_store, bm25, integrity_store, manifest_store, pipeline = _build_pipeline(tmp_path)
+    shared_id = f"{compute_file_sha256(pdf_path)}:0"
+    stale_only_id = "stale-one:0"
     stale_manifests = [
         IndexManifest(
             document_id="stale-one",
             collection="manuals",
             source_path=str(pdf_path),
             content_hash="stale-hash-one",
-            chunk_ids=["stale-one:0"],
-            vector_store_ids=["stale-one:0"],
-            bm25_doc_ids=["stale-one:0"],
+            chunk_ids=[shared_id, stale_only_id],
+            vector_store_ids=[shared_id, stale_only_id],
+            bm25_doc_ids=[shared_id, stale_only_id],
         ),
         IndexManifest(
             document_id="stale-two",
@@ -165,9 +241,16 @@ def test_pipeline_force_removes_all_duplicate_stale_versions(tmp_path):
         manifest_store.get_by_document_id(manifest.document_id) is None
         for manifest in stale_manifests
     )
-    stale_ids = [chunk_id for manifest in stale_manifests for chunk_id in manifest.chunk_ids]
-    assert vector_store.get_by_ids(stale_ids) == []
-    assert bm25.get_by_ids(stale_ids) == []
+    stale_only_ids = [
+        chunk_id
+        for manifest in stale_manifests
+        for chunk_id in manifest.chunk_ids
+        if chunk_id != shared_id
+    ]
+    assert vector_store.get_by_ids(stale_only_ids) == []
+    assert bm25.get_by_ids(stale_only_ids) == []
+    assert vector_store.get_by_ids([shared_id])
+    assert bm25.get_by_ids([shared_id])
     assert all(
         integrity_store.get_record(manifest.content_hash) is None for manifest in stale_manifests
     )

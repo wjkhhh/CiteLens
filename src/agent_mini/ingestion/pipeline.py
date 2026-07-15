@@ -73,6 +73,15 @@ class IngestionPipeline:
     ) -> IngestionResult:
         source_path = Path(path)
         content_hash = compute_file_sha256(source_path)
+        if self.manifest_store is not None:
+            existing_manifest = self.manifest_store.get_by_document_id(content_hash)
+            if existing_manifest is not None and (
+                existing_manifest.source_path != str(source_path)
+                or existing_manifest.collection != collection
+            ):
+                raise ValueError(
+                    "Document hash already belongs to a different source or collection."
+                )
         trace = TraceContext.start("ingestion")
 
         try:
