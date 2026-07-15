@@ -6,8 +6,8 @@
 
 - 阶段名称：阶段 G：M1 稳定性强化
 - 目标：在阶段 F MVP 闭环之上，按最小路径补充真实 provider 与可选 LLM answer synthesis，同时保持默认本地验证稳定。
-- 状态：阶段 F 已完成；真实 provider adapter、可选 LLM answer synthesis 与文本可提取 PDF fallback 已实现并通过完整验证。
-- 最近完成：阶段 G 新增 `DocumentManager` / `IndexManifest` 最小一致性地基，并暴露本地文档索引管理 CLI；MarkItDown -> PyMuPDF fallback、质量报告、metadata 和 trace 已补齐；默认本地验证仍保持外部服务无关。
+- 状态：阶段 G 已完成；真实 provider adapter、可选 LLM answer synthesis、文本可提取 PDF fallback、rebuild、repair 与进程内补偿均已实现。
+- 最近完成：阶段 G 补齐 rebuild、重复 source-version manifest 检测、best-effort repair 与进程内补偿，并保持默认本地验证外部服务无关。
 
 ## 2. 执行原则
 
@@ -91,7 +91,7 @@
 - [x] 引入 `DocumentManager` / `IndexManifest`。
 - [x] 增加删除和 reconcile 跨存储一致性地基。
 - [x] 暴露 `scripts/manage_documents.py`，支持 `reconcile` 与 `delete-by-source`。
-- [ ] 增加重建、修复和事务回滚能力。
+- [x] 增加 rebuild、重复 source-version manifest 检测、best-effort repair 和进程内补偿。
 - [x] 沉淀真实 embedding + Qdrant ingest/query/citations/trace/cleanup opt-in 验证脚本。
 - [x] 补充 MCP 协议边界测试和错误路径测试。
 
@@ -158,3 +158,7 @@ MVP 验证阶段：
 - MarkItDown 样例 PDF 解析质量是否满足 MVP。
 - no-answer 阈值的初始默认值。
 - 是否在阶段 D 后续将本地 JSON 版 `ChromaStore` 替换为真实 Chroma 依赖，还是等到 MCP 闭环稳定后再替换。
+
+## 7. 阶段 G 收尾记录
+
+rebuild-by-source 不承担首次摄取；source_missing 返回后不改变存储。reconcile --repair 是文档级 best-effort，未收敛漂移保留非零退出。本阶段保持 query/MCP 合同和默认离线验证不变；真实 Qdrant、阿里 embedding 与 LLM 的主动漂移、repair、二次检索和 cleanup 已验证通过。Python 3.11 聚焦验证为 14 passed，完整离线回归以 `scripts/verify.ps1` 为准。持久化 WAL 与 forced-process-exit recovery 转入 backlog，项目不商业发布，PyMuPDF 商业许可证不构成当前项目风险。

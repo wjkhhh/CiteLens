@@ -1,6 +1,6 @@
 # agent-mini
 
-agent-mini 是一个本地优先的 Python RAG MCP Server 项目。当前已完成阶段 A-F：工程骨架、可插拔接口层、PDF 摄取链路、本地 hybrid retrieval、query trace、轻量评估、最小 MCP Stdio Server 与 `query_knowledge_hub` tool，以及 ingest -> query -> MCP -> evaluate 的端到端 MVP 验收闭环。阶段 G 已补充 M1 稳定性能力，包含默认关闭的可选 LLM answer synthesis 和文本可提取 PDF 的 parser fallback。
+agent-mini 是一个本地优先的 Python RAG MCP Server 项目。当前已完成阶段 A-G：工程骨架、可插拔接口层、PDF 摄取链路、本地 hybrid retrieval、query trace、轻量评估、最小 MCP Stdio Server 与 `query_knowledge_hub` tool，以及 ingest -> query -> MCP -> evaluate 的端到端 MVP 验收闭环。阶段 G 已完成 M1 稳定性强化，包含默认关闭的可选 LLM answer synthesis、文本可提取 PDF parser fallback、rebuild、重复 source-version manifest 检测、best-effort repair 和进程内补偿。
 
 ## 当前能力
 
@@ -47,7 +47,7 @@ powershell -ExecutionPolicy Bypass -File scripts\verify.ps1
 - `python -m build`
 - e2e 已加入 MCP stdio 子进程测试和阶段 F MVP 端到端闭环测试；完整验证需运行 `scripts/verify.ps1`
 
-最近完整验证状态：96 tests passed，lint/format/build/e2e 通过，其中 e2e 覆盖 MCP stdio 和阶段 F MVP 闭环。
+最新 Python 3.11 聚焦验证为 14 passed，完整离线回归以 `scripts/verify.ps1` 结果为准。
 
 真实 PDF fallback 冒烟验证是显式 opt-in，不进入默认 `scripts/verify.ps1`：
 
@@ -69,7 +69,7 @@ powershell -ExecutionPolicy Bypass -File scripts\verify.ps1
 - 成功结果会保留 `parser`、`page_count`、`fallback_used`、`parser_attempts` 和 `pdf_quality` metadata；摄取 trace 的 `load` 阶段也会记录 parser、fallback 和质量结果。
 - 扫描件尚未接入 OCR；当所有 parser 只能得到不可用文本时，会明确提示可能需要 OCR。
 - 复杂表格、页眉页脚和版面还原不属于当前质量基准，仍需后续增强。
-- PyMuPDF 采用 AGPL/商业双重许可；商业分发前必须复核适用许可并完成合规评估。
+- 项目不进行商业发布，因此 PyMuPDF 的商业许可证不是当前项目风险；若未来改为商业分发，需重新复核适用许可。
 - 当前 CLI 支持单文件摄取，目录批量摄取后续扩展。
 
 ## 本地查询
@@ -169,7 +169,13 @@ golden JSONL case 示例：
 .\.venv\Scripts\python.exe scripts\manage_documents.py delete-by-source --source path\to\file.pdf --collection default
 ```
 
-该命令依赖摄取成功后写入的 `IndexManifest`；当前不执行 rebuild/repair 或事务回滚。
+该命令依赖摄取成功后写入的 IndexManifest。
+## 阶段 G 文档索引一致性
+
+DocumentManager 已完成 rebuild、重复 source-version manifest 检测、best-effort repair 和进程内补偿。rebuild-by-source 只重建已索引 source，不会隐式执行首次摄取；没有 manifest 时返回 not_indexed，source 缺失返回 source_missing，且两种状态均不修改存储。reconcile --repair 会逐个尝试修复，漂移仍存在或任一修复未完成时返回非零；摄取替换失败时补偿精确删除新写入 ID，并恢复旧 vector、BM25、SQLite history 和 manifest 快照，trace 持久化不回滚已提交索引。
+
+query/MCP 合同和默认离线验证保持不变。真实 Qdrant、阿里 embedding 与 LLM 配置下的主动漂移、repair、二次检索和 cleanup 已通过 opt-in 验证。Python 3.11 聚焦验证为 14 passed，完整离线回归以 `scripts/verify.ps1` 结果为准。持久化 WAL 与 forced-process-exit recovery 仍在 backlog。
+
 ## 当前限制
 
 - MCP Server 当前为最小 JSON-RPC/Stdio 实现，尚未接入官方 SDK。
@@ -179,7 +185,7 @@ golden JSONL case 示例：
 - Rerank provider 尚未接入。
 - DeepSeek LLM provider 已可 smoke 验证；query/MCP 可通过 `AGENT_MINI_ENABLE_LLM_ANSWER=true` 显式开启自然语言答案合成，默认仍只返回检索结果和 citations。
 - 真实 ingest/query 验证已提供 opt-in 脚本，但仍不进入默认 `scripts/verify.ps1`，以免外部网络或服务状态影响本地回归。
-- DocumentManager 当前已提供库级能力和独立 CLI；MCP 管理工具、rebuild/repair 与事务回滚尚未实现。
+- DocumentManager 当前已提供库级能力和独立 CLI；MCP 管理工具尚未实现。rebuild/repair 与进程内补偿已完成，但持久化 WAL 和 forced-process-exit recovery 仍在 backlog。
 - 文本可提取 PDF 已支持 MarkItDown -> PyMuPDF fallback；OCR、复杂表格和高级版面质量仍未实现。
 
 ## 文档入口

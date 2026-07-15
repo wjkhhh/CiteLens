@@ -1,13 +1,13 @@
 # 验收标准
 
-本文档定义项目各阶段完成时必须满足的验收条件。当前项目已完成阶段 A-F，正在推进阶段 G：M1 稳定性强化。M2/M3 扩展项只有进入对应阶段后才提升为必验项。
+本文档定义项目各阶段完成时必须满足的验收条件。当前项目已完成阶段 A-G，其中阶段 G 完成 M1 存储一致性强化。M2/M3 扩展项只有进入对应阶段后才提升为必验项。
 
 ## 1. 当前验收状态
 
-- 当前阶段：阶段 F 最小端到端 MVP 验收已完成；阶段 G 正在补充 M1 稳定性能力，包括真实 provider adapter、默认关闭的 LLM answer synthesis 和文本可提取 PDF fallback。
-- 最近完成：阶段 G 已强化 MCP 协议边界、参数错误路径和内部异常 stderr 分流；`DocumentManager` / `IndexManifest` 与本地管理 CLI 已完成最小一致性地基；MarkItDown -> PyMuPDF fallback 已完成。
+- 当前阶段：阶段 G：M1 稳定性强化已完成，包括真实 provider、可选 LLM answer synthesis、PDF fallback 和存储一致性 repair/compensation。
+- 最近完成：阶段 G 已完成 rebuild、重复 source-version manifest 检测、best-effort repair 和进程内补偿；既有 query/MCP 合同及默认离线验证不变。
 - 最新验证命令：`powershell -ExecutionPolicy Bypass -File scripts/verify.ps1`。
-- 最新完整验证结果：Python 3.11.7 下 lint 通过、format 通过、96 tests 通过、build 通过、MCP e2e 与阶段 F MVP e2e 通过；安装 `pdf` extra 前后完整验证均通过。
+- 最新聚焦验证结果：Python 3.11 聚焦测试为 14 passed；完整离线回归以 `scripts/verify.ps1` 为准。
 - 当前验证注意：请确保使用项目 `.venv`（Python 3.11.7）运行验证。
 
 ## 2. 总体验收
@@ -124,7 +124,7 @@
 - 默认 PDF 解析使用可选的 MarkItDown-first / PyMuPDF fallback chain；复杂 PDF、表格、扫描件和 OCR 仍未实现。
 - DeepSeek/OpenAI-compatible LLM adapter 已接入并可 smoke 验证；query/MCP 的 LLM 生成回答必须显式开启，默认关闭。
 - MCP Server 当前为最小 JSON-RPC/Stdio 实现，尚未接入官方 MCP SDK。
-- DocumentManager 当前已提供库级能力和本地 CLI；尚未提供 MCP 管理入口，跨存储删除为顺序执行，尚未实现事务回滚。
+- DocumentManager 当前已提供库级能力和本地 CLI；尚未提供 MCP 管理入口。跨存储失败使用进程内 best-effort 补偿；持久化 WAL 与 forced-process-exit recovery 仍在 backlog。
 
 ## 12. 自动化验证
 
@@ -147,3 +147,12 @@ powershell -ExecutionPolicy Bypass -File scripts/verify.ps1
 - M1：PDF fallback、`DocumentManager` / `IndexManifest`、跨存储 reconcile、MCP 边界测试强化。
 - M2：Streamlit Dashboard、Rerank provider、Ragas/DeepEval optional evaluator、Image Caption 策略。
 - M3：多格式摄取、Agentic RAG、云端部署、权限控制、多租户和并发能力。
+
+## 14. 阶段 G 最终一致性验收
+
+- [x] rebuild、重复 source-version manifest 检测、repair 和进程内补偿已完成。
+- [x] rebuild-by-source 不会隐式首次摄取；not_indexed 和 source_missing 均为零存储变更。
+- [x] reconcile --repair 是 best-effort；漂移仍存在或修复未完成时以非零退出。
+- [x] query/MCP 合同和默认离线验证保持不变；真实 Qdrant、阿里 embedding 与 LLM 的主动漂移、repair、二次检索和 cleanup 已通过 opt-in 验证。
+- [x] Python 3.11 聚焦验证为 14 passed；完整离线回归以 `scripts/verify.ps1` 为准。
+- [x] 项目不进行商业发布，PyMuPDF 的商业许可证不是当前项目风险。

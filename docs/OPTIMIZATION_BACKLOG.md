@@ -9,15 +9,13 @@
 - 何时修改：扫描件或复杂版面成为真实数据源，且有可复现样例可作为验收集时修改。
 - 修改位置：`docs/SPEC.md` 的数据摄取链路、`docs/ACCEPTANCE.md` 的 M1 验收、后续实施计划。
 - 触发信号：样例 PDF 出现表格丢失、页码错乱、扫描件无文本、标题层级严重丢失。
-- 合规注意：PyMuPDF 为 AGPL/商业双重许可；商业分发前应复核适用许可并完成合规评估。
+- 合规注意：项目不进行商业发布，PyMuPDF 的商业许可证不是当前项目风险；若未来改为商业分发，再复核适用许可。
 
-## 2. 多存储一致性与修复机制
+## 2. 持久化崩溃恢复
 
-- 建议内容：增加 `DocumentManager`、`IndexManifest` 和 `reconcile` 命令，用于协调 Chroma、BM25、SQLite、图片文件之间的写入、删除、重建和一致性检查。
-- 何时修改：MVP 能完成 ingest/query 后，开始支持删除、重复摄取、索引重建之前修改。
-- 修改位置：`docs/SPEC.md` 的非功能需求和数据模型、`docs/ACCEPTANCE.md` 的 M1 验收、`docs/IMPLEMENTATION_PLAN.md` 的阶段 G。
-- 触发信号：需要删除文档、重建索引、切换 embedding model、清理孤儿 chunk 或孤儿图片。
-
+- 当前状态：阶段 G 已完成 rebuild、重复 source-version manifest 检测、repair 和进程内补偿；rebuild-by-source 不会隐式首次摄取，source_missing 为零存储变更。
+- 建议内容：增加持久化 WAL、可恢复事务状态和 forced-process-exit recovery，覆盖机器崩溃、强制终止或补偿期间存储不可用。
+- 边界：reconcile --repair 保持 best-effort，漂移仍存在时非零退出；默认 query/MCP 合同和离线验证不改变。真实 Qdrant、阿里 embedding 与 LLM 的主动漂移、repair、二次检索和 cleanup 已作为 opt-in 验证通过。
 ## 3. Image Caption 检索策略
 
 - 建议内容：不要默认把图片 caption 混入正文；先独立保存为 `image_captions` 或 metadata，再通过配置决定是否拼接到检索文本，后续可做加权检索或图片专用召回。

@@ -138,7 +138,7 @@ M2 用于增强可视化、评估和检索质量：
 - LLM 层通过 `BaseLLM` 和 Factory 封装，支持 Azure OpenAI、OpenAI、Ollama、DeepSeek 等 provider。
 - Embedding 层通过 `BaseEmbedding` 和 Factory 封装；当前默认实现为 `HashEmbedding`，Ollama/OpenAI/sentence-transformers 等真实 provider 尚未接入。
 - Splitter 层通过 `BaseSplitter` 和 Factory 封装，默认实现为 Recursive Splitter。
-- VectorStore 层通过 `BaseVectorStore` 和 Factory 封装，当前默认实现为本地 JSON 版 `ChromaStore`；真实 Chroma、Qdrant、FAISS 等 provider 尚未接入。
+- VectorStore 层通过 `BaseVectorStore` 和 Factory 封装，当前默认实现为本地 JSON 版 `ChromaStore`；真实 Chroma、FAISS 等 provider 尚未接入；Qdrant REST provider 已接入。
 - Reranker 层通过 `BaseReranker` 和 Factory 封装，默认提供 NoneReranker 作为回退。
 - Evaluator 层通过 `BaseEvaluator` 和 Factory 封装，MVP 先支持轻量本地指标，Ragas/DeepEval 作为 optional provider。
 - 所有组件应配置驱动，切换 provider 不应要求修改上层业务逻辑。
@@ -310,3 +310,9 @@ M2 用于增强可视化、评估和检索质量：
 - Dashboard 是否进入 M2，需在 MVP + M1 完成后根据实际调试需求确认。
 - 评估指标阈值需要基于实际 golden test set 再确定。
 
+
+## 12. 阶段 G 存储一致性完成项
+
+阶段 G 已完成 rebuild、重复 source-version manifest 检测、repair 和进程内补偿。rebuild-by-source 只重建已有 manifest 的 source，不会隐式执行首次摄取；无 manifest 返回 not_indexed，source 缺失返回 source_missing，两种状态均为零存储变更。reconcile --repair 按文档逐个执行 best-effort 修复，漂移仍存在或修复未完成时返回非零；补偿精确删除新 ID 并恢复旧向量、BM25、SQLite history 和 manifest 快照，trace 不在回滚边界。
+
+既有 query/MCP 合同和默认离线验证保持不变。真实 Qdrant、阿里 embedding 与 LLM 环境下的主动漂移、repair、二次检索和 cleanup 已通过 opt-in 验证。持久化 WAL 和 forced-process-exit recovery 不属于本阶段。
