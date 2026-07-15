@@ -125,6 +125,21 @@ class QdrantVectorStore(BaseVectorStore):
             raise ValueError("Qdrant get response result must be a list.")
         return [_record_from_point(point) for point in raw_results]
 
+    def delete_by_ids(self, ids: list[str]) -> int:
+        existing = self.get_by_ids(ids)
+        if not existing:
+            return 0
+        self.http.request_json(
+            "POST",
+            self._points_url("/delete?wait=true"),
+            headers=self._headers(),
+            payload={
+                "points": [_qdrant_point_id(record.chunk_id) for record in existing]
+            },
+            timeout=self.timeout,
+        )
+        return len(existing)
+
     def delete_by_metadata(self, filters: dict[str, Any]) -> int:
         qdrant_filter = _qdrant_filter(filters)
         if not qdrant_filter:

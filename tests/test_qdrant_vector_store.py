@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from agent_mini.core.types import ChunkRecord
-from agent_mini.libs.vector_store.qdrant import QdrantVectorStore
+from agent_mini.libs.vector_store.qdrant import QdrantVectorStore, _qdrant_point_id
 
 
 class FakeJsonHttpClient:
@@ -86,3 +86,36 @@ def test_qdrant_vector_store_upsert_query_get_and_delete_use_rest_contract():
     assert http.requests[3]["url"].endswith("/points/count")
     assert http.requests[4]["method"] == "POST"
     assert http.requests[4]["url"].endswith("/points/delete?wait=true")
+
+
+def test_qdrant_can_delete_exact_chunk_ids():
+    http = FakeJsonHttpClient(
+        [
+            {
+                "result": [
+                    {
+                        "id": _qdrant_point_id("chunk-1"),
+                        "vector": [0.1, 0.2],
+                        "payload": {
+                            "chunk_id": "chunk-1",
+                            "text": "Alpha text",
+                            "metadata": {"collection": "manuals"},
+                        },
+                    }
+                ]
+            },
+            {"result": {"operation_id": 2}},
+        ]
+    )
+    store = QdrantVectorStore(
+        url="http://localhost:6333",
+        collection="external_vectors",
+        vector_size=2,
+        http=http,
+    )
+
+    assert store.delete_by_ids(["chunk-1", "missing"]) == 1
+    exact_delete = http.requests[-1]
+    assert exact_delete["method"] == "POST"
+    assert exact_delete["url"].endswith("/points/delete?wait=true")
+    assert exact_delete["payload"] == {"points": [_qdrant_point_id("chunk-1")]}

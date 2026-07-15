@@ -55,6 +55,7 @@ class LibInterfaceTests(unittest.TestCase):
         self.assertIn("split", BaseSplitter.__abstractmethods__)
         self.assertIn("upsert", BaseVectorStore.__abstractmethods__)
         self.assertIn("query", BaseVectorStore.__abstractmethods__)
+        self.assertIn("delete_by_ids", BaseVectorStore.__abstractmethods__)
 
     def test_recursive_splitter_creates_positioned_chunks(self) -> None:
         from agent_mini.core.types import Document

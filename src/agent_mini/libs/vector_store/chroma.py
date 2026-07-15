@@ -54,6 +54,16 @@ class ChromaStore(BaseVectorStore):
     def get_by_ids(self, ids: list[str]) -> list[ChunkRecord]:
         return [self._records[record_id] for record_id in ids if record_id in self._records]
 
+    def delete_by_ids(self, ids: list[str]) -> int:
+        deleted_ids = [
+            record_id for record_id in dict.fromkeys(ids) if record_id in self._records
+        ]
+        for record_id in deleted_ids:
+            del self._records[record_id]
+        if deleted_ids:
+            self._persist()
+        return len(deleted_ids)
+
     def delete_by_metadata(self, filters: dict[str, Any]) -> int:
         deleted_ids = [
             record_id

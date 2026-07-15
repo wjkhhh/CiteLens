@@ -30,6 +30,15 @@ def test_bm25_can_fetch_and_delete_by_chunk_ids(tmp_path):
     assert bm25.count() == 1
 
 
+def test_chroma_can_delete_exact_chunk_ids(tmp_path):
+    store = ChromaStore(tmp_path / "chroma")
+    store.upsert([_record("chunk-1"), _record("chunk-2")])
+
+    assert store.delete_by_ids(["chunk-1", "missing"]) == 1
+    assert store.get_by_ids(["chunk-1"]) == []
+    assert [record.chunk_id for record in store.get_by_ids(["chunk-2"])] == ["chunk-2"]
+
+
 def test_document_manager_deletes_document_across_stores(tmp_path):
     source = str(tmp_path / "guide.pdf")
     (tmp_path / "guide.pdf").write_text("alpha handbook", encoding="utf-8")

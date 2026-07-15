@@ -31,5 +31,8 @@ class BaseVectorStore(ABC):
         """Fetch records by chunk ids."""
 
     @abstractmethod
+    def delete_by_ids(self, ids: list[str]) -> int:
+        """Delete records by exact chunk ids and return the number found and deleted."""
+
     def delete_by_metadata(self, filters: dict[str, Any]) -> int:
         """Delete records matching metadata filters."""
