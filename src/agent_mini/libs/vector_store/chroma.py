@@ -55,9 +55,7 @@ class ChromaStore(BaseVectorStore):
         return [self._records[record_id] for record_id in ids if record_id in self._records]
 
     def delete_by_ids(self, ids: list[str]) -> int:
-        deleted_ids = [
-            record_id for record_id in dict.fromkeys(ids) if record_id in self._records
-        ]
+        deleted_ids = [record_id for record_id in dict.fromkeys(ids) if record_id in self._records]
         for record_id in deleted_ids:
             del self._records[record_id]
         if deleted_ids:

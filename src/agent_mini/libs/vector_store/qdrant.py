@@ -133,9 +133,7 @@ class QdrantVectorStore(BaseVectorStore):
             "POST",
             self._points_url("/delete?wait=true"),
             headers=self._headers(),
-            payload={
-                "points": [_qdrant_point_id(record.chunk_id) for record in existing]
-            },
+            payload={"points": [_qdrant_point_id(record.chunk_id) for record in existing]},
             timeout=self.timeout,
         )
         return len(existing)
