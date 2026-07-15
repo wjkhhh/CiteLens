@@ -4,12 +4,24 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Protocol
 
 from agent_mini.core.types import ChunkRecord, IndexManifest
 from agent_mini.ingestion.file_integrity import IngestionRecord, SQLiteFileIntegrityStore
-from agent_mini.ingestion.manifest import JsonIndexManifestStore
 from agent_mini.ingestion.storage.bm25 import BM25Indexer
 from agent_mini.libs.vector_store.base import BaseVectorStore
+
+
+class IndexManifestStore(Protocol):
+    """Manifest operations used by the ingestion transaction."""
+
+    def list_by_content_hash(self, content_hash: str) -> list[IndexManifest]: ...
+
+    def list_by_source(self, source_path: str, collection: str) -> list[IndexManifest]: ...
+
+    def upsert(self, manifest: IndexManifest) -> IndexManifest: ...
+
+    def delete(self, document_id: str) -> bool: ...
 
 
 def safe_exception_summary(error: Exception) -> str:
@@ -49,24 +61,34 @@ class IngestionSnapshot:
         *,
         source_path: str | Path,
         collection: str,
-        manifest_store: JsonIndexManifestStore,
+        manifest_store: IndexManifestStore | None,
         vector_store: BaseVectorStore,
         bm25: BM25Indexer,
         integrity_store: SQLiteFileIntegrityStore,
+        content_hash: str | None = None,
+        chunk_ids: Iterable[str] | None = None,
     ) -> IngestionSnapshot:
-        manifests = manifest_store.list_by_source(str(source_path), collection)
-        if not manifests:
-            return cls()
-        vector_ids = _unique_ids(
-            record_id for manifest in manifests for record_id in manifest.vector_store_ids
-        )
-        bm25_ids = _unique_ids(
-            record_id for manifest in manifests for record_id in manifest.bm25_doc_ids
-        )
+        if manifest_store is not None:
+            manifests = manifest_store.list_by_source(str(source_path), collection)
+            if not manifests:
+                return cls()
+            vector_ids = _unique_ids(
+                record_id for manifest in manifests for record_id in manifest.vector_store_ids
+            )
+            bm25_ids = _unique_ids(
+                record_id for manifest in manifests for record_id in manifest.bm25_doc_ids
+            )
+            history_hashes = [manifest.content_hash for manifest in manifests]
+        else:
+            manifests = []
+            vector_ids = _unique_ids(chunk_ids or [])
+            bm25_ids = list(vector_ids)
+            history_hashes = [content_hash] if content_hash is not None else []
+
         history_records = [
             record
-            for manifest in manifests
-            if (record := integrity_store.get_record(manifest.content_hash)) is not None
+            for file_hash in history_hashes
+            if (record := integrity_store.get_record(file_hash)) is not None
         ]
         return cls(
             manifests=manifests,
@@ -86,13 +108,17 @@ class IngestionTransaction:
         vector_store: BaseVectorStore,
         bm25: BM25Indexer,
         integrity_store: SQLiteFileIntegrityStore,
-        manifest_store: JsonIndexManifestStore,
+        manifest_store: IndexManifestStore | None,
     ) -> None:
         self.snapshot = snapshot
         self.vector_store = vector_store
         self.bm25 = bm25
         self.integrity_store = integrity_store
         self.manifest_store = manifest_store
+
+    def save_manifest(self, manifest: IndexManifest) -> None:
+        if self.manifest_store is not None:
+            self.manifest_store.upsert(manifest)
 
     def cleanup_stale(self, new_manifest: IndexManifest) -> None:
         new_vector_ids = set(new_manifest.vector_store_ids)
@@ -113,9 +139,10 @@ class IngestionTransaction:
         for record in self.snapshot.history_records:
             if record.file_hash != new_manifest.content_hash:
                 self.integrity_store.remove_record(record.file_hash)
-        for manifest in self.snapshot.manifests:
-            if manifest.document_id != new_manifest.document_id:
-                self.manifest_store.delete(manifest.document_id)
+        if self.manifest_store is not None:
+            for manifest in self.snapshot.manifests:
+                if manifest.document_id != new_manifest.document_id:
+                    self.manifest_store.delete(manifest.document_id)
 
     def compensate(
         self,
@@ -139,7 +166,7 @@ class IngestionTransaction:
             "delete_new_manifest",
             lambda: (
                 self.manifest_store.delete(new_manifest.document_id)
-                if new_manifest is not None
+                if self.manifest_store is not None and new_manifest is not None
                 else None
             ),
         )
@@ -184,6 +211,8 @@ class IngestionTransaction:
             self.integrity_store.restore_record(record)
 
     def _restore_manifests(self) -> None:
+        if self.manifest_store is None:
+            return
         for manifest in self.snapshot.manifests:
             self.manifest_store.upsert(manifest)
 

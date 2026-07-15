@@ -11,11 +11,11 @@ from agent_mini.core.types import Document, IndexManifest, TraceContext
 from agent_mini.ingestion.encoding import DenseEncoder
 from agent_mini.ingestion.file_integrity import SQLiteFileIntegrityStore, compute_file_sha256
 from agent_mini.ingestion.loaders.base import BaseLoader
-from agent_mini.ingestion.manifest import JsonIndexManifestStore
 from agent_mini.ingestion.storage.bm25 import BM25Indexer
 from agent_mini.ingestion.trace import JsonlTraceLogger
 from agent_mini.ingestion.transaction import (
     CompensationStepResult,
+    IndexManifestStore,
     IngestionSnapshot,
     IngestionTransaction,
     IngestionTransactionError,
@@ -62,7 +62,7 @@ class IngestionPipeline:
         vector_store: BaseVectorStore,
         bm25: BM25Indexer,
         integrity_store: SQLiteFileIntegrityStore,
-        manifest_store: JsonIndexManifestStore | None = None,
+        manifest_store: IndexManifestStore | None = None,
         trace_logger: JsonlTraceLogger | None = None,
     ) -> None:
         self.loader = loader
@@ -126,8 +126,8 @@ class IngestionPipeline:
                         integrity_store=self.integrity_store,
                         manifest_store=self.manifest_store,
                     )
+                    self.integrity_store.mark_processing(source_path, file_hash=content_hash)
 
-                self.integrity_store.mark_processing(source_path, file_hash=content_hash)
                 document = self._timed(
                     trace,
                     "load",
@@ -141,6 +141,25 @@ class IngestionPipeline:
                     lambda: self.splitter.split(document),
                 )
                 new_ids = [chunk.id for chunk in chunks]
+                if transaction is None:
+                    snapshot = IngestionSnapshot.capture(
+                        source_path=source_path,
+                        collection=collection,
+                        manifest_store=self.manifest_store,
+                        vector_store=self.vector_store,
+                        bm25=self.bm25,
+                        integrity_store=self.integrity_store,
+                        content_hash=content_hash,
+                        chunk_ids=new_ids,
+                    )
+                    transaction = IngestionTransaction(
+                        snapshot=snapshot,
+                        vector_store=self.vector_store,
+                        bm25=self.bm25,
+                        integrity_store=self.integrity_store,
+                        manifest_store=self.manifest_store,
+                    )
+                    self.integrity_store.mark_processing(source_path, file_hash=content_hash)
                 records = self._timed(
                     trace,
                     "embed",
@@ -173,10 +192,8 @@ class IngestionPipeline:
                     vector_store_ids=new_ids,
                     bm25_doc_ids=new_ids,
                 )
-                if self.manifest_store is not None:
-                    self.manifest_store.upsert(new_manifest)
-                    if transaction is not None:
-                        transaction.cleanup_stale(new_manifest)
+                transaction.save_manifest(new_manifest)
+                transaction.cleanup_stale(new_manifest)
                 result = IngestionResult(
                     source_path=str(source_path),
                     collection=collection,

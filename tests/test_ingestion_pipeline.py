@@ -408,6 +408,77 @@ def test_pipeline_attempts_every_compensation_step_after_partial_failure(tmp_pat
     }
 
 
+def test_pipeline_without_manifest_compensates_partial_writes(tmp_path):
+    pdf_path = tmp_path / "guide.pdf"
+    pdf_path.write_bytes(b"%PDF-1.4 first version")
+    vector_store = ChromaStore(tmp_path / "chroma")
+    bm25 = BM25Indexer(tmp_path / "bm25")
+    integrity_store = SQLiteFileIntegrityStore(tmp_path / "history.sqlite3")
+    ingestion_error = RuntimeError("injected no-manifest bm25 failure")
+    pipeline = _pipeline_for_stores(
+        vector_store=vector_store,
+        bm25=_FailOnceStore(bm25, "upsert", ingestion_error),
+        integrity_store=integrity_store,
+        manifest_store=None,
+    )
+    new_ids = _expected_chunk_ids(pipeline, pdf_path, collection="manuals")
+    current_hash = compute_file_sha256(pdf_path)
+
+    with pytest.raises(IngestionTransactionError) as caught:
+        pipeline.run(pdf_path, collection="manuals")
+
+    assert caught.value.original_error is ingestion_error
+    assert vector_store.get_by_ids(new_ids) == []
+    assert bm25.get_by_ids(new_ids) == []
+    history = integrity_store.get_record(current_hash)
+    assert history is not None
+    assert history.status == "failed"
+    assert history.error_msg == "RuntimeError"
+    assert all(
+        result.error is None or result.error == "RuntimeError"
+        for result in caught.value.compensation
+    )
+
+
+def test_pipeline_without_manifest_restores_existing_state_on_failure(tmp_path):
+    pdf_path = tmp_path / "guide.pdf"
+    pdf_path.write_bytes(b"%PDF-1.4 unchanged version")
+    vector_store = ChromaStore(tmp_path / "chroma")
+    bm25 = BM25Indexer(tmp_path / "bm25")
+    integrity_store = SQLiteFileIntegrityStore(tmp_path / "history.sqlite3")
+    first_pipeline = IngestionPipeline(
+        loader=PdfLoader(converter=lambda _: "old handbook"),
+        splitter=RecursiveSplitter(chunk_size=24, chunk_overlap=0),
+        embedding=HashEmbedding(dimension=8),
+        vector_store=vector_store,
+        bm25=bm25,
+        integrity_store=integrity_store,
+        manifest_store=None,
+    )
+    first = first_pipeline.run(pdf_path, collection="manuals")
+    old_vectors = vector_store.get_by_ids(first.chunk_ids or [])
+    old_bm25 = bm25.get_by_ids(first.chunk_ids or [])
+    old_history = integrity_store.get_record(first.content_hash)
+    ingestion_error = RuntimeError("injected no-manifest replacement failure")
+    failing_pipeline = IngestionPipeline(
+        loader=PdfLoader(converter=lambda _: "new handbook"),
+        splitter=RecursiveSplitter(chunk_size=24, chunk_overlap=0),
+        embedding=HashEmbedding(dimension=8),
+        vector_store=vector_store,
+        bm25=_FailOnceStore(bm25, "upsert", ingestion_error),
+        integrity_store=integrity_store,
+        manifest_store=None,
+    )
+
+    with pytest.raises(IngestionTransactionError) as caught:
+        failing_pipeline.run(pdf_path, collection="manuals", force=True)
+
+    assert caught.value.original_error is ingestion_error
+    assert vector_store.get_by_ids(first.chunk_ids or []) == old_vectors
+    assert bm25.get_by_ids(first.chunk_ids or []) == old_bm25
+    assert integrity_store.get_record(first.content_hash) == old_history
+
+
 def test_pipeline_first_ingestion_failure_removes_partial_state_and_marks_failed(tmp_path):
     pdf_path = tmp_path / "guide.pdf"
     pdf_path.write_bytes(b"%PDF-1.4 first version")
