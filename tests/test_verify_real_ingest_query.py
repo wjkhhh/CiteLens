@@ -5,6 +5,8 @@ import importlib.util
 import sys
 from pathlib import Path
 
+import pytest
+
 from agent_mini.config import Settings
 from agent_mini.ingestion.storage.bm25 import BM25Indexer
 from agent_mini.libs.embedding.hash import HashEmbedding
@@ -21,6 +23,38 @@ def _load_script_module():
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
+
+
+class TrackingChromaStore(ChromaStore):
+    def __init__(self, path):
+        super().__init__(path)
+        self.deleted_id_batches = []
+        self.metadata_delete_filters = []
+        self.written_ids = set()
+
+    def upsert(self, records):
+        self.written_ids.update(record.chunk_id for record in records)
+        return super().upsert(records)
+
+    def delete_by_ids(self, ids):
+        self.deleted_id_batches.append(list(ids))
+        return super().delete_by_ids(ids)
+
+    def delete_by_metadata(self, filters):
+        self.metadata_delete_filters.append(dict(filters))
+        return super().delete_by_metadata(filters)
+
+
+class FailingSecondQueryChromaStore(TrackingChromaStore):
+    def __init__(self, path):
+        super().__init__(path)
+        self.query_count = 0
+
+    def query(self, vector, *, top_k, filters=None):
+        self.query_count += 1
+        if self.query_count == 2:
+            raise RuntimeError("second retrieval failed")
+        return super().query(vector, top_k=top_k, filters=filters)
 
 
 def test_main_skips_when_real_ingest_query_providers_are_not_configured(
@@ -52,7 +86,7 @@ def test_verify_ingest_query_runs_pipeline_with_injected_real_provider_factories
         qdrant_vector_size=8,
         no_answer_min_score=0.0,
     )
-    vector_store = ChromaStore(tmp_path / "chroma")
+    vector_store = TrackingChromaStore(tmp_path / "chroma")
     bm25 = BM25Indexer(tmp_path / "bm25")
 
     monkeypatch.setattr(module, "create_embedding", lambda _: HashEmbedding(dimension=8))
@@ -69,10 +103,104 @@ def test_verify_ingest_query_runs_pipeline_with_injected_real_provider_factories
     assert result.chunk_count >= 1
     assert result.vector_count == result.chunk_count
     assert result.bm25_count == result.chunk_count
+    assert result.result_count >= 1
     assert result.citation_count >= 1
     assert result.ingestion_trace_exists
     assert result.query_trace_exists
+    missing_ids = [
+        chunk_id
+        for chunk_ids in result.repair_before_missing_vector_ids.values()
+        for chunk_id in chunk_ids
+    ]
+    assert len(missing_ids) == 1
+    assert [ids for ids in vector_store.deleted_id_batches if ids] == [missing_ids]
+    assert result.repair_result_statuses == ["rebuilt"]
+    assert result.repair_after_consistent is True
+    assert result.second_result_count >= 1
+    assert vector_store.metadata_delete_filters == [
+        {"collection": result.collection, "source": result.source_path}
+    ]
     assert result.cleanup_deleted == result.chunk_count
+    assert vector_store.get_by_ids(sorted(vector_store.written_ids)) == []
+
+
+def test_verify_ingest_query_cleans_vectors_when_second_retrieval_fails(
+    tmp_path,
+    monkeypatch,
+):
+    module = _load_script_module()
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        log_dir=tmp_path / "logs",
+        embedding_provider="dashscope",
+        embedding_dimension=8,
+        vector_store_provider="qdrant",
+        qdrant_url="http://localhost:6333",
+        qdrant_collection="agent-mini-test",
+        qdrant_vector_size=8,
+        no_answer_min_score=0.0,
+    )
+    vector_store = FailingSecondQueryChromaStore(tmp_path / "failing-chroma")
+
+    monkeypatch.setattr(module, "create_embedding", lambda _: HashEmbedding(dimension=8))
+    monkeypatch.setattr(module, "create_vector_store", lambda _: vector_store)
+    monkeypatch.setattr(
+        module,
+        "create_bm25",
+        lambda _: BM25Indexer(tmp_path / "failing-bm25"),
+    )
+
+    with pytest.raises(RuntimeError, match="second retrieval failed"):
+        module.verify_ingest_query(
+            settings,
+            collection="agent-mini-real-test",
+            query="agent-mini validates what?",
+            text="agent-mini validates cleanup after a failed second retrieval.",
+        )
+
+    assert vector_store.metadata_delete_filters
+    assert vector_store.get_by_ids(sorted(vector_store.written_ids)) == []
+
+
+def test_main_reports_repair_and_second_retrieval_passes(tmp_path, monkeypatch, capsys):
+    module = _load_script_module()
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        log_dir=tmp_path / "logs",
+        embedding_provider="dashscope",
+        embedding_dimension=8,
+        vector_store_provider="qdrant",
+        qdrant_url="http://localhost:6333",
+        qdrant_collection="agent-mini-test",
+        qdrant_vector_size=8,
+        no_answer_min_score=0.0,
+    )
+
+    monkeypatch.setattr(module.Settings, "load", lambda _: settings)
+    monkeypatch.setattr(module, "create_embedding", lambda _: HashEmbedding(dimension=8))
+    monkeypatch.setattr(
+        module,
+        "create_vector_store",
+        lambda _: ChromaStore(tmp_path / "success-chroma"),
+    )
+    monkeypatch.setattr(
+        module,
+        "create_bm25",
+        lambda _: BM25Indexer(tmp_path / "success-bm25"),
+    )
+
+    exit_code = module.main(["--collection", "agent-mini-real-test"])
+    output = capsys.readouterr().out
+
+    assert exit_code == 0
+    assert "PASS: Real ingest/query" in output
+    assert "PASS: Repair" in output
+    assert "before_missing_vector_ids=" in output
+    assert "after_consistent=True" in output
+    assert "statuses=['rebuilt']" in output
+    assert "PASS: Second retrieval" in output
+    assert "PASS: Trace" in output
+    assert "PASS: Cleanup" in output
 
 
 def test_main_fails_when_cleanup_leaves_written_vectors(tmp_path, monkeypatch, capsys):

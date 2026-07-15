@@ -1,7 +1,8 @@
-# 功能：验证 DocumentManager 命令行入口可以检查和删除本地文档索引。
+# 功能：验证 DocumentManager 命令行入口的检查、删除、重建和修复行为。
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -69,6 +70,37 @@ def _seed_document(tmp_path: Path, source: str) -> None:
     )
 
 
+def _run_cli(
+    arguments: list[str], *, env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
+    process_env = os.environ.copy()
+    if env is not None:
+        process_env.update(env)
+    return subprocess.run(
+        [sys.executable, "scripts/manage_documents.py", *arguments],
+        capture_output=True,
+        check=False,
+        text=True,
+        env=process_env,
+    )
+
+
+def _fake_markitdown_env(tmp_path: Path) -> dict[str, str]:
+    module_dir = tmp_path / "fake_modules"
+    module_dir.mkdir()
+    (module_dir / "markitdown.py").write_text(
+        "# 功能：为 CLI 测试提供确定性 PDF 文本转换。\n"
+        "class MarkItDown:\n"
+        "    def convert(self, path):\n"
+        "        return type('Conversion', (), {'text_content': 'alpha handbook'})()\n",
+        encoding="utf-8",
+    )
+    paths = [str(module_dir)]
+    if current_path := os.environ.get("PYTHONPATH"):
+        paths.append(current_path)
+    return {"PYTHONPATH": os.pathsep.join(paths)}
+
+
 def test_manage_documents_cli_exposes_help():
     result = subprocess.run(
         [sys.executable, "scripts/manage_documents.py", "--help"],
@@ -80,6 +112,12 @@ def test_manage_documents_cli_exposes_help():
     assert result.returncode == 0
     assert "reconcile" in result.stdout
     assert "delete-by-source" in result.stdout
+    assert "rebuild-by-source" in result.stdout
+
+    reconcile_help = _run_cli(["reconcile", "--help"])
+
+    assert reconcile_help.returncode == 0
+    assert "--repair" in reconcile_help.stdout
 
 
 def test_manage_documents_cli_reconcile_outputs_json_report(tmp_path):
@@ -153,3 +191,134 @@ def test_manage_documents_cli_delete_by_source_removes_all_local_indexes(tmp_pat
         SQLiteFileIntegrityStore(data_dir / "ingestion_history.sqlite3").get_record("abc123")
         is None
     )
+
+
+def test_manage_documents_cli_rebuild_reports_not_indexed_and_source_missing(tmp_path):
+    settings_path = _settings_file(tmp_path)
+    source = str(tmp_path / "guide.pdf")
+
+    not_indexed = _run_cli(
+        ["--settings", str(settings_path), "rebuild-by-source", "--source", source]
+    )
+
+    assert not_indexed.returncode == 0
+    assert json.loads(not_indexed.stdout) == {
+        "source_path": source,
+        "collection": "manuals",
+        "status": "not_indexed",
+        "document_id": None,
+        "error": None,
+    }
+
+    _seed_document(tmp_path, source)
+    Path(source).unlink()
+    source_missing = _run_cli(
+        ["--settings", str(settings_path), "rebuild-by-source", "--source", source]
+    )
+
+    assert source_missing.returncode == 0
+    assert json.loads(source_missing.stdout) == {
+        "source_path": source,
+        "collection": "manuals",
+        "status": "source_missing",
+        "document_id": "doc-1",
+        "error": None,
+    }
+
+
+def test_manage_documents_cli_rebuild_reindexes_a_source(tmp_path):
+    settings_path = _settings_file(tmp_path)
+    source = str(tmp_path / "guide.pdf")
+    _seed_document(tmp_path, source)
+
+    result = _run_cli(
+        ["--settings", str(settings_path), "rebuild-by-source", "--source", source],
+        env=_fake_markitdown_env(tmp_path),
+    )
+
+    assert result.returncode == 0
+    payload = json.loads(result.stdout)
+    assert payload["source_path"] == source
+    assert payload["collection"] == "manuals"
+    assert payload["status"] == "rebuilt"
+    assert payload["document_id"] is not None
+    assert payload["error"] is None
+
+
+def test_manage_documents_cli_reconcile_fail_on_drift_includes_duplicate_sources(tmp_path):
+    settings_path = _settings_file(tmp_path)
+    source = str(tmp_path / "guide.pdf")
+    _seed_document(tmp_path, source)
+    data_dir = tmp_path / "data"
+    ChromaStore(data_dir / "db" / "chroma").delete_by_ids(["chunk-1"])
+    JsonIndexManifestStore(data_dir / "db" / "manifests" / "index.json").upsert(
+        IndexManifest(
+            document_id="doc-2",
+            collection="manuals",
+            source_path=source,
+            content_hash="def456",
+            chunk_ids=["chunk-3"],
+            vector_store_ids=["chunk-3"],
+            bm25_doc_ids=["chunk-3"],
+        )
+    )
+
+    result = _run_cli(["--settings", str(settings_path), "reconcile", "--fail-on-drift"])
+
+    assert result.returncode == 2
+    payload = json.loads(result.stdout)
+    assert payload["consistent"] is False
+    assert payload["missing_vector_ids"] == {"doc-1": ["chunk-1"], "doc-2": ["chunk-3"]}
+    assert payload["missing_bm25_ids"] == {"doc-2": ["chunk-3"]}
+    assert payload["duplicate_source_manifests"] == [
+        {
+            "source_path": source,
+            "collection": "manuals",
+            "document_ids": ["doc-1", "doc-2"],
+        }
+    ]
+
+
+def test_manage_documents_cli_reconcile_repair_returns_after_report(tmp_path):
+    settings_path = _settings_file(tmp_path)
+    source = str(tmp_path / "guide.pdf")
+    _seed_document(tmp_path, source)
+    data_dir = tmp_path / "data"
+    ChromaStore(data_dir / "db" / "chroma").delete_by_ids(["chunk-1"])
+
+    result = _run_cli(
+        ["--settings", str(settings_path), "reconcile", "--repair"],
+        env=_fake_markitdown_env(tmp_path),
+    )
+
+    assert result.returncode == 0
+    payload = json.loads(result.stdout)
+    assert payload["before"]["missing_vector_ids"] == {"doc-1": ["chunk-1"]}
+    assert payload["after"]["missing_vector_ids"] == {}
+    assert payload["after"]["missing_bm25_ids"] == {}
+    assert payload["results"]
+    assert all(item["status"] == "rebuilt" for item in payload["results"])
+
+
+def test_manage_documents_cli_reconcile_repair_returns_two_when_drift_remains(tmp_path):
+    settings_path = _settings_file(tmp_path)
+    source = str(tmp_path / "guide.pdf")
+    _seed_document(tmp_path, source)
+    data_dir = tmp_path / "data"
+    ChromaStore(data_dir / "db" / "chroma").delete_by_ids(["chunk-1"])
+    Path(source).unlink()
+
+    result = _run_cli(["--settings", str(settings_path), "reconcile", "--repair"])
+
+    assert result.returncode == 2
+    payload = json.loads(result.stdout)
+    assert payload["after"]["missing_vector_ids"] == {"doc-1": ["chunk-1"]}
+    assert payload["results"] == [
+        {
+            "source_path": source,
+            "collection": "manuals",
+            "status": "source_missing",
+            "document_id": "doc-1",
+            "error": None,
+        }
+    ]

@@ -1,4 +1,4 @@
-# 功能：提供 DocumentManager 的本地命令行入口，用于索引一致性检查和按来源删除文档。
+# 功能：提供 DocumentManager 的本地命令行入口，用于索引检查、删除、重建和修复。
 from __future__ import annotations
 
 import argparse
@@ -7,7 +7,7 @@ from dataclasses import asdict
 from typing import Any
 
 from agent_mini.config import Settings
-from agent_mini.ingestion.document_manager import ReconcileReport
+from agent_mini.ingestion.document_manager import ReconcileReport, RepairReport
 from agent_mini.providers import create_document_manager
 
 
@@ -25,6 +25,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Return exit code 2 when reconcile finds missing records.",
     )
+    reconcile.add_argument(
+        "--repair",
+        action="store_true",
+        help="Rebuild sources with missing records or duplicate manifests.",
+    )
 
     delete_by_source = subparsers.add_parser(
         "delete-by-source",
@@ -32,6 +37,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     delete_by_source.add_argument("--source", required=True, help="Original source path.")
     delete_by_source.add_argument("--collection", default=None, help="Collection name.")
+
+    rebuild_by_source = subparsers.add_parser(
+        "rebuild-by-source",
+        help="Rebuild one indexed document by source path and collection.",
+    )
+    rebuild_by_source.add_argument("--source", required=True, help="Original source path.")
+    rebuild_by_source.add_argument("--collection", default=None, help="Collection name.")
 
     return parser
 
@@ -42,6 +54,15 @@ def main(argv: list[str] | None = None) -> int:
     manager = create_document_manager(settings)
 
     if args.command == "reconcile":
+        if args.repair:
+            report = manager.repair()
+            payload = _repair_payload(report)
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            if not payload["after"]["consistent"] or any(
+                result.status != "rebuilt" for result in report.results
+            ):
+                return 2
+            return 0
         report = manager.reconcile()
         payload = _reconcile_payload(report)
         print(json.dumps(payload, ensure_ascii=False, indent=2))
@@ -55,14 +76,27 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(asdict(result), ensure_ascii=False, indent=2))
         return 0
 
+    if args.command == "rebuild-by-source":
+        collection = args.collection or settings.default_collection
+        result = manager.rebuild_by_source(args.source, collection=collection)
+        print(json.dumps(asdict(result), ensure_ascii=False, indent=2))
+        return 0
+
     raise ValueError(f"Unsupported command: {args.command}")
 
 
 def _reconcile_payload(report: ReconcileReport) -> dict[str, Any]:
     payload = asdict(report)
-    payload["consistent"] = (
-        len(report.missing_vector_ids) == 0 and len(report.missing_bm25_ids) == 0
+    payload["consistent"] = not (
+        report.missing_vector_ids or report.missing_bm25_ids or report.duplicate_source_manifests
     )
+    return payload
+
+
+def _repair_payload(report: RepairReport) -> dict[str, Any]:
+    payload = asdict(report)
+    payload["before"] = _reconcile_payload(report.before)
+    payload["after"] = _reconcile_payload(report.after)
     return payload
 
 
