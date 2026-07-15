@@ -50,16 +50,21 @@ class RealIngestQueryResult:
     cleanup_deleted: int
 
 
+class VerificationCleanupError(RuntimeError):
+    """Raised when validation cleanup fails without exposing provider details."""
+
+
 class SyntheticLoader(BaseLoader):
     """Loads deterministic text while the rest of the pipeline uses production components."""
 
-    def __init__(self, text: str) -> None:
+    def __init__(self, text: str, run_token: str | None = None) -> None:
         self.text = text
+        self.run_token = run_token or uuid4().hex
 
     def load(self, path: str | Path, *, collection: str = "default") -> Document:
         source_path = str(path)
         return Document(
-            id=f"synthetic:{Path(path).name}",
+            id=f"synthetic:{self.run_token}:{Path(path).name}",
             source=source_path,
             text=self.text,
             metadata={
@@ -151,8 +156,10 @@ def verify_ingest_query(
     query: str = DEFAULT_QUERY,
     text: str = DEFAULT_TEXT,
     cleanup: bool = True,
+    run_id: str | None = None,
 ) -> RealIngestQueryResult:
     collection_name = collection or f"agent-mini-real-ingest-query-{uuid4().hex[:10]}"
+    run_token = run_id or uuid4().hex
     with tempfile.TemporaryDirectory(
         prefix="agent-mini-real-ingest-query-",
         ignore_cleanup_errors=True,
@@ -184,7 +191,7 @@ def verify_ingest_query(
         ingestion_trace = local_settings.log_dir / "ingestion_trace.jsonl"
         query_trace = local_settings.log_dir / "query_trace.jsonl"
         ingestion = IngestionPipeline(
-            loader=SyntheticLoader(text),
+            loader=SyntheticLoader(text, run_token=run_token),
             splitter=RecursiveSplitter(),
             embedding=embedding,
             vector_store=vector_store,
@@ -260,24 +267,32 @@ def verify_ingest_query(
             if not second_response.results:
                 raise RuntimeError("Retrieval returned no results after repairing vector drift.")
         finally:
-            active_exception = sys.exc_info()[0] is not None
+            primary_exception = sys.exc_info()[1]
             if cleanup:
-                cleanup_deleted = vector_store.delete_by_metadata(
-                    {"collection": collection_name, "source": str(source_path)}
-                )
-                if not active_exception and ingestion_result is not None:
-                    if cleanup_deleted < ingestion_result.vector_count:
-                        raise RuntimeError(
-                            "Cleanup deleted fewer vectors than this validation run wrote: "
-                            f"{cleanup_deleted} < {ingestion_result.vector_count}."
-                        )
-                    remaining = vector_store.get_by_ids(chunk_ids)
-                    if remaining:
-                        raise RuntimeError(
-                            "Cleanup left validation vector IDs: "
-                            f"{[record.chunk_id for record in remaining]}."
-                        )
-
+                try:
+                    cleanup_deleted = vector_store.delete_by_metadata(
+                        {"collection": collection_name, "source": str(source_path)}
+                    )
+                    if primary_exception is None and ingestion_result is not None:
+                        if cleanup_deleted < ingestion_result.vector_count:
+                            raise RuntimeError(
+                                "Cleanup deleted fewer vectors than this validation run wrote: "
+                                f"{cleanup_deleted} < {ingestion_result.vector_count}."
+                            )
+                        remaining = vector_store.get_by_ids(chunk_ids)
+                        if remaining:
+                            raise RuntimeError(
+                                "Cleanup left validation vector IDs: "
+                                f"{[record.chunk_id for record in remaining]}"
+                            )
+                except Exception as cleanup_exc:
+                    cleanup_error = VerificationCleanupError(
+                        f"Validation cleanup failed: {type(cleanup_exc).__name__}"
+                    )
+                    if primary_exception is not None:
+                        primary_exception.add_note(str(cleanup_error))
+                    else:
+                        raise cleanup_error from cleanup_exc
         return RealIngestQueryResult(
             collection=collection_name,
             source_path=str(source_path),
@@ -337,6 +352,9 @@ def _skip(name: str, reason: str) -> None:
 
 def _fail(name: str, exc: Exception) -> None:
     print(f"FAIL: {name} - {exc.__class__.__name__}: {exc}")
+    for note in getattr(exc, "__notes__", []):
+        if note.startswith("Validation cleanup failed: "):
+            print(f"FAIL: Cleanup - {note}")
 
 
 if __name__ == "__main__":

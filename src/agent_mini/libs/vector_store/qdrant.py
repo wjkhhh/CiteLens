@@ -126,17 +126,42 @@ class QdrantVectorStore(BaseVectorStore):
         return [_record_from_point(point) for point in raw_results]
 
     def delete_by_ids(self, ids: list[str]) -> int:
-        existing = self.get_by_ids(ids)
-        if not existing:
+        if not ids:
+            return 0
+        requested_point_ids = [_qdrant_point_id(item) for item in ids]
+        response = self.http.request_json(
+            "POST",
+            self._points_url("/scroll"),
+            headers=self._headers(),
+            payload={
+                "filter": {"must": [{"has_id": requested_point_ids}]},
+                "limit": len(requested_point_ids),
+                "with_payload": True,
+                "with_vector": False,
+            },
+            timeout=self.timeout,
+        )
+        result = response.get("result", {})
+        if not isinstance(result, dict):
+            raise ValueError("Qdrant scroll response result must be an object.")
+        raw_points = result.get("points", [])
+        if not isinstance(raw_points, list):
+            raise ValueError("Qdrant scroll response points must be a list.")
+        actual_point_ids = [
+            point["id"]
+            for point in raw_points
+            if isinstance(point, dict) and point.get("id") is not None
+        ]
+        if not actual_point_ids:
             return 0
         self.http.request_json(
             "POST",
             self._points_url("/delete?wait=true"),
             headers=self._headers(),
-            payload={"points": [_qdrant_point_id(record.chunk_id) for record in existing]},
+            payload={"points": actual_point_ids},
             timeout=self.timeout,
         )
-        return len(existing)
+        return len(actual_point_ids)
 
     def delete_by_metadata(self, filters: dict[str, Any]) -> int:
         qdrant_filter = _qdrant_filter(filters)

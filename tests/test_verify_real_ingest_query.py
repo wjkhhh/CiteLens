@@ -45,6 +45,11 @@ class TrackingChromaStore(ChromaStore):
         return super().delete_by_metadata(filters)
 
 
+class CleanupFailingStore(TrackingChromaStore):
+    def delete_by_metadata(self, filters):
+        raise RuntimeError("SECRET_CLEANUP_RESPONSE_BODY")
+
+
 class FailingSecondQueryChromaStore(TrackingChromaStore):
     def __init__(self, path):
         super().__init__(path)
@@ -55,6 +60,11 @@ class FailingSecondQueryChromaStore(TrackingChromaStore):
         if self.query_count == 2:
             raise RuntimeError("second retrieval failed")
         return super().query(vector, top_k=top_k, filters=filters)
+
+
+class FailingSecondQueryCleanupStore(FailingSecondQueryChromaStore):
+    def delete_by_metadata(self, filters):
+        raise RuntimeError("SECRET_CLEANUP_RESPONSE_BODY")
 
 
 def test_main_skips_when_real_ingest_query_providers_are_not_configured(
@@ -124,6 +134,61 @@ def test_verify_ingest_query_runs_pipeline_with_injected_real_provider_factories
     assert vector_store.get_by_ids(sorted(vector_store.written_ids)) == []
 
 
+def test_verify_ingest_query_scopes_ids_and_cleanup_per_run(tmp_path, monkeypatch):
+    module = _load_script_module()
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        log_dir=tmp_path / "logs",
+        embedding_provider="dashscope",
+        embedding_dimension=8,
+        vector_store_provider="qdrant",
+        qdrant_url="http://localhost:6333",
+        qdrant_collection="agent-mini-test",
+        qdrant_vector_size=8,
+        no_answer_min_score=0.0,
+    )
+    vector_store = TrackingChromaStore(tmp_path / "shared-chroma")
+    bm25 = BM25Indexer(tmp_path / "shared-bm25")
+
+    monkeypatch.setattr(module, "create_embedding", lambda _: HashEmbedding(dimension=8))
+    monkeypatch.setattr(module, "create_vector_store", lambda _: vector_store)
+    monkeypatch.setattr(module, "create_bm25", lambda _: bm25)
+
+    first = module.verify_ingest_query(
+        settings,
+        collection="shared-real-test",
+        run_id="run-one",
+        query="agent-mini validates what?",
+        text="agent-mini validates run one with isolated ids.",
+        cleanup=False,
+    )
+    first_ids = set(vector_store.written_ids)
+    second = module.verify_ingest_query(
+        settings,
+        collection="shared-real-test",
+        run_id="run-two",
+        query="agent-mini validates what?",
+        text="agent-mini validates run two with isolated ids.",
+        cleanup=False,
+    )
+    second_ids = set(vector_store.written_ids) - first_ids
+
+    assert first_ids
+    assert second_ids
+    assert first_ids.isdisjoint(second_ids)
+    assert all("run-one" in chunk_id for chunk_id in first_ids)
+    assert all("run-two" in chunk_id for chunk_id in second_ids)
+    assert first.source_path != second.source_path
+
+    deleted = vector_store.delete_by_metadata(
+        {"collection": first.collection, "source": first.source_path}
+    )
+
+    assert deleted == first.chunk_count
+    assert vector_store.get_by_ids(sorted(first_ids)) == []
+    assert {record.chunk_id for record in vector_store.get_by_ids(sorted(second_ids))} == second_ids
+
+
 def test_verify_ingest_query_cleans_vectors_when_second_retrieval_fails(
     tmp_path,
     monkeypatch,
@@ -160,6 +225,78 @@ def test_verify_ingest_query_cleans_vectors_when_second_retrieval_fails(
 
     assert vector_store.metadata_delete_filters
     assert vector_store.get_by_ids(sorted(vector_store.written_ids)) == []
+
+
+def test_verify_ingest_query_preserves_primary_error_when_cleanup_fails(tmp_path, monkeypatch):
+    module = _load_script_module()
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        log_dir=tmp_path / "logs",
+        embedding_provider="dashscope",
+        embedding_dimension=8,
+        vector_store_provider="qdrant",
+        qdrant_url="http://localhost:6333",
+        qdrant_collection="agent-mini-test",
+        qdrant_vector_size=8,
+        no_answer_min_score=0.0,
+    )
+    vector_store = FailingSecondQueryCleanupStore(tmp_path / "primary-failure")
+
+    monkeypatch.setattr(module, "create_embedding", lambda _: HashEmbedding(dimension=8))
+    monkeypatch.setattr(module, "create_vector_store", lambda _: vector_store)
+    monkeypatch.setattr(
+        module,
+        "create_bm25",
+        lambda _: BM25Indexer(tmp_path / "primary-bm25"),
+    )
+
+    with pytest.raises(RuntimeError, match="second retrieval failed") as caught:
+        module.verify_ingest_query(
+            settings,
+            collection="agent-mini-real-test",
+            query="agent-mini validates what?",
+            text="agent-mini validates cleanup after a failed second retrieval.",
+        )
+
+    assert "SECRET_CLEANUP_RESPONSE_BODY" not in str(caught.value)
+    assert caught.value.__notes__ == ["Validation cleanup failed: RuntimeError"]
+
+
+def test_verify_ingest_query_reports_cleanup_failure_safely(tmp_path, monkeypatch):
+    module = _load_script_module()
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        log_dir=tmp_path / "logs",
+        embedding_provider="dashscope",
+        embedding_dimension=8,
+        vector_store_provider="qdrant",
+        qdrant_url="http://localhost:6333",
+        qdrant_collection="agent-mini-test",
+        qdrant_vector_size=8,
+        no_answer_min_score=0.0,
+    )
+    vector_store = CleanupFailingStore(tmp_path / "cleanup-failure")
+
+    monkeypatch.setattr(module, "create_embedding", lambda _: HashEmbedding(dimension=8))
+    monkeypatch.setattr(module, "create_vector_store", lambda _: vector_store)
+    monkeypatch.setattr(
+        module,
+        "create_bm25",
+        lambda _: BM25Indexer(tmp_path / "cleanup-bm25"),
+    )
+
+    with pytest.raises(module.VerificationCleanupError) as caught:
+        module.verify_ingest_query(
+            settings,
+            collection="agent-mini-real-test",
+            query="agent-mini validates what?",
+            text="agent-mini validates cleanup failure safely.",
+        )
+
+    assert str(caught.value) == "Validation cleanup failed: RuntimeError"
+    assert "SECRET_CLEANUP_RESPONSE_BODY" not in str(caught.value)
+    assert isinstance(caught.value.__cause__, RuntimeError)
+    assert "SECRET_CLEANUP_RESPONSE_BODY" in str(caught.value.__cause__)
 
 
 def test_main_reports_repair_and_second_retrieval_passes(tmp_path, monkeypatch, capsys):

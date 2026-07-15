@@ -1,6 +1,8 @@
 # 功能：验证 Qdrant 向量存储 adapter 对 BaseVectorStore 契约的 REST 映射。
 from __future__ import annotations
 
+import pytest
+
 from agent_mini.core.types import ChunkRecord
 from agent_mini.libs.vector_store.qdrant import QdrantVectorStore, _qdrant_point_id
 
@@ -88,21 +90,16 @@ def test_qdrant_vector_store_upsert_query_get_and_delete_use_rest_contract():
     assert http.requests[4]["url"].endswith("/points/delete?wait=true")
 
 
-def test_qdrant_can_delete_exact_chunk_ids():
+@pytest.mark.parametrize("payload", [{}, {"chunk_id": "wrong-chunk"}])
+def test_qdrant_can_delete_exact_chunk_ids_without_trusting_payload(payload):
+    actual_point_id = _qdrant_point_id("chunk-1")
     http = FakeJsonHttpClient(
         [
             {
-                "result": [
-                    {
-                        "id": _qdrant_point_id("chunk-1"),
-                        "vector": [0.1, 0.2],
-                        "payload": {
-                            "chunk_id": "chunk-1",
-                            "text": "Alpha text",
-                            "metadata": {"collection": "manuals"},
-                        },
-                    }
-                ]
+                "result": {
+                    "points": [{"id": actual_point_id, "payload": payload}],
+                    "next_page_offset": None,
+                }
             },
             {"result": {"operation_id": 2}},
         ]
@@ -115,7 +112,13 @@ def test_qdrant_can_delete_exact_chunk_ids():
     )
 
     assert store.delete_by_ids(["chunk-1", "missing"]) == 1
+    scroll_request = http.requests[0]
     exact_delete = http.requests[-1]
+    assert scroll_request["method"] == "POST"
+    assert scroll_request["url"].endswith("/points/scroll")
+    assert scroll_request["payload"]["filter"] == {
+        "must": [{"has_id": [actual_point_id, _qdrant_point_id("missing")]}]
+    }
     assert exact_delete["method"] == "POST"
     assert exact_delete["url"].endswith("/points/delete?wait=true")
-    assert exact_delete["payload"] == {"points": [_qdrant_point_id("chunk-1")]}
+    assert exact_delete["payload"] == {"points": [actual_point_id]}
