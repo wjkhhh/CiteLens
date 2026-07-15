@@ -70,6 +70,19 @@ def _seed_document(tmp_path: Path, source: str) -> None:
     )
 
 
+def _seeded_storage_state(tmp_path: Path) -> dict[str, object]:
+    data_dir = tmp_path / "data"
+    chunk_ids = ["chunk-1", "chunk-2"]
+    return {
+        "vector": ChromaStore(data_dir / "db" / "chroma").get_by_ids(chunk_ids),
+        "bm25": BM25Indexer(data_dir / "db" / "bm25").get_by_ids(chunk_ids),
+        "manifest": JsonIndexManifestStore(data_dir / "db" / "manifests" / "index.json").list_all(),
+        "history": SQLiteFileIntegrityStore(data_dir / "ingestion_history.sqlite3").get_record(
+            "abc123"
+        ),
+    }
+
+
 def _run_cli(
     arguments: list[str], *, env: dict[str, str] | None = None
 ) -> subprocess.CompletedProcess[str]:
@@ -212,11 +225,17 @@ def test_manage_documents_cli_rebuild_reports_not_indexed_and_source_missing(tmp
 
     _seed_document(tmp_path, source)
     Path(source).unlink()
+    before = _seeded_storage_state(tmp_path)
     source_missing = _run_cli(
         ["--settings", str(settings_path), "rebuild-by-source", "--source", source]
     )
+    after = _seeded_storage_state(tmp_path)
 
     assert source_missing.returncode == 0
+    assert after["vector"] == before["vector"]
+    assert after["bm25"] == before["bm25"]
+    assert after["manifest"] == before["manifest"]
+    assert after["history"] == before["history"]
     assert json.loads(source_missing.stdout) == {
         "source_path": source,
         "collection": "manuals",
@@ -270,6 +289,38 @@ def test_manage_documents_cli_reconcile_fail_on_drift_includes_duplicate_sources
     assert payload["consistent"] is False
     assert payload["missing_vector_ids"] == {"doc-1": ["chunk-1"], "doc-2": ["chunk-3"]}
     assert payload["missing_bm25_ids"] == {"doc-2": ["chunk-3"]}
+    assert payload["duplicate_source_manifests"] == [
+        {
+            "source_path": source,
+            "collection": "manuals",
+            "document_ids": ["doc-1", "doc-2"],
+        }
+    ]
+
+
+def test_manage_documents_cli_duplicate_only_drift_returns_two(tmp_path):
+    settings_path = _settings_file(tmp_path)
+    source = str(tmp_path / "guide.pdf")
+    _seed_document(tmp_path, source)
+    data_dir = tmp_path / "data"
+    JsonIndexManifestStore(data_dir / "db" / "manifests" / "index.json").upsert(
+        IndexManifest(
+            document_id="doc-2",
+            collection="manuals",
+            source_path=source,
+            content_hash="def456",
+            chunk_ids=["chunk-2"],
+            vector_store_ids=["chunk-2"],
+            bm25_doc_ids=["chunk-2"],
+        )
+    )
+
+    result = _run_cli(["--settings", str(settings_path), "reconcile", "--fail-on-drift"])
+
+    assert result.returncode == 2
+    payload = json.loads(result.stdout)
+    assert payload["missing_vector_ids"] == {}
+    assert payload["missing_bm25_ids"] == {}
     assert payload["duplicate_source_manifests"] == [
         {
             "source_path": source,
