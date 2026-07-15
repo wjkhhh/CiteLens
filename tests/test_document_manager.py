@@ -5,8 +5,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+import pytest
+
 from agent_mini.core.types import ChunkRecord, Document, IndexManifest, RetrievalResult
-from agent_mini.ingestion.document_manager import DocumentManager
+from agent_mini.ingestion.document_manager import DocumentManager, DocumentManagerError
 from agent_mini.ingestion.file_integrity import SQLiteFileIntegrityStore
 from agent_mini.ingestion.loaders.pdf import PdfLoader
 from agent_mini.ingestion.manifest import JsonIndexManifestStore
@@ -65,6 +67,17 @@ class _MemoryVectorStore(BaseVectorStore):
             if all(record.metadata.get(key) == value for key, value in filters.items())
         ]
         return self.delete_by_ids(matching_ids)
+
+
+class _FailingGetVectorStore(_MemoryVectorStore):
+    def __init__(self) -> None:
+        super().__init__()
+        self.fail_on_get = False
+
+    def get_by_ids(self, ids: list[str]) -> list[ChunkRecord]:
+        if self.fail_on_get:
+            raise RuntimeError("SECRET_RESPONSE_BODY from vector provider")
+        return super().get_by_ids(ids)
 
 
 @dataclass
@@ -252,6 +265,53 @@ def test_document_manager_reconcile_reports_duplicate_source_manifests(tmp_path)
     assert duplicate_group.source_path == source
     assert duplicate_group.collection == "manuals"
     assert duplicate_group.document_ids == ["doc-a", "doc-b"]
+
+
+def test_document_manager_reconcile_hides_provider_error_message(tmp_path):
+    source = str(tmp_path / "guide.pdf")
+    vector_store = _FailingGetVectorStore()
+    vector_store.fail_on_get = True
+    manifest_store = JsonIndexManifestStore(tmp_path / "manifests.json")
+    manifest_store.upsert(_manifest("doc-1", source, vector_ids=["chunk-1"]))
+    manager = DocumentManager(
+        vector_store=vector_store,
+        bm25=BM25Indexer(tmp_path / "bm25"),
+        integrity_store=SQLiteFileIntegrityStore(tmp_path / "history.sqlite3"),
+        manifest_store=manifest_store,
+    )
+
+    with pytest.raises(DocumentManagerError) as caught:
+        manager.reconcile()
+
+    assert str(caught.value) == "Document reconciliation failed: RuntimeError"
+    assert "SECRET_RESPONSE_BODY" not in str(caught.value)
+    assert isinstance(caught.value.__cause__, RuntimeError)
+    assert "SECRET_RESPONSE_BODY" in str(caught.value.__cause__)
+
+
+def test_document_manager_repair_hides_after_reconcile_provider_error(tmp_path):
+    source_path = tmp_path / "guide.pdf"
+    source_path.write_text("alpha handbook", encoding="utf-8")
+    source = str(source_path)
+    vector_store = _FailingGetVectorStore()
+    manifest_store = JsonIndexManifestStore(tmp_path / "manifests.json")
+    manifest_store.upsert(_manifest("doc-1", source, vector_ids=["missing"], bm25_ids=["missing"]))
+    pipeline = _RebuildPipeline(on_success=lambda _: setattr(vector_store, "fail_on_get", True))
+    manager = DocumentManager(
+        vector_store=vector_store,
+        bm25=BM25Indexer(tmp_path / "bm25"),
+        integrity_store=SQLiteFileIntegrityStore(tmp_path / "history.sqlite3"),
+        manifest_store=manifest_store,
+        ingestion_pipeline=pipeline,
+    )
+
+    with pytest.raises(DocumentManagerError) as caught:
+        manager.repair()
+
+    assert str(caught.value) == "Document reconciliation failed: RuntimeError"
+    assert "SECRET_RESPONSE_BODY" not in str(caught.value)
+    assert isinstance(caught.value.__cause__, RuntimeError)
+    assert "SECRET_RESPONSE_BODY" in str(caught.value.__cause__)
 
 
 def test_document_manager_rebuild_returns_not_indexed_without_running_pipeline(tmp_path):

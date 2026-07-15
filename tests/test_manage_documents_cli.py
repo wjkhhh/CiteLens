@@ -7,11 +7,15 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from agent_mini.core.types import ChunkRecord, IndexManifest
+from agent_mini.ingestion.document_manager import DocumentManagerError
 from agent_mini.ingestion.file_integrity import SQLiteFileIntegrityStore
 from agent_mini.ingestion.manifest import JsonIndexManifestStore
 from agent_mini.ingestion.storage.bm25 import BM25Indexer
 from agent_mini.libs.vector_store.chroma import ChromaStore
+from scripts import manage_documents
 
 
 def _settings_file(tmp_path: Path) -> Path:
@@ -112,6 +116,42 @@ def _fake_markitdown_env(tmp_path: Path) -> dict[str, str]:
     if current_path := os.environ.get("PYTHONPATH"):
         paths.append(current_path)
     return {"PYTHONPATH": os.pathsep.join(paths)}
+
+
+class _FailingReconcileManager:
+    def reconcile(self):
+        _raise_safe_reconcile_error()
+
+    def repair(self):
+        _raise_safe_reconcile_error()
+
+
+def _raise_safe_reconcile_error() -> None:
+    try:
+        raise RuntimeError("SECRET_RESPONSE_BODY from provider")
+    except RuntimeError as exc:
+        raise DocumentManagerError("Document reconciliation failed: RuntimeError") from exc
+
+
+@pytest.mark.parametrize("command", [["reconcile"], ["reconcile", "--repair"]])
+def test_manage_documents_cli_hides_reconcile_provider_error(
+    monkeypatch, capsys, tmp_path, command
+):
+    settings_path = _settings_file(tmp_path)
+    monkeypatch.setattr(
+        manage_documents,
+        "create_document_manager",
+        lambda settings: _FailingReconcileManager(),
+    )
+
+    result = manage_documents.main(["--settings", str(settings_path), *command])
+    captured = capsys.readouterr()
+
+    assert result == 1
+    assert captured.out == ""
+    assert captured.err.strip() == "Document reconciliation failed: RuntimeError"
+    assert "SECRET_RESPONSE_BODY" not in captured.out
+    assert "SECRET_RESPONSE_BODY" not in captured.err
 
 
 def test_manage_documents_cli_exposes_help():

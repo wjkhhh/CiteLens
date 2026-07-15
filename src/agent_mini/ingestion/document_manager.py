@@ -11,6 +11,10 @@ from agent_mini.ingestion.storage.bm25 import BM25Indexer
 from agent_mini.libs.vector_store.base import BaseVectorStore
 
 
+class DocumentManagerError(RuntimeError):
+    """Raised when reconciliation cannot safely query an index provider."""
+
+
 @dataclass(frozen=True)
 class DocumentDeleteResult:
     source_path: str
@@ -180,6 +184,14 @@ class DocumentManager:
         )
 
     def reconcile(self) -> ReconcileReport:
+        try:
+            return self._reconcile()
+        except Exception as exc:
+            raise DocumentManagerError(
+                f"Document reconciliation failed: {type(exc).__name__}"
+            ) from exc
+
+    def _reconcile(self) -> ReconcileReport:
         missing_vector_ids: dict[str, list[str]] = {}
         missing_bm25_ids: dict[str, list[str]] = {}
         manifests = self.manifest_store.list_all()

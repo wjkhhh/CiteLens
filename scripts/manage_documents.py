@@ -3,11 +3,16 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from dataclasses import asdict
 from typing import Any
 
 from agent_mini.config import Settings
-from agent_mini.ingestion.document_manager import ReconcileReport, RepairReport
+from agent_mini.ingestion.document_manager import (
+    DocumentManagerError,
+    ReconcileReport,
+    RepairReport,
+)
 from agent_mini.providers import create_document_manager
 
 
@@ -54,21 +59,11 @@ def main(argv: list[str] | None = None) -> int:
     manager = create_document_manager(settings)
 
     if args.command == "reconcile":
-        if args.repair:
-            report = manager.repair()
-            payload = _repair_payload(report)
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
-            if not payload["after"]["consistent"] or any(
-                result.status != "rebuilt" for result in report.results
-            ):
-                return 2
-            return 0
-        report = manager.reconcile()
-        payload = _reconcile_payload(report)
-        print(json.dumps(payload, ensure_ascii=False, indent=2))
-        if args.fail_on_drift and not payload["consistent"]:
-            return 2
-        return 0
+        try:
+            return _run_reconcile(manager, args)
+        except DocumentManagerError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
 
     if args.command == "delete-by-source":
         collection = args.collection or settings.default_collection
@@ -83,6 +78,25 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     raise ValueError(f"Unsupported command: {args.command}")
+
+
+def _run_reconcile(manager, args: Any) -> int:
+    if args.repair:
+        report = manager.repair()
+        payload = _repair_payload(report)
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        if not payload["after"]["consistent"] or any(
+            result.status != "rebuilt" for result in report.results
+        ):
+            return 2
+        return 0
+
+    report = manager.reconcile()
+    payload = _reconcile_payload(report)
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    if args.fail_on_drift and not payload["consistent"]:
+        return 2
+    return 0
 
 
 def _reconcile_payload(report: ReconcileReport) -> dict[str, Any]:
