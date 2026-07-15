@@ -5,7 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from agent_mini.core.types import ChunkRecord, IndexManifest, RetrievalResult
+from agent_mini.core.types import ChunkRecord, Document, IndexManifest, RetrievalResult
 from agent_mini.ingestion.document_manager import DocumentManager
 from agent_mini.ingestion.file_integrity import SQLiteFileIntegrityStore
 from agent_mini.ingestion.loaders.pdf import PdfLoader
@@ -97,7 +97,18 @@ class _RebuildPipeline:
             raise RuntimeError(f"cannot rebuild {source_path}")
         if self.on_success is not None:
             self.on_success(source_path)
-        return type("RebuildResult", (), {"content_hash": f"rebuilt-{source_path}"})()
+        return type(
+            "RebuildResult",
+            (),
+            {
+                "content_hash": f"rebuilt-{source_path}",
+                "document": Document(
+                    id=f"document:{source_path}",
+                    source=source_path,
+                    text="rebuilt",
+                ),
+            },
+        )()
 
 
 def _manifest(

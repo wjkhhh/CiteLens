@@ -56,6 +56,36 @@ def test_manifest_store_lists_matching_source_sorted_by_document_id(tmp_path):
     assert store.get_by_source("guide.pdf", "manuals") == matching[0]
 
 
+def test_manifest_store_lists_matching_content_hash_sorted_by_document_id(tmp_path):
+    store = JsonIndexManifestStore(tmp_path / "manifests.json")
+    matching_later = IndexManifest(
+        document_id="doc-2",
+        collection="manuals",
+        source_path="guide.pdf",
+        content_hash="shared-hash",
+    )
+    unrelated = IndexManifest(
+        document_id="doc-3",
+        collection="reference",
+        source_path="guide.pdf",
+        content_hash="other-hash",
+    )
+    matching_earlier = IndexManifest(
+        document_id="doc-1",
+        collection="archive",
+        source_path="reference.pdf",
+        content_hash="shared-hash",
+    )
+
+    store.upsert(matching_later)
+    store.upsert(unrelated)
+    store.upsert(matching_earlier)
+
+    matching = store.list_by_content_hash("shared-hash")
+
+    assert matching == [matching_earlier, matching_later]
+
+
 def test_manifest_store_delete_removes_manifest(tmp_path):
     store = JsonIndexManifestStore(tmp_path / "manifests.json")
     manifest = IndexManifest(

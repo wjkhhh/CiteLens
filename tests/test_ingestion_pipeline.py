@@ -5,8 +5,9 @@ import json
 
 import pytest
 
-from agent_mini.core.types import ChunkRecord, IndexManifest
+from agent_mini.core.types import ChunkRecord, Document, IndexManifest
 from agent_mini.ingestion.file_integrity import SQLiteFileIntegrityStore, compute_file_sha256
+from agent_mini.ingestion.loaders.base import BaseLoader
 from agent_mini.ingestion.loaders.pdf import PdfLoader
 from agent_mini.ingestion.manifest import JsonIndexManifestStore
 from agent_mini.ingestion.pipeline import IngestionPipeline
@@ -144,6 +145,53 @@ def test_pipeline_rejects_cross_collection_hash_collisions_before_writes(tmp_pat
     assert manifest_store.list_all() == manifests_before
     assert vector_store.get_by_ids(first.chunk_ids or []) == vector_records_before
     assert bm25.get_by_ids(first.chunk_ids or []) == bm25_records_before
+    assert integrity_store.get_record(first.content_hash) == history_before
+
+
+@pytest.mark.parametrize("force", [False, True], ids=["normal", "force"])
+def test_pipeline_rejects_same_hash_for_different_sources_with_non_hash_document_ids(
+    tmp_path,
+    force,
+):
+    first_path = tmp_path / "first.pdf"
+    second_path = tmp_path / "second.pdf"
+    first_path.write_bytes(b"%PDF-1.4 shared bytes")
+    second_path.write_bytes(b"%PDF-1.4 shared bytes")
+    loader = _NonHashDocumentIdLoader()
+    splitter = RecursiveSplitter(chunk_size=24, chunk_overlap=0)
+    vector_store = ChromaStore(tmp_path / "chroma")
+    bm25 = BM25Indexer(tmp_path / "bm25")
+    integrity_store = SQLiteFileIntegrityStore(tmp_path / "history.sqlite3")
+    manifest_store = JsonIndexManifestStore(tmp_path / "manifests.json")
+    pipeline = IngestionPipeline(
+        loader=loader,
+        splitter=splitter,
+        embedding=HashEmbedding(dimension=8),
+        vector_store=vector_store,
+        bm25=bm25,
+        integrity_store=integrity_store,
+        manifest_store=manifest_store,
+    )
+
+    first = pipeline.run(first_path, collection="manuals")
+    assert first.document is not None
+    assert first.document.id == "document:first.pdf"
+    first_manifest = manifest_store.get_by_document_id(first.document.id)
+    first_vectors = vector_store.get_by_ids(first.chunk_ids or [])
+    first_bm25 = bm25.get_by_ids(first.chunk_ids or [])
+    history_before = integrity_store.get_record(first.content_hash)
+    second_document = loader.load(second_path, collection="manuals")
+    second_ids = [chunk.id for chunk in splitter.split(second_document)]
+
+    with pytest.raises(ValueError, match="already belongs to a different source or collection"):
+        pipeline.run(second_path, collection="manuals", force=force)
+
+    assert manifest_store.list_all() == [first_manifest]
+    assert manifest_store.get_by_document_id(second_document.id) is None
+    assert vector_store.get_by_ids(first.chunk_ids or []) == first_vectors
+    assert bm25.get_by_ids(first.chunk_ids or []) == first_bm25
+    assert vector_store.get_by_ids(second_ids) == []
+    assert bm25.get_by_ids(second_ids) == []
     assert integrity_store.get_record(first.content_hash) == history_before
 
 
@@ -615,3 +663,15 @@ class _RaisingTraceLogger:
     def write(self, trace):
         self.write_calls += 1
         raise self.error
+
+
+class _NonHashDocumentIdLoader(BaseLoader):
+    def load(self, path, *, collection="default"):
+        source_path = str(path)
+        return Document(
+            id=f"document:{path.name}",
+            source=source_path,
+            text="Alpha beta handbook",
+            metadata={"source": source_path, "source_path": source_path},
+            collection=collection,
+        )

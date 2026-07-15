@@ -22,6 +22,16 @@ class JsonIndexManifestStore:
     def get_by_document_id(self, document_id: str) -> IndexManifest | None:
         return self._manifests.get(document_id)
 
+    def list_by_content_hash(self, content_hash: str) -> list[IndexManifest]:
+        return sorted(
+            (
+                manifest
+                for manifest in self._manifests.values()
+                if manifest.content_hash == content_hash
+            ),
+            key=lambda manifest: manifest.document_id,
+        )
+
     def list_by_source(self, source_path: str, collection: str) -> list[IndexManifest]:
         return sorted(
             (

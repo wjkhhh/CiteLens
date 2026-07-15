@@ -80,10 +80,10 @@ class IngestionPipeline:
         source_path = Path(path)
         content_hash = compute_file_sha256(source_path)
         if self.manifest_store is not None:
-            existing_manifest = self.manifest_store.get_by_document_id(content_hash)
-            if existing_manifest is not None and (
-                existing_manifest.source_path != str(source_path)
-                or existing_manifest.collection != collection
+            existing_manifests = self.manifest_store.list_by_content_hash(content_hash)
+            if any(
+                manifest.source_path != str(source_path) or manifest.collection != collection
+                for manifest in existing_manifests
             ):
                 raise ValueError(
                     "Document hash already belongs to a different source or collection."

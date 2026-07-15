@@ -154,7 +154,7 @@ class DocumentManager:
             source_path=source_path,
             collection=collection,
             status="rebuilt",
-            document_id=result.content_hash,
+            document_id=result.document.id,
         )
 
     def repair(self) -> RepairReport:
