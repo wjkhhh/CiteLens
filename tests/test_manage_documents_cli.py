@@ -106,6 +106,7 @@ def test_manage_documents_cli_reconcile_outputs_json_report(tmp_path):
         "manifest_count": 1,
         "missing_vector_ids": {},
         "missing_bm25_ids": {},
+        "duplicate_source_manifests": [],
         "consistent": True,
     }
 
