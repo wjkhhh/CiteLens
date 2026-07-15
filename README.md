@@ -47,7 +47,7 @@ powershell -ExecutionPolicy Bypass -File scripts\verify.ps1
 - `python -m build`
 - e2e 已加入 MCP stdio 子进程测试和阶段 F MVP 端到端闭环测试；完整验证需运行 `scripts/verify.ps1`
 
-最新 Python 3.11 聚焦验证为 14 passed，完整离线回归以 `scripts/verify.ps1` 结果为准。
+阶段 G 指定聚焦测试为 51 passed in 7.82s。Python 3.11.7 下 scripts/verify.ps1 通过：Ruff 通过、131 passed、build 通过、2 E2E passed，exit 0。
 
 真实 PDF fallback 冒烟验证是显式 opt-in，不进入默认 `scripts/verify.ps1`：
 
@@ -174,7 +174,7 @@ golden JSONL case 示例：
 
 DocumentManager 已完成 rebuild、重复 source-version manifest 检测、best-effort repair 和进程内补偿。rebuild-by-source 只重建已索引 source，不会隐式执行首次摄取；没有 manifest 时返回 not_indexed，source 缺失返回 source_missing，且两种状态均不修改存储。reconcile --repair 会逐个尝试修复，漂移仍存在或任一修复未完成时返回非零；摄取替换失败时补偿精确删除新写入 ID，并恢复旧 vector、BM25、SQLite history 和 manifest 快照，trace 持久化不回滚已提交索引。
 
-query/MCP 合同和默认离线验证保持不变。真实 Qdrant、阿里 embedding 与 LLM 配置下的主动漂移、repair、二次检索和 cleanup 已通过 opt-in 验证。Python 3.11 聚焦验证为 14 passed，完整离线回归以 `scripts/verify.ps1` 结果为准。持久化 WAL 与 forced-process-exit recovery 仍在 backlog。
+query/MCP 合同和默认离线验证保持不变。真实 Qdrant、阿里 embedding 与 LLM 配置下的主动漂移、repair、二次检索和 cleanup 已通过 opt-in 验证。阶段 G 指定聚焦测试为 51 passed in 7.82s；Python 3.11.7 下 scripts/verify.ps1 通过 Ruff、131 passed、build 和 2 E2E，exit 0。持久化 WAL 与 forced-process-exit recovery 仍在 backlog。
 
 ## 当前限制
 
