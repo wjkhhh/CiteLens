@@ -117,9 +117,24 @@ def create_retrieval_pipeline(settings: Settings) -> RetrievalPipeline:
 
 
 def create_document_manager(settings: Settings) -> DocumentManager:
+    vector_store = create_vector_store(settings)
+    bm25 = create_bm25(settings)
+    integrity_store = SQLiteFileIntegrityStore(settings.data_dir / "ingestion_history.sqlite3")
+    manifest_store = create_manifest_store(settings)
+    ingestion_pipeline = IngestionPipeline(
+        loader=PdfLoader(),
+        splitter=RecursiveSplitter(),
+        embedding=create_embedding(settings),
+        vector_store=vector_store,
+        bm25=bm25,
+        integrity_store=integrity_store,
+        manifest_store=manifest_store,
+        trace_logger=JsonlTraceLogger(settings.log_dir / "ingestion_trace.jsonl"),
+    )
     return DocumentManager(
-        vector_store=create_vector_store(settings),
-        bm25=create_bm25(settings),
-        integrity_store=SQLiteFileIntegrityStore(settings.data_dir / "ingestion_history.sqlite3"),
-        manifest_store=create_manifest_store(settings),
+        vector_store=vector_store,
+        bm25=bm25,
+        integrity_store=integrity_store,
+        manifest_store=manifest_store,
+        ingestion_pipeline=ingestion_pipeline,
     )

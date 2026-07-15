@@ -47,6 +47,10 @@ def test_provider_factories_create_manifest_store_and_document_manager(tmp_path)
     assert isinstance(manifest_store, JsonIndexManifestStore)
     assert manifest_store.path == tmp_path / "db" / "manifests" / "index.json"
     assert isinstance(manager, DocumentManager)
+    assert manager.vector_store is manager.ingestion_pipeline.vector_store
+    assert manager.bm25 is manager.ingestion_pipeline.bm25
+    assert manager.integrity_store is manager.ingestion_pipeline.integrity_store
+    assert manager.manifest_store is manager.ingestion_pipeline.manifest_store
 
 
 def test_provider_factories_reject_unknown_names(tmp_path):

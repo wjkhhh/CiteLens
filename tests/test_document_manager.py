@@ -1,6 +1,9 @@
 # 功能：验证 DocumentManager 能基于 IndexManifest 删除和检查跨存储索引一致性。
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import dataclass
+
 from agent_mini.core.types import ChunkRecord, IndexManifest
 from agent_mini.ingestion.document_manager import DocumentManager
 from agent_mini.ingestion.file_integrity import SQLiteFileIntegrityStore
@@ -17,6 +20,58 @@ def _record(chunk_id: str, source: str = "guide.pdf") -> ChunkRecord:
         embedding=[0.1, 0.2, 0.3],
         embedding_dim=3,
         embedding_model="test",
+    )
+
+
+@dataclass
+class _PipelineCall:
+    source_path: str
+    collection: str
+    force: bool
+
+
+class _RebuildPipeline:
+    def __init__(
+        self,
+        *,
+        error_for: set[str] | None = None,
+        on_success: Callable[[str], None] | None = None,
+    ) -> None:
+        self.calls: list[_PipelineCall] = []
+        self.error_for = error_for or set()
+        self.on_success = on_success
+
+    def run(self, source_path: str, *, collection: str, force: bool):
+        self.calls.append(
+            _PipelineCall(
+                source_path=source_path,
+                collection=collection,
+                force=force,
+            )
+        )
+        if source_path in self.error_for:
+            raise RuntimeError(f"cannot rebuild {source_path}")
+        if self.on_success is not None:
+            self.on_success(source_path)
+        return type("RebuildResult", (), {"content_hash": f"rebuilt-{source_path}"})()
+
+
+def _manifest(
+    document_id: str,
+    source_path: str,
+    *,
+    vector_ids: list[str] | None = None,
+    bm25_ids: list[str] | None = None,
+) -> IndexManifest:
+    chunk_ids = vector_ids or bm25_ids or [f"{document_id}-chunk"]
+    return IndexManifest(
+        document_id=document_id,
+        collection="manuals",
+        source_path=source_path,
+        content_hash=f"hash-{document_id}",
+        chunk_ids=chunk_ids,
+        vector_store_ids=vector_ids or chunk_ids,
+        bm25_doc_ids=bm25_ids or chunk_ids,
     )
 
 
@@ -112,3 +167,161 @@ def test_document_manager_reconcile_reports_missing_ids(tmp_path):
     assert report.manifest_count == 1
     assert report.missing_vector_ids == {"doc-1": ["chunk-2"]}
     assert report.missing_bm25_ids == {"doc-1": ["chunk-1"]}
+
+
+def test_document_manager_reconcile_reports_duplicate_source_manifests(tmp_path):
+    vector_store = ChromaStore(tmp_path / "chroma")
+    bm25 = BM25Indexer(tmp_path / "bm25")
+    integrity_store = SQLiteFileIntegrityStore(tmp_path / "history.sqlite3")
+    manifest_store = JsonIndexManifestStore(tmp_path / "manifests.json")
+    source = str(tmp_path / "guide.pdf")
+    manifests = [_manifest("doc-b", source), _manifest("doc-a", source)]
+    for manifest in manifests:
+        records = [_record(chunk_id, source) for chunk_id in manifest.chunk_ids]
+        vector_store.upsert(records)
+        bm25.upsert(records)
+        manifest_store.upsert(manifest)
+    manager = DocumentManager(
+        vector_store=vector_store,
+        bm25=bm25,
+        integrity_store=integrity_store,
+        manifest_store=manifest_store,
+    )
+
+    report = manager.reconcile()
+
+    assert report.missing_vector_ids == {}
+    assert report.missing_bm25_ids == {}
+    assert len(report.duplicate_source_manifests) == 1
+    duplicate_group = report.duplicate_source_manifests[0]
+    assert duplicate_group.source_path == source
+    assert duplicate_group.collection == "manuals"
+    assert duplicate_group.document_ids == ["doc-a", "doc-b"]
+
+
+def test_document_manager_rebuild_returns_not_indexed_without_running_pipeline(tmp_path):
+    pipeline = _RebuildPipeline()
+    manager = DocumentManager(
+        vector_store=ChromaStore(tmp_path / "chroma"),
+        bm25=BM25Indexer(tmp_path / "bm25"),
+        integrity_store=SQLiteFileIntegrityStore(tmp_path / "history.sqlite3"),
+        manifest_store=JsonIndexManifestStore(tmp_path / "manifests.json"),
+        ingestion_pipeline=pipeline,
+    )
+
+    result = manager.rebuild_by_source("unknown.pdf", collection="manuals")
+
+    assert result.status == "not_indexed"
+    assert pipeline.calls == []
+
+
+def test_document_manager_rebuild_returns_source_missing_without_changing_stores(tmp_path):
+    source_path = tmp_path / "missing.pdf"
+    source_path.write_text("alpha handbook", encoding="utf-8")
+    source = str(source_path)
+    vector_store = ChromaStore(tmp_path / "chroma")
+    bm25 = BM25Indexer(tmp_path / "bm25")
+    integrity_store = SQLiteFileIntegrityStore(tmp_path / "history.sqlite3")
+    manifest_store = JsonIndexManifestStore(tmp_path / "manifests.json")
+    manifest = _manifest("doc-1", source)
+    records = [_record(chunk_id, source) for chunk_id in manifest.chunk_ids]
+    vector_store.upsert(records)
+    bm25.upsert(records)
+    integrity_store.mark_success(source, file_hash=manifest.content_hash, chunk_count=1)
+    manifest_store.upsert(manifest)
+    source_path.unlink()
+    pipeline = _RebuildPipeline()
+    manager = DocumentManager(
+        vector_store=vector_store,
+        bm25=bm25,
+        integrity_store=integrity_store,
+        manifest_store=manifest_store,
+        ingestion_pipeline=pipeline,
+    )
+    before = (
+        vector_store.get_by_ids(manifest.vector_store_ids),
+        bm25.get_by_ids(manifest.bm25_doc_ids),
+        integrity_store.get_record(manifest.content_hash),
+        manifest_store.list_all(),
+    )
+
+    result = manager.rebuild_by_source(source, collection="manuals")
+
+    after = (
+        vector_store.get_by_ids(manifest.vector_store_ids),
+        bm25.get_by_ids(manifest.bm25_doc_ids),
+        integrity_store.get_record(manifest.content_hash),
+        manifest_store.list_all(),
+    )
+    assert result.status == "source_missing"
+    assert pipeline.calls == []
+    assert after == before
+
+
+def test_document_manager_rebuild_runs_pipeline_with_force_for_indexed_source(tmp_path):
+    source_path = tmp_path / "guide.pdf"
+    source_path.write_text("alpha handbook", encoding="utf-8")
+    source = str(source_path)
+    pipeline = _RebuildPipeline()
+    manager = DocumentManager(
+        vector_store=ChromaStore(tmp_path / "chroma"),
+        bm25=BM25Indexer(tmp_path / "bm25"),
+        integrity_store=SQLiteFileIntegrityStore(tmp_path / "history.sqlite3"),
+        manifest_store=JsonIndexManifestStore(tmp_path / "manifests.json"),
+        ingestion_pipeline=pipeline,
+    )
+    manager.manifest_store.upsert(_manifest("doc-1", source))
+
+    result = manager.rebuild_by_source(source, collection="manuals")
+
+    assert result.status == "rebuilt"
+    assert result.document_id == f"rebuilt-{source}"
+    assert pipeline.calls == [_PipelineCall(source, "manuals", True)]
+
+
+def test_document_manager_repair_rebuilds_all_drifted_sources_best_effort(tmp_path):
+    source_a_path = tmp_path / "a.pdf"
+    source_b_path = tmp_path / "b.pdf"
+    source_a_path.write_text("alpha", encoding="utf-8")
+    source_b_path.write_text("beta", encoding="utf-8")
+    source_a = str(source_a_path)
+    source_b = str(source_b_path)
+    vector_store = ChromaStore(tmp_path / "chroma")
+    bm25 = BM25Indexer(tmp_path / "bm25")
+    integrity_store = SQLiteFileIntegrityStore(tmp_path / "history.sqlite3")
+    manifest_store = JsonIndexManifestStore(tmp_path / "manifests.json")
+    manifest_a = _manifest("doc-a", source_a, vector_ids=["a-missing"])
+    manifest_b = _manifest("doc-b", source_b, vector_ids=["b-missing"])
+    bm25.upsert(
+        [
+            _record("a-missing", source_a),
+            _record("b-missing", source_b),
+        ]
+    )
+    manifest_store.upsert(manifest_a)
+    manifest_store.upsert(manifest_b)
+
+    def restore_successful_source(source_path: str) -> None:
+        if source_path == source_a:
+            vector_store.upsert([_record("a-missing", source_a)])
+
+    pipeline = _RebuildPipeline(
+        error_for={source_b},
+        on_success=restore_successful_source,
+    )
+    manager = DocumentManager(
+        vector_store=vector_store,
+        bm25=bm25,
+        integrity_store=integrity_store,
+        manifest_store=manifest_store,
+        ingestion_pipeline=pipeline,
+    )
+
+    report = manager.repair()
+
+    assert [(call.source_path, call.force) for call in pipeline.calls] == [
+        (source_a, True),
+        (source_b, True),
+    ]
+    assert [result.status for result in report.results] == ["rebuilt", "failed"]
+    assert report.after.missing_vector_ids == {"doc-b": ["b-missing"]}
