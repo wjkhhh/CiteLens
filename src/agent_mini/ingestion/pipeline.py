@@ -15,9 +15,11 @@ from agent_mini.ingestion.manifest import JsonIndexManifestStore
 from agent_mini.ingestion.storage.bm25 import BM25Indexer
 from agent_mini.ingestion.trace import JsonlTraceLogger
 from agent_mini.ingestion.transaction import (
+    CompensationStepResult,
     IngestionSnapshot,
     IngestionTransaction,
     IngestionTransactionError,
+    safe_exception_summary,
 )
 from agent_mini.libs.embedding.base import BaseEmbedding
 from agent_mini.libs.splitter.base import BaseSplitter
@@ -186,51 +188,64 @@ class IngestionPipeline:
                     trace_id=trace.trace_id,
                 )
         except Exception as exc:
-            if transaction is None:
-                self.integrity_store.mark_failed(
-                    source_path,
-                    file_hash=content_hash,
-                    error_msg=str(exc),
-                )
-                trace.record_stage(
-                    "error",
-                    method=exc.__class__.__name__,
-                    elapsed_ms=0.0,
-                    details={"source_path": str(source_path)},
-                    error=str(exc),
-                )
-                self._write_trace(trace)
-                raise
-
-            compensation = transaction.compensate(new_manifest, new_ids, content_hash)
-            trace.record_stage(
-                "compensation",
-                method=transaction.__class__.__name__,
-                elapsed_ms=0.0,
-                details={
-                    "steps": [
-                        {"name": step.name, "succeeded": step.succeeded} for step in compensation
-                    ]
-                },
+            compensation = (
+                transaction.compensate(new_manifest, new_ids, content_hash)
+                if transaction is not None
+                else []
             )
-            if not any(
+            has_previous_success = transaction is not None and any(
                 record.status == "success" for record in transaction.snapshot.history_records
-            ):
-                self.integrity_store.mark_failed(
-                    source_path,
-                    file_hash=content_hash,
-                    error_msg=str(exc),
+            )
+            if not has_previous_success:
+                try:
+                    self.integrity_store.mark_failed(
+                        source_path,
+                        file_hash=content_hash,
+                        error_msg=safe_exception_summary(exc),
+                    )
+                except Exception as history_exc:
+                    compensation.append(
+                        CompensationStepResult(
+                            name="mark_failed_history",
+                            succeeded=False,
+                            error=safe_exception_summary(history_exc),
+                        )
+                    )
+                else:
+                    compensation.append(
+                        CompensationStepResult(name="mark_failed_history", succeeded=True)
+                    )
+
+            if transaction is not None:
+                trace.record_stage(
+                    "compensation",
+                    method=transaction.__class__.__name__,
+                    elapsed_ms=0.0,
+                    details={
+                        "steps": [
+                            {"name": step.name, "succeeded": step.succeeded}
+                            for step in compensation
+                        ]
+                    },
                 )
             trace.record_stage(
                 "error",
                 method=exc.__class__.__name__,
                 elapsed_ms=0.0,
                 details={"source_path": str(source_path)},
-                error=str(exc),
+                error=safe_exception_summary(exc),
             )
-            self._write_trace(trace)
+            try:
+                self._write_trace(trace)
+            except Exception as trace_exc:
+                compensation.append(
+                    CompensationStepResult(
+                        name="write_error_trace",
+                        succeeded=False,
+                        error=safe_exception_summary(trace_exc),
+                    )
+                )
             raise IngestionTransactionError(exc, compensation) from exc
-
         return self._finish(trace, result)
 
     def _timed(self, trace: TraceContext, stage: str, method: str, action: Callable[[], T]) -> T:

@@ -346,7 +346,7 @@ def test_pipeline_attempts_every_compensation_step_after_partial_failure(tmp_pat
     assert error.__cause__ is ingestion_error
     assert [result.name for result in error.compensation] == expected_steps
     assert error.compensation[0].succeeded is False
-    assert error.compensation[0].error == str(compensation_error)
+    assert error.compensation[0].error == "RuntimeError"
     assert all(result.succeeded for result in error.compensation[1:])
 
     trace = json.loads((tmp_path / "traces.jsonl").read_text(encoding="utf-8"))
@@ -387,7 +387,139 @@ def test_pipeline_first_ingestion_failure_removes_partial_state_and_marks_failed
     history = integrity_store.get_record(current_hash)
     assert history is not None
     assert history.status == "failed"
-    assert history.error_msg == str(injected_error)
+    assert history.error_msg == "RuntimeError"
+
+
+@pytest.mark.parametrize("with_manifest", [True, False], ids=["manifest", "no-manifest"])
+def test_pipeline_trace_failure_during_ingestion_preserves_original_error(tmp_path, with_manifest):
+    pdf_path = tmp_path / "guide.pdf"
+    pdf_path.write_bytes(b"%PDF-1.4 first version")
+    vector_store = ChromaStore(tmp_path / "chroma")
+    bm25 = BM25Indexer(tmp_path / "bm25")
+    integrity_store = SQLiteFileIntegrityStore(tmp_path / "history.sqlite3")
+    manifest_store = JsonIndexManifestStore(tmp_path / "manifests.json") if with_manifest else None
+    ingestion_error = RuntimeError("primary ingestion failure")
+    trace_error = RuntimeError("secondary trace failure")
+    pipeline = _pipeline_for_stores(
+        vector_store=vector_store,
+        bm25=_FailOnceStore(bm25, "upsert", ingestion_error),
+        integrity_store=integrity_store,
+        manifest_store=manifest_store,
+        trace_logger=_RaisingTraceLogger(trace_error),
+    )
+
+    with pytest.raises(IngestionTransactionError) as caught:
+        pipeline.run(pdf_path, collection="manuals")
+
+    error = caught.value
+    assert error.original_error is ingestion_error
+    assert error.__cause__ is ingestion_error
+    trace_result = next(
+        result for result in error.compensation if result.name == "write_error_trace"
+    )
+    assert trace_result.succeeded is False
+    assert trace_result.error == "RuntimeError"
+
+
+def test_pipeline_mark_failed_failure_is_aggregated_without_replacing_original(tmp_path):
+    pdf_path = tmp_path / "guide.pdf"
+    pdf_path.write_bytes(b"%PDF-1.4 first version")
+    vector_store = ChromaStore(tmp_path / "chroma")
+    bm25 = BM25Indexer(tmp_path / "bm25")
+    integrity_store = SQLiteFileIntegrityStore(tmp_path / "history.sqlite3")
+    ingestion_error = RuntimeError("primary ingestion failure")
+    history_error = RuntimeError("secondary history failure")
+    pipeline = _pipeline_for_stores(
+        vector_store=vector_store,
+        bm25=_FailOnceStore(bm25, "upsert", ingestion_error),
+        integrity_store=_FailOnceStore(integrity_store, "mark_failed", history_error),
+        manifest_store=JsonIndexManifestStore(tmp_path / "manifests.json"),
+    )
+
+    with pytest.raises(IngestionTransactionError) as caught:
+        pipeline.run(pdf_path, collection="manuals")
+
+    error = caught.value
+    assert error.original_error is ingestion_error
+    assert error.__cause__ is ingestion_error
+    history_result = next(
+        result for result in error.compensation if result.name == "mark_failed_history"
+    )
+    assert history_result.succeeded is False
+    assert history_result.error == "RuntimeError"
+    assert integrity_store.get_record(compute_file_sha256(pdf_path)) is None
+
+
+def test_pipeline_force_failure_before_manifest_creation_does_not_delete_old_manifest(
+    tmp_path,
+):
+    pdf_path = tmp_path / "guide.pdf"
+    pdf_path.write_bytes(b"%PDF-1.4 unchanged version")
+    vector_store, bm25, integrity_store, manifest_store, pipeline = _build_pipeline(tmp_path)
+    first = pipeline.run(pdf_path, collection="manuals")
+    manifests_before = manifest_store.list_all()
+    ingestion_error = RuntimeError("injected force bm25 failure")
+    restore_error = RuntimeError("injected manifest restore failure")
+    failing_pipeline = _pipeline_for_stores(
+        vector_store=vector_store,
+        bm25=_FailOnceStore(bm25, "upsert", ingestion_error),
+        integrity_store=integrity_store,
+        manifest_store=_FailOnceStore(manifest_store, "upsert", restore_error),
+    )
+
+    with pytest.raises(IngestionTransactionError) as caught:
+        failing_pipeline.run(pdf_path, collection="manuals", force=True)
+
+    error = caught.value
+    assert error.original_error is ingestion_error
+    assert error.__cause__ is ingestion_error
+    assert manifest_store.list_all() == manifests_before
+    assert manifest_store.get_by_document_id(first.content_hash) == manifests_before[0]
+    restore_result = next(
+        result for result in error.compensation if result.name == "restore_old_manifests"
+    )
+    assert restore_result.succeeded is False
+
+
+def test_pipeline_failure_outputs_only_safe_exception_summaries(tmp_path):
+    secret = "secret response body"
+    pdf_path = tmp_path / "guide.pdf"
+    pdf_path.write_bytes(b"%PDF-1.4 first version")
+    vector_store = ChromaStore(tmp_path / "chroma")
+    bm25 = BM25Indexer(tmp_path / "bm25")
+    integrity_store = SQLiteFileIntegrityStore(tmp_path / "history.sqlite3")
+    ingestion_error = RuntimeError(secret)
+    compensation_error = ValueError(secret)
+    trace_path = tmp_path / "traces.jsonl"
+    pipeline = _pipeline_for_stores(
+        vector_store=_FailOnceStore(vector_store, "delete_by_ids", compensation_error),
+        bm25=_FailOnceStore(bm25, "upsert", ingestion_error),
+        integrity_store=integrity_store,
+        manifest_store=JsonIndexManifestStore(tmp_path / "manifests.json"),
+        trace_logger=JsonlTraceLogger(trace_path),
+    )
+
+    with pytest.raises(IngestionTransactionError) as caught:
+        pipeline.run(pdf_path, collection="manuals")
+
+    error = caught.value
+    assert error.original_error is ingestion_error
+    assert error.__cause__ is ingestion_error
+    assert str(error) == "Ingestion failed: RuntimeError"
+    assert secret not in str(error)
+    assert all(secret not in (result.error or "") for result in error.compensation)
+    failed_delete = next(
+        result for result in error.compensation if result.name == "delete_new_vectors"
+    )
+    assert failed_delete.error == "ValueError"
+    history = integrity_store.get_record(compute_file_sha256(pdf_path))
+    assert history is not None
+    assert history.error_msg == "RuntimeError"
+    trace_text = trace_path.read_text(encoding="utf-8")
+    assert secret not in trace_text
+    trace = json.loads(trace_text)
+    error_stage = next(stage for stage in trace["stages"] if stage["stage"] == "error")
+    assert error_stage["error"] == "RuntimeError"
 
 
 def test_pipeline_trace_write_failure_does_not_roll_back_committed_stores(tmp_path):

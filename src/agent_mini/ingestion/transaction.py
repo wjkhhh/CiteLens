@@ -12,6 +12,12 @@ from agent_mini.ingestion.storage.bm25 import BM25Indexer
 from agent_mini.libs.vector_store.base import BaseVectorStore
 
 
+def safe_exception_summary(error: Exception) -> str:
+    """Returns an exception type without exposing its message or response payload."""
+
+    return type(error).__name__
+
+
 @dataclass(frozen=True)
 class CompensationStepResult:
     name: str
@@ -25,7 +31,7 @@ class IngestionTransactionError(RuntimeError):
         original_error: Exception,
         compensation: list[CompensationStepResult],
     ) -> None:
-        super().__init__(f"Ingestion failed: {original_error}")
+        super().__init__(f"Ingestion failed: {safe_exception_summary(original_error)}")
         self.original_error = original_error
         self.compensation = compensation
 
@@ -131,8 +137,10 @@ class IngestionTransaction:
         self._attempt(
             results,
             "delete_new_manifest",
-            lambda: self.manifest_store.delete(
-                new_manifest.document_id if new_manifest is not None else current_hash
+            lambda: (
+                self.manifest_store.delete(new_manifest.document_id)
+                if new_manifest is not None
+                else None
             ),
         )
         self._attempt(
@@ -163,7 +171,11 @@ class IngestionTransaction:
         try:
             action()
         except Exception as exc:
-            results.append(CompensationStepResult(name=name, succeeded=False, error=str(exc)))
+            results.append(
+                CompensationStepResult(
+                    name=name, succeeded=False, error=safe_exception_summary(exc)
+                )
+            )
         else:
             results.append(CompensationStepResult(name=name, succeeded=True))
 
