@@ -7,7 +7,7 @@
 - 当前阶段：阶段 G：M1 稳定性强化已完成，包括真实 provider、可选 LLM answer synthesis、PDF fallback 和存储一致性 repair/compensation。
 - 最近完成：阶段 G 已完成 rebuild、重复 source-version manifest 检测、best-effort repair 和进程内补偿；既有 query/MCP 合同及默认离线验证不变。
 - 最新验证命令：`powershell -ExecutionPolicy Bypass -File scripts/verify.ps1`。
-- 最新聚焦验证结果：Python 3.11 聚焦测试为 14 passed；完整离线回归以 `scripts/verify.ps1` 为准。
+- 最新验证结果：阶段 G 指定聚焦测试为 51 passed in 7.82s。Python 3.11.7 下 scripts/verify.ps1 通过：Ruff 通过、131 passed、build 通过、2 E2E 通过，exit 0。
 - 当前验证注意：请确保使用项目 `.venv`（Python 3.11.7）运行验证。
 
 ## 2. 总体验收
@@ -154,5 +154,5 @@ powershell -ExecutionPolicy Bypass -File scripts/verify.ps1
 - [x] rebuild-by-source 不会隐式首次摄取；not_indexed 和 source_missing 均为零存储变更。
 - [x] reconcile --repair 是 best-effort；漂移仍存在或修复未完成时以非零退出。
 - [x] query/MCP 合同和默认离线验证保持不变；真实 Qdrant、阿里 embedding 与 LLM 的主动漂移、repair、二次检索和 cleanup 已通过 opt-in 验证。
-- [x] Python 3.11 聚焦验证为 14 passed；完整离线回归以 `scripts/verify.ps1` 为准。
+- [x] 阶段 G 指定聚焦测试为 51 passed in 7.82s；Python 3.11.7 下 scripts/verify.ps1 通过 Ruff、131 passed、build、2 E2E，exit 0。
 - [x] 项目不进行商业发布，PyMuPDF 的商业许可证不是当前项目风险。

@@ -303,7 +303,8 @@ M2 用于增强可视化、评估和检索质量：
 
 - 包管理当前已采用 `pip + pyproject.toml`；是否引入锁文件或切换 `uv` 后续再确认。
 - MarkItDown 对复杂 PDF、表格、扫描件和图片抽取的效果需要样例验证。
-- 当前 `ChromaStore` 为 JSON 持久化实现，真实 Chroma provider 和跨存储一致性删除/失败回滚需要重点设计。
+- 当前 `ChromaStore` 为 JSON 持久化实现，真实 Chroma provider 仍待后续设计；跨存储失败的进程内补偿已完成，仅 persistent WAL 与 forced-process-exit recovery 尚未完成并保留在 backlog。
+- 项目不进行商业发布，PyMuPDF 的商业许可证不是当前风险；仅当未来转为商业分发时复核适用许可。
 - Rerank 模型的默认选择、成本、延迟和本地可用性需要确认。
 - Vision caption 是否默认开启、使用哪个视觉模型、失败时如何降级需要确认。
 - MCP 协议版本应跟踪当前稳定版本，并在实现时确认 SDK API。
@@ -311,7 +312,7 @@ M2 用于增强可视化、评估和检索质量：
 - 评估指标阈值需要基于实际 golden test set 再确定。
 
 
-## 12. 阶段 G 存储一致性完成项
+## 14. 阶段 G 存储一致性完成项
 
 阶段 G 已完成 rebuild、重复 source-version manifest 检测、repair 和进程内补偿。rebuild-by-source 只重建已有 manifest 的 source，不会隐式执行首次摄取；无 manifest 返回 not_indexed，source 缺失返回 source_missing，两种状态均为零存储变更。reconcile --repair 按文档逐个执行 best-effort 修复，漂移仍存在或修复未完成时返回非零；补偿精确删除新 ID 并恢复旧向量、BM25、SQLite history 和 manifest 快照，trace 不在回滚边界。
 
