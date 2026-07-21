@@ -149,6 +149,7 @@ class IngestionTransaction:
         new_manifest: IndexManifest | None,
         new_ids: list[str],
         current_hash: str,
+        new_manifest_id: str | None = None,
     ) -> list[CompensationStepResult]:
         results: list[CompensationStepResult] = []
         self._attempt(
@@ -165,8 +166,10 @@ class IngestionTransaction:
             results,
             "delete_new_manifest",
             lambda: (
-                self.manifest_store.delete(new_manifest.document_id)
-                if self.manifest_store is not None and new_manifest is not None
+                self.manifest_store.delete(
+                    new_manifest.document_id if new_manifest is not None else new_manifest_id or ""
+                )
+                if self.manifest_store is not None and (new_manifest is not None or new_manifest_id)
                 else None
             ),
         )

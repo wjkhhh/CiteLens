@@ -58,6 +58,10 @@ try {
         & $python "scripts/verify_real_ingest_query.py" --settings $Settings --collection "agent-mini-real-validation"
         $exitCode = $LASTEXITCODE
     }
+    if ($exitCode -eq 0 -and -not $SkipIngestQuery) {
+        & $python "scripts/verify_real_pdf_ingest_query.py" --settings $Settings --collection "agent-mini-real-validation"
+        $exitCode = $LASTEXITCODE
+    }
 }
 finally {
     Pop-Location

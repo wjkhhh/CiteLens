@@ -21,6 +21,7 @@ from agent_mini.ingestion.transaction import (
     IngestionTransactionError,
     safe_exception_summary,
 )
+from agent_mini.ingestion.wal import IngestionWalEntry, JsonlIngestionWal
 from agent_mini.libs.embedding.base import BaseEmbedding
 from agent_mini.libs.splitter.base import BaseSplitter
 from agent_mini.libs.vector_store.base import BaseVectorStore
@@ -50,6 +51,10 @@ class IngestionResult:
         return payload
 
 
+class IngestionRecoveryError(RuntimeError):
+    """Raised when a persisted ingestion transaction cannot be restored fully."""
+
+
 class IngestionPipeline:
     """Runs the MVP ingestion flow for one source file."""
 
@@ -64,6 +69,7 @@ class IngestionPipeline:
         integrity_store: SQLiteFileIntegrityStore,
         manifest_store: IndexManifestStore | None = None,
         trace_logger: JsonlTraceLogger | None = None,
+        transaction_wal: JsonlIngestionWal | None = None,
     ) -> None:
         self.loader = loader
         self.splitter = splitter
@@ -73,10 +79,12 @@ class IngestionPipeline:
         self.integrity_store = integrity_store
         self.manifest_store = manifest_store
         self.trace_logger = trace_logger
+        self.transaction_wal = transaction_wal
 
     def run(
         self, path: str | Path, *, collection: str = "default", force: bool = False
     ) -> IngestionResult:
+        self.recover_pending_transactions()
         source_path = Path(path)
         content_hash = compute_file_sha256(source_path)
         if self.manifest_store is not None:
@@ -90,6 +98,7 @@ class IngestionPipeline:
                 )
         trace = TraceContext.start("ingestion")
         transaction: IngestionTransaction | None = None
+        wal_transaction_id: str | None = None
         new_manifest: IndexManifest | None = None
         new_ids: list[str] = []
 
@@ -126,6 +135,13 @@ class IngestionPipeline:
                         integrity_store=self.integrity_store,
                         manifest_store=self.manifest_store,
                     )
+                    if self.transaction_wal is not None:
+                        wal_transaction_id = self.transaction_wal.begin(
+                            source_path=str(source_path),
+                            collection=collection,
+                            content_hash=content_hash,
+                            snapshot=snapshot,
+                        ).transaction_id
                     self.integrity_store.mark_processing(source_path, file_hash=content_hash)
 
                 document = self._timed(
@@ -159,7 +175,16 @@ class IngestionPipeline:
                         integrity_store=self.integrity_store,
                         manifest_store=self.manifest_store,
                     )
+                    if self.transaction_wal is not None:
+                        wal_transaction_id = self.transaction_wal.begin(
+                            source_path=str(source_path),
+                            collection=collection,
+                            content_hash=content_hash,
+                            snapshot=snapshot,
+                        ).transaction_id
                     self.integrity_store.mark_processing(source_path, file_hash=content_hash)
+                if self.transaction_wal is not None and wal_transaction_id is not None:
+                    self.transaction_wal.record_new_ids(wal_transaction_id, new_ids)
                 records = self._timed(
                     trace,
                     "embed",
@@ -192,8 +217,14 @@ class IngestionPipeline:
                     vector_store_ids=new_ids,
                     bm25_doc_ids=new_ids,
                 )
+                if self.transaction_wal is not None and wal_transaction_id is not None:
+                    self.transaction_wal.record_new_manifest(
+                        wal_transaction_id, new_manifest.document_id
+                    )
                 transaction.save_manifest(new_manifest)
                 transaction.cleanup_stale(new_manifest)
+                if self.transaction_wal is not None and wal_transaction_id is not None:
+                    self.transaction_wal.mark_committed(wal_transaction_id)
                 result = IngestionResult(
                     source_path=str(source_path),
                     collection=collection,
@@ -233,6 +264,12 @@ class IngestionPipeline:
                         CompensationStepResult(name="mark_failed_history", succeeded=True)
                     )
 
+            if (
+                self.transaction_wal is not None
+                and wal_transaction_id is not None
+                and all(step.succeeded for step in compensation)
+            ):
+                self.transaction_wal.mark_recovered(wal_transaction_id)
             if transaction is not None:
                 trace.record_stage(
                     "compensation",
@@ -264,6 +301,34 @@ class IngestionPipeline:
                 )
             raise IngestionTransactionError(exc, compensation) from exc
         return self._finish(trace, result)
+
+    def recover_pending_transactions(self) -> list[IngestionWalEntry]:
+        """Restores every WAL transaction left by an interrupted ingestion process."""
+
+        if self.transaction_wal is None:
+            return []
+        recovered: list[IngestionWalEntry] = []
+        for entry in self.transaction_wal.pending_entries():
+            transaction = IngestionTransaction(
+                snapshot=entry.snapshot,
+                vector_store=self.vector_store,
+                bm25=self.bm25,
+                integrity_store=self.integrity_store,
+                manifest_store=self.manifest_store,
+            )
+            compensation = transaction.compensate(
+                new_manifest=None,
+                new_ids=entry.new_ids,
+                current_hash=entry.content_hash,
+                new_manifest_id=entry.new_manifest_id,
+            )
+            if not all(step.succeeded for step in compensation):
+                raise IngestionRecoveryError(
+                    "Persisted ingestion transaction recovery did not complete."
+                )
+            self.transaction_wal.mark_recovered(entry.transaction_id)
+            recovered.append(entry)
+        return recovered
 
     def _timed(self, trace: TraceContext, stage: str, method: str, action: Callable[[], T]) -> T:
         started = time.perf_counter()

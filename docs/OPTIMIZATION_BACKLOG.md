@@ -1,4 +1,4 @@
-﻿# 优化与扩展 Backlog
+# 优化与扩展 Backlog
 
 本文档记录当前没有直接写入 MVP 必做范围、但值得后续优化或扩展的方向。使用原则：只有当对应阶段的前置能力已经稳定，且有真实样例或测试能验证收益时，才把条目提升到 `docs/SPEC.md` 和 `docs/ACCEPTANCE.md` 的必做项。
 
@@ -13,9 +13,10 @@
 
 ## 2. 持久化崩溃恢复
 
-- 当前状态：阶段 G 已完成 rebuild、重复 source-version manifest 检测、repair 和进程内补偿；rebuild-by-source 不会隐式首次摄取，source_missing 为零存储变更。
-- 建议内容：增加持久化 WAL、可恢复事务状态和 forced-process-exit recovery，覆盖机器崩溃、强制终止或补偿期间存储不可用。
-- 边界：reconcile --repair 保持 best-effort，漂移仍存在时非零退出；默认 query/MCP 合同和离线验证不改变。真实 Qdrant、阿里 embedding 与 LLM 的主动漂移、repair、二次检索和 cleanup 已作为 opt-in 验证通过。
+- 当前状态：已完成 append-only JSONL WAL、启动时自动恢复与管理 CLI recover。WAL 在跨存储写入前持久化快照、新 chunk ID 与 manifest ID；未提交事务会精确删除新数据并恢复旧 snapshot。
+- 验证：单元测试覆盖 WAL 快照与恢复；默认 verify.ps1 通过 146 tests、build 和 2 E2E。
+- 剩余风险：Windows 上短生命周期 SQLite 临时目录可能因文件锁保留残留目录；不影响 WAL 或向量清理，后续可加入延迟重试清理。
+
 ## 3. Image Caption 检索策略
 
 - 建议内容：不要默认把图片 caption 混入正文；先独立保存为 `image_captions` 或 metadata，再通过配置决定是否拼接到检索文本，后续可做加权检索或图片专用召回。

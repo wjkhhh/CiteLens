@@ -50,6 +50,11 @@ def build_parser() -> argparse.ArgumentParser:
     rebuild_by_source.add_argument("--source", required=True, help="Original source path.")
     rebuild_by_source.add_argument("--collection", default=None, help="Collection name.")
 
+    subparsers.add_parser(
+        "recover",
+        help="Restore interrupted ingestion transactions recorded in the local WAL.",
+    )
+
     return parser
 
 
@@ -64,6 +69,26 @@ def main(argv: list[str] | None = None) -> int:
         except DocumentManagerError as exc:
             print(str(exc), file=sys.stderr)
             return 1
+
+    if args.command == "recover":
+        recovered = manager.recover_pending_transactions()
+        print(
+            json.dumps(
+                {
+                    "recovered": [
+                        {
+                            "transaction_id": item.transaction_id,
+                            "source_path": item.source_path,
+                            "collection": item.collection,
+                        }
+                        for item in recovered
+                    ]
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return 0
 
     if args.command == "delete-by-source":
         collection = args.collection or settings.default_collection

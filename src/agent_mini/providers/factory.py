@@ -9,6 +9,7 @@ from agent_mini.ingestion.manifest import JsonIndexManifestStore
 from agent_mini.ingestion.pipeline import IngestionPipeline
 from agent_mini.ingestion.storage.bm25 import BM25Indexer
 from agent_mini.ingestion.trace import JsonlTraceLogger
+from agent_mini.ingestion.wal import JsonlIngestionWal
 from agent_mini.libs.embedding.base import BaseEmbedding
 from agent_mini.libs.embedding.hash import HashEmbedding
 from agent_mini.libs.embedding.openai_compatible import OpenAICompatibleEmbedding
@@ -75,6 +76,10 @@ def create_manifest_store(settings: Settings) -> JsonIndexManifestStore:
     return JsonIndexManifestStore(settings.data_dir / "db" / "manifests" / "index.json")
 
 
+def create_ingestion_wal(settings: Settings) -> JsonlIngestionWal:
+    return JsonlIngestionWal(settings.data_dir / "db" / "ingestion.wal.jsonl")
+
+
 def create_llm(settings: Settings) -> BaseLLM:
     provider = settings.llm_provider.lower()
     if provider in {"deepseek", "openai_compatible", "openai-compatible"}:
@@ -98,6 +103,7 @@ def create_ingestion_pipeline(settings: Settings) -> IngestionPipeline:
         integrity_store=SQLiteFileIntegrityStore(settings.data_dir / "ingestion_history.sqlite3"),
         manifest_store=create_manifest_store(settings),
         trace_logger=JsonlTraceLogger(settings.log_dir / "ingestion_trace.jsonl"),
+        transaction_wal=create_ingestion_wal(settings),
     )
 
 
@@ -130,6 +136,7 @@ def create_document_manager(settings: Settings) -> DocumentManager:
         integrity_store=integrity_store,
         manifest_store=manifest_store,
         trace_logger=JsonlTraceLogger(settings.log_dir / "ingestion_trace.jsonl"),
+        transaction_wal=create_ingestion_wal(settings),
     )
     return DocumentManager(
         vector_store=vector_store,

@@ -76,6 +76,13 @@ class DocumentManager:
         self.manifest_store = manifest_store
         self.ingestion_pipeline = ingestion_pipeline
 
+    def recover_pending_transactions(self) -> list[object]:
+        """Restores interrupted ingestion transactions through the configured pipeline."""
+
+        if self.ingestion_pipeline is None:
+            return []
+        return list(self.ingestion_pipeline.recover_pending_transactions())
+
     def delete_by_source(
         self,
         source_path: str,
