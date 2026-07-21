@@ -1,0 +1,20 @@
+# 功能：为外部 Qdrant 与 embedding 服务提供隔离的本地验证配置；凭据仅从环境变量读取。
+project:
+  name: agent-mini-real-services
+paths:
+  data_dir: tmp/real-services/data
+  log_dir: tmp/real-services/logs
+collections:
+  default: agent-mini-real-validation
+providers:
+  embedding: dashscope
+  vector_store: qdrant
+  sparse_store: bm25
+retrieval:
+  top_k: 3
+no_answer:
+  min_score: 0.2
+  min_sources: 1
+  citation_required: true
+qdrant:
+  collection: agent-mini-real-validation

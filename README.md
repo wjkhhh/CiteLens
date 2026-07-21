@@ -120,39 +120,31 @@ golden JSONL case 示例：
 
 | 类型 | 配置值 | 当前实现 |
 | --- | --- | --- |
-| embedding | `hash` | `HashEmbedding` |
-| vector store | `local_chroma` | 本地 JSON 版 `ChromaStore` |
-| sparse store | `bm25` | `BM25Indexer` |
+| embedding | hash | HashEmbedding |
+| vector store | local_chroma | 本地 JSON 版 ChromaStore |
+| sparse store | bm25 | BM25Indexer |
 
 可用环境变量：
 
-- `AGENT_MINI_SETTINGS`
-- `AGENT_MINI_DATA_DIR`
-- `AGENT_MINI_LOG_DIR`
-- `AGENT_MINI_EMBEDDING_PROVIDER`
-- `AGENT_MINI_VECTOR_STORE_PROVIDER`
-- `AGENT_MINI_SPARSE_STORE_PROVIDER`
-- `EMBED_MODEL_TYPE` / `EMBED_MODEL_NAME` / `EMBED_BASE_URL` / `EMBED_API_KEY`
-- `QDRANT_URL` / `QDRANT_API_KEY` / `QDRANT_COLLECTION` / `QDRANT_VECTOR_SIZE`
-- `LLM_BASE_URL` / `LLM_MODEL_ID` / `LLM_API_KEY`
-- `AGENT_MINI_ENABLE_LLM_ANSWER=true`：显式开启查询/MCP 的可选 LLM answer synthesis
+- AGENT_MINI_SETTINGS
+- AGENT_MINI_DATA_DIR
+- AGENT_MINI_LOG_DIR
+- AGENT_MINI_EMBEDDING_PROVIDER / AGENT_MINI_VECTOR_STORE_PROVIDER / AGENT_MINI_SPARSE_STORE_PROVIDER
+- EMBED_MODEL_TYPE / EMBED_MODEL_NAME / EMBED_BASE_URL / EMBED_API_KEY
+- QDRANT_URL / QDRANT_API_KEY / QDRANT_COLLECTION / QDRANT_VECTOR_SIZE
+- LLM_BASE_URL / LLM_MODEL_ID / LLM_API_KEY
+- AGENT_MINI_ENABLE_LLM_ANSWER=true：显式开启查询/MCP 的可选 LLM answer synthesis
 
-真实服务验证为显式 opt-in，不进入默认 `scripts/verify.ps1`，避免无网络或服务未启动时破坏本地 MVP 验证：
+### 外部真实服务验证
 
-```powershell
-.\.venv\Scripts\python.exe scripts\verify_real_services.py --env-file path\to\external.env
-```
+真实 embedding 与 Qdrant 验证为显式 opt-in，不进入默认 scripts/verify.ps1，避免无网络或服务未启动时破坏本地 MVP 验证。先创建不含密钥的本地配置，再由隔离入口加载外部 .env：
 
-该脚本会加载 env 但不会打印密钥；DashScope embedding、Qdrant 和 DeepSeek 任一配置缺失时会 SKIP，对已配置但连通失败的服务会 FAIL。
+    Copy-Item config\settings.real-services.example.yaml config\settings.real-services.local.yaml
+    powershell -ExecutionPolicy Bypass -File scripts\verify_external_qdrant_embedding.ps1 -EnvFile path\to\external.env
 
-真实 ingest/query 链路也提供独立 opt-in 验证，使用 synthetic 文本绕过 PDF 解析边界，后续 embedding、Qdrant、BM25、retrieval、citations、trace 和向量清理均走生产代码：
+该入口只加载所需环境变量，忽略外部 QDRANT_COLLECTION，为本次验证生成独立 collection 和本地临时目录，且不打印密钥、不调用 LLM。它会依次验证真实 embedding、Qdrant 写查删，以及 synthetic 文本的 ingest/query、BM25、retrieval、citations、trace、repair、二次检索和向量清理；测试记录会删除。远端会保留一个空的隔离 collection，需时可在 Qdrant 控制台手动删除。
 
-```powershell
-.\.venv\Scripts\python.exe scripts\verify_real_ingest_query.py --env-file path\to\external.env
-```
-
-该验证会使用临时本地目录保存 BM25、SQLite 和 trace，并在默认模式下按本次 validation 的 metadata 删除写入 Qdrant 的向量。
-
+仅验证 provider 连通性时可追加 -SkipIngestQuery。直接调用 verify_real_services.py 或 verify_real_ingest_query.py --env-file 仍可用于已有独立 collection 的场景，但不会自动隔离外部 .env 中配置的 collection。
 ## 文档索引管理
 
 检查 manifest 与本地 vector/BM25 索引是否一致：
