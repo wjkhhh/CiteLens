@@ -39,12 +39,23 @@ class LightweightEvaluator(BaseEvaluator):
         }
 
         if expected_answerable is not None and answered is not None:
+            metrics["expected_answerable"] = expected_answerable
+            metrics["answered"] = answered
             metrics["no_answer_correct"] = 1.0 if expected_answerable == answered else 0.0
 
         if expected_sources:
             result_sources = {str(item.metadata.get("source", "")) for item in results}
             matched = len(set(expected_sources) & result_sources)
             metrics["source_coverage"] = matched / len(set(expected_sources))
+
+        if results:
+            metrics["top_chunk_id"] = results[0].chunk_id
+            metrics["top_source"] = str(results[0].metadata.get("source", ""))
+            metrics["top_score"] = results[0].best_score
+        else:
+            metrics["top_chunk_id"] = None
+            metrics["top_source"] = None
+            metrics["top_score"] = None
 
         return metrics
 

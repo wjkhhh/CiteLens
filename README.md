@@ -155,6 +155,8 @@ powershell -ExecutionPolicy Bypass -File scripts\verify_external_qdrant_embeddin
 
 该基线只在临时本地目录和本次独立 Qdrant collection 中运行；样本目录通过命令行传入，绝对路径不会写入仓库。为避免 RRF 分数尺度影响排序统计，脚本在自身的临时配置中将 `min_score` 设为 `0.0`，默认关闭 LLM answer synthesis；输出是当前检索质量快照，不将指标阈值当作通过/失败条件。DashScope 兼容 embedding 默认每批最多发送 10 条，可用 `EMBED_BATCH_SIZE` 按 provider 限制调整。
 
+命令完成后会输出逐用例诊断（期望来源、实际首位来源、命中名次、最佳分数和可回答判断），用于定位回归。基线分为 recall（固定 min_score=0.0）与 answerability（使用真实配置）两部分，避免关闭拒答时的结果被误读。P0 已将 min_score 的比较对象改为 dense 检索的最高置信度，不再比较 RRF 排名分数；DashScope + Qdrant 的初始校准值为 0.53。最新 7 份样本、56 chunks、7 个正例和 3 个难负例的 answerability no-answer accuracy 为 1.0。该阈值依赖当前模型与语料，变更 embedding、chunking 或语料后必须重新校准。
+
 ## 文档索引管理
 
 检查 manifest 与本地 vector/BM25 索引是否一致：

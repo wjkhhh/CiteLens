@@ -51,6 +51,9 @@ def test_retrieval_pipeline_writes_query_trace(tmp_path):
         "fusion",
         "no_answer",
     }
+    no_answer_stage = next(stage for stage in trace["stages"] if stage["stage"] == "no_answer")
+    assert no_answer_stage["details"]["score_source"] == "dense"
+    assert no_answer_stage["details"]["confidence_score"] is not None
 
 
 def test_retrieval_pipeline_records_answer_synthesis_trace(tmp_path):

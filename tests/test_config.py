@@ -117,6 +117,14 @@ class SettingsTests(unittest.TestCase):
         self.assertFalse(settings.llm_answer_enabled)
 
 
+def test_real_service_settings_use_calibrated_dense_threshold() -> None:
+    from agent_mini.config import Settings
+
+    settings = Settings.load(ROOT / "config" / "settings.real-services.local.yaml")
+
+    assert settings.no_answer_min_score == 0.53
+
+
 def _set_env(values: dict[str, str]) -> dict[str, str | None]:
     old_env = {key: os.environ.get(key) for key in values}
     for key, value in values.items():

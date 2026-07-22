@@ -2,6 +2,13 @@
 
 本文档记录当前没有直接写入 MVP 必做范围、但值得后续优化或扩展的方向。使用原则：只有当对应阶段的前置能力已经稳定，且有真实样例或测试能验证收益时，才把条目提升到 `docs/SPEC.md` 和 `docs/ACCEPTANCE.md` 的必做项。
 
+## P0. 拒答阈值校准与语义负例（P0）
+
+- 已完成：`min_score` 现比较 dense 检索候选的最高置信度，Query Trace 记录 `score_source=dense` 与 `confidence_score`；不再直接比较 RRF 排名分数。
+- 初始校准：真实 DashScope + Qdrant 配置使用 `no_answer.min_score=0.53`。7 份 PDF、7 个正例和 3 个难负例的 answerability 验证得到 no-answer accuracy `1.0`，正例未再因 RRF 尺度错配触发 `low_score`。
+- 验证设计：真实 PDF 基线的 recall 模式固定 `0.0`，answerability 模式使用真实配置，二者分别输出，避免召回指标与拒答指标互相污染。
+- 剩余风险：`0.53` 仅对当前 DashScope embedding、chunking 和语料有效；扩充语料或更换模型后必须重跑校准。当前难负例仅覆盖三个主题，尚未实现独立语义拒答模型。
+
 ## 1. PDF 解析增强与质量基准
 
 - 当前状态：已完成文本可提取 PDF 的 MarkItDown -> PyMuPDF fallback 和基础文本质量基准；不代表复杂 PDF 解析能力已全部完成。

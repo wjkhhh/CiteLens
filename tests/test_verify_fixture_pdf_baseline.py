@@ -42,7 +42,7 @@ def test_build_fixture_cases_resolves_runtime_source_paths(tmp_path):
     assert {Path(case.expected_sources[0]).name for case in cases if case.expected_sources} == set(
         module.FIXTURE_FILENAMES
     )
-    assert any(not case.expected_answerable for case in cases)
+    assert sum(not case.expected_answerable for case in cases) == 3
 
 
 def test_verify_fixture_pdf_baseline_uses_isolated_components_and_cleans_vectors(
@@ -85,5 +85,11 @@ def test_verify_fixture_pdf_baseline_uses_isolated_components_and_cleans_vectors
     assert result.document_count == len(module.FIXTURE_FILENAMES)
     assert result.chunk_count >= result.document_count
     assert result.metrics["case_count"] == len(module.FIXTURE_CASE_SPECS)
+    assert result.answerability_metrics["case_count"] == len(module.FIXTURE_CASE_SPECS)
     assert result.cleanup_deleted == result.chunk_count
+    assert len(result.diagnostics) == len(module.FIXTURE_CASE_SPECS)
+    assert result.diagnostics[0]["expected_source"] == "simple.pdf"
+    assert result.diagnostics[0]["top_source"] in module.FIXTURE_FILENAMES
+    assert result.diagnostics[-1]["expected_source"] is None
+    assert result.diagnostics[-1]["expected_answerable"] is False
     assert vector_store.query([0.0] * 8, top_k=20, filters={"collection": "fixture-baseline"}) == []

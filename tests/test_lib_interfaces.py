@@ -43,6 +43,9 @@ class LibInterfaceTests(unittest.TestCase):
         self.assertEqual(metrics["rank"], 2)
         self.assertEqual(metrics["mrr"], 0.5)
         self.assertEqual(metrics["no_answer_correct"], 1.0)
+        self.assertTrue(metrics["expected_answerable"])
+        self.assertTrue(metrics["answered"])
+        self.assertEqual(metrics["top_source"], "")
 
     def test_lightweight_evaluator_uses_sources_when_chunk_ids_are_not_stable(self) -> None:
         from agent_mini.core.types import RetrievalResult
@@ -73,6 +76,7 @@ class LibInterfaceTests(unittest.TestCase):
         self.assertEqual(metrics["rank"], 2)
         self.assertEqual(metrics["mrr"], 0.5)
         self.assertEqual(metrics["source_coverage"], 1.0)
+        self.assertEqual(metrics["top_source"], "other.pdf")
 
     def test_abstract_interfaces_define_expected_methods(self) -> None:
         from agent_mini.libs.embedding import BaseEmbedding

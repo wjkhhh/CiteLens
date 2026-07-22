@@ -48,6 +48,8 @@ FIXTURE_CASE_SPECS: tuple[tuple[str | None, str, bool], ...] = (
         True,
     ),
     (None, "Which city hosted the fictional 2030 agent-mini conference?", False),
+    (None, "What is the warranty duration for agent-mini refrigerator hardware?", False),
+    (None, "Which medical dosage does the knowledge hub recommend?", False),
 )
 FIXTURE_FILENAMES = tuple(filename for filename, _, _ in FIXTURE_CASE_SPECS if filename is not None)
 
@@ -57,7 +59,9 @@ class FixturePdfBaselineResult:
     document_count: int
     chunk_count: int
     metrics: dict[str, Any]
+    answerability_metrics: dict[str, Any]
     cleanup_deleted: int
+    diagnostics: list[dict[str, Any]]
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -148,17 +152,30 @@ def verify_fixture_pdf_baseline(
             min_sources=local_settings.no_answer_min_sources,
             citation_required=local_settings.citation_required,
         )
+        answerability_retrieval = RetrievalPipeline(
+            embedding=create_embedding(local_settings),
+            vector_store=vector_store,
+            bm25=bm25,
+            min_score=settings.no_answer_min_score,
+            min_sources=local_settings.no_answer_min_sources,
+            citation_required=local_settings.citation_required,
+        )
         ingestion_results = []
         cleanup_deleted = 0
         try:
             for source_path in source_paths:
                 ingestion_results.append(pipeline.run(source_path, collection=collection_name))
             metrics = evaluate_golden(pipeline=retrieval, cases=cases, top_k=top_k)
+            answerability_metrics = evaluate_golden(
+                pipeline=answerability_retrieval, cases=cases, top_k=top_k
+            )
         finally:
             for source_path in source_paths:
                 cleanup_deleted += vector_store.delete_by_metadata(
                     {"collection": collection_name, "source": str(source_path)}
                 )
+
+        diagnostics = _fixture_diagnostics(cases, metrics["cases"], answerability_metrics["cases"])
 
         chunk_count = sum(result.vector_count for result in ingestion_results)
         if cleanup_deleted < chunk_count:
@@ -167,8 +184,42 @@ def verify_fixture_pdf_baseline(
             document_count=len(ingestion_results),
             chunk_count=chunk_count,
             metrics=metrics,
+            answerability_metrics=answerability_metrics,
             cleanup_deleted=cleanup_deleted,
+            diagnostics=diagnostics,
         )
+
+
+def _fixture_diagnostics(
+    cases: list[GoldenCase],
+    recall_case_metrics: list[dict[str, Any]],
+    answerability_case_metrics: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    if len(cases) != len(recall_case_metrics) or len(cases) != len(answerability_case_metrics):
+        raise RuntimeError("Fixture baseline case metrics do not match the input cases.")
+
+    diagnostics: list[dict[str, Any]] = []
+    for case, recall_metric, answerability_metric in zip(
+        cases, recall_case_metrics, answerability_case_metrics, strict=True
+    ):
+        expected_source = Path(case.expected_sources[0]).name if case.expected_sources else None
+        top_source = recall_metric.get("top_source")
+        diagnostics.append(
+            {
+                "query": case.query,
+                "expected_source": expected_source,
+                "expected_answerable": case.expected_answerable,
+                "answered": answerability_metric.get("answered"),
+                "hit": recall_metric["hit"],
+                "rank": recall_metric["rank"],
+                "mrr": recall_metric["mrr"],
+                "result_count": recall_metric["result_count"],
+                "no_answer_correct": answerability_metric.get("no_answer_correct"),
+                "top_source": Path(str(top_source)).name if top_source else None,
+                "top_score": recall_metric.get("top_score"),
+            }
+        )
+    return diagnostics
 
 
 def _skip_reason(settings: Settings) -> str | None:
@@ -205,7 +256,17 @@ def main(argv: list[str] | None = None) -> int:
         f"documents={result.document_count} chunks={result.chunk_count} "
         f"cases={result.metrics['case_count']} cleanup_deleted={result.cleanup_deleted}"
     )
-    print(json.dumps(result.metrics["averages"], ensure_ascii=False, sort_keys=True))
+    print(
+        json.dumps(
+            {
+                "recall": result.metrics["averages"],
+                "answerability": result.answerability_metrics["averages"],
+                "cases": result.diagnostics,
+            },
+            ensure_ascii=False,
+            sort_keys=True,
+        )
+    )
     return 0
 
 

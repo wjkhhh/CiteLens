@@ -1,7 +1,7 @@
 # 功能：验证阶段 D/G 检索管线的 dense、sparse、RRF、citation、no-answer 和 LLM 合成行为。
 from __future__ import annotations
 
-from agent_mini.core.types import ChunkRecord
+from agent_mini.core.types import ChunkRecord, RetrievalResult
 from agent_mini.ingestion.storage.bm25 import BM25Indexer
 from agent_mini.libs.embedding.hash import HashEmbedding
 from agent_mini.libs.vector_store.chroma import ChromaStore
@@ -142,3 +142,64 @@ def test_retrieval_pipeline_does_not_call_llm_for_no_answer(tmp_path):
     assert response.answer is None
     assert not response.answerable
     assert llm.calls == []
+
+
+def test_retrieval_pipeline_uses_dense_confidence_not_rrf_score_for_no_answer(tmp_path):
+    pipeline = _pipeline_with_fixed_candidates(tmp_path, dense_score=0.6)
+
+    response = pipeline.query("answerable query", top_k=1, collection="manuals")
+
+    assert response.answerable
+    assert response.results[0].fusion_score is not None
+    assert response.results[0].fusion_score < 0.1
+
+
+def test_retrieval_pipeline_rejects_when_dense_confidence_is_below_threshold(tmp_path):
+    pipeline = _pipeline_with_fixed_candidates(tmp_path, dense_score=0.4)
+
+    response = pipeline.query("unsupported query", top_k=1, collection="manuals")
+
+    assert not response.answerable
+    assert response.no_answer_reason == "low_score"
+
+
+def _pipeline_with_fixed_candidates(tmp_path, *, dense_score: float) -> RetrievalPipeline:
+    embedding = HashEmbedding(dimension=16)
+    vector_store = ChromaStore(tmp_path / "chroma")
+    bm25 = BM25Indexer(tmp_path / "bm25")
+    candidate = ChunkRecord(
+        chunk_id="candidate",
+        text="Candidate content.",
+        metadata={"source": "guide.pdf", "page": "1", "collection": "manuals"},
+        embedding=[0.0] * 16,
+        embedding_model=embedding.model_name,
+        embedding_dim=16,
+    )
+    vector_store.upsert([candidate])
+    bm25.upsert([candidate])
+    pipeline = RetrievalPipeline(
+        embedding=embedding,
+        vector_store=vector_store,
+        bm25=bm25,
+        min_score=0.5,
+        min_sources=1,
+    )
+
+    def dense_retrieve(*args, **kwargs):
+        del args, kwargs
+        return [
+            RetrievalResult(
+                chunk_id="candidate",
+                text="Candidate content.",
+                metadata={"source": "guide.pdf", "page": "1", "collection": "manuals"},
+                dense_score=dense_score,
+            )
+        ]
+
+    def sparse_retrieve(*args, **kwargs):
+        del args, kwargs
+        return []
+
+    pipeline.dense_retriever.retrieve = dense_retrieve
+    pipeline.sparse_retriever.retrieve = sparse_retrieve
+    return pipeline

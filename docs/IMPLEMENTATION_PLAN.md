@@ -154,6 +154,8 @@ MVP 验证阶段：
 
 | 2026-07-22 | 阶段 G / P0 | 增加 manifest 写入后 `os._exit` 的 WAL 跨进程恢复回归，并修复 Windows SQLite 连接未关闭导致的临时目录清理锁定 | 完成 |
 | 2026-07-22 | 阶段 G / P1 | 增加显式 opt-in 的真实 PDF 语料质量基线：7 份样本、文件级 golden cases、来源级 hit/MRR、隔离 Qdrant cleanup，以及 DashScope 默认 10 条的 embedding 批处理 | 完成 |
+| 2026-07-22 | 阶段 G / P0 | 完成拒答初始校准：min_score 改为比较 dense 最高置信度，真实 DashScope/Qdrant 配置设为 0.53；真实 PDF 基线分离 recall 与 answerability，7 正例 + 3 难负例的 no-answer accuracy 为 1.0。中文 BM25 词项失配和 RRF 精排问题保留为后续工作 | 完成 |
+| 2026-07-22 | 阶段 G / P1 | 扩展真实 PDF 基线为逐用例诊断；定位中文技术文档未进 Top-3、表格文档命中第 3 位和难负例误判。该证据已驱动后续 P0 dense 置信度校准，未以 RRF 分数直接调整 no-answer 阈值 | 完成 |
 ## 6. 待确认事项
 
 - 默认 embedding provider 是否需要本地 Ollama fallback。

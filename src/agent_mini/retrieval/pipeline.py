@@ -94,7 +94,8 @@ class RetrievalPipeline:
                 lambda: reciprocal_rank_fusion([dense_results, sparse_results], top_k=top_k),
             )
             citations = _citations_from_results(results) if self.citation_required else []
-            no_answer_reason = self._no_answer_reason(results, citations)
+            dense_confidence_score = _best_dense_score(dense_results)
+            no_answer_reason = self._no_answer_reason(results, citations, dense_confidence_score)
             trace.record_stage(
                 "no_answer",
                 method="thresholds",
@@ -103,6 +104,8 @@ class RetrievalPipeline:
                     "answerable": no_answer_reason is None,
                     "reason": no_answer_reason,
                     "min_score": self.min_score,
+                    "confidence_score": dense_confidence_score,
+                    "score_source": "dense",
                     "min_sources": self.min_sources,
                     "citation_required": self.citation_required,
                 },
@@ -140,11 +143,11 @@ class RetrievalPipeline:
         self,
         results: list[RetrievalResult],
         citations: list[Citation],
+        dense_confidence_score: float | None,
     ) -> str | None:
         if len(results) < self.min_sources:
             return "insufficient_sources"
-        best_score = results[0].best_score
-        if best_score is None or best_score < self.min_score:
+        if dense_confidence_score is None or dense_confidence_score < self.min_score:
             return "low_score"
         if self.citation_required and not citations:
             return "missing_citations"
@@ -224,6 +227,11 @@ class RetrievalPipeline:
         trace.finish()
         if self.trace_logger is not None:
             self.trace_logger.write(trace)
+
+
+def _best_dense_score(results: list[RetrievalResult]) -> float | None:
+    scores = [result.dense_score for result in results if result.dense_score is not None]
+    return max(scores) if scores else None
 
 
 def _citations_from_results(results: list[RetrievalResult]) -> list[Citation]:
