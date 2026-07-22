@@ -52,6 +52,10 @@ class RetrievalPipeline:
         min_score: float = 0.2,
         min_sources: int = 1,
         citation_required: bool = True,
+        candidate_multiplier: int = 3,
+        rrf_rank_constant: int = 60,
+        dense_weight: float = 0.7,
+        sparse_weight: float = 0.3,
         trace_logger: JsonlTraceLogger | None = None,
         llm: BaseLLM | None = None,
         enable_answer_synthesis: bool = False,
@@ -60,7 +64,16 @@ class RetrievalPipeline:
         self.sparse_retriever = SparseRetriever(bm25)
         self.min_score = min_score
         self.min_sources = min_sources
+        if candidate_multiplier < 1:
+            raise ValueError("candidate_multiplier must be greater than or equal to 1.")
+        if rrf_rank_constant < 1:
+            raise ValueError("rrf_rank_constant must be greater than or equal to 1.")
+        if dense_weight < 0 or sparse_weight < 0 or dense_weight + sparse_weight <= 0:
+            raise ValueError("Dense and sparse weights must be non-negative with a positive total.")
         self.citation_required = citation_required
+        self.candidate_multiplier = candidate_multiplier
+        self.rrf_rank_constant = rrf_rank_constant
+        self.fusion_weights = [dense_weight, sparse_weight]
         self.trace_logger = trace_logger
         self.llm = llm
         self.enable_answer_synthesis = enable_answer_synthesis
@@ -74,24 +87,45 @@ class RetrievalPipeline:
     ) -> RetrievalResponse:
         trace = TraceContext.start("query")
         filters = {"collection": collection} if collection else None
+        candidate_top_k = max(top_k * self.candidate_multiplier, top_k)
         try:
             dense_results = self._timed(
                 trace,
                 "dense_retrieve",
                 self.dense_retriever.__class__.__name__,
-                lambda: self.dense_retriever.retrieve(query, top_k=top_k, filters=filters),
+                lambda: self.dense_retriever.retrieve(
+                    query, top_k=candidate_top_k, filters=filters
+                ),
+                details={"requested_top_k": candidate_top_k, "final_top_k": top_k},
             )
             sparse_results = self._timed(
                 trace,
                 "sparse_retrieve",
                 self.sparse_retriever.__class__.__name__,
-                lambda: self.sparse_retriever.retrieve(query, top_k=top_k, filters=filters),
+                lambda: self.sparse_retriever.retrieve(
+                    query, top_k=candidate_top_k, filters=filters
+                ),
+                details={"requested_top_k": candidate_top_k, "final_top_k": top_k},
             )
             results = self._timed(
                 trace,
                 "fusion",
                 "reciprocal_rank_fusion",
-                lambda: reciprocal_rank_fusion([dense_results, sparse_results], top_k=top_k),
+                lambda: reciprocal_rank_fusion(
+                    [dense_results, sparse_results],
+                    top_k=top_k,
+                    rank_constant=self.rrf_rank_constant,
+                    weights=self.fusion_weights,
+                ),
+                details=lambda fused_results: {
+                    "candidate_top_k": candidate_top_k,
+                    "rank_constant": self.rrf_rank_constant,
+                    "weights": list(self.fusion_weights),
+                    "rankings": _fusion_rankings(dense_results, sparse_results, fused_results),
+                    "candidate_rankings": _candidate_rankings(
+                        dense_results, sparse_results, fused_results
+                    ),
+                },
             )
             citations = _citations_from_results(results) if self.citation_required else []
             dense_confidence_score = _best_dense_score(dense_results)
@@ -216,17 +250,62 @@ class RetrievalPipeline:
         stage: str,
         method: str,
         action: Callable[[], T],
+        details: dict[str, object] | Callable[[T], dict[str, object]] | None = None,
     ) -> T:
         started = time.perf_counter()
         result = action()
         elapsed_ms = (time.perf_counter() - started) * 1000
-        trace.record_stage(stage, method=method, elapsed_ms=elapsed_ms, details=_summarize(result))
+        summary = _summarize(result)
+        if details:
+            summary.update(details(result) if callable(details) else details)
+        trace.record_stage(stage, method=method, elapsed_ms=elapsed_ms, details=summary)
         return result
 
     def _finish_trace(self, trace: TraceContext) -> None:
         trace.finish()
         if self.trace_logger is not None:
             self.trace_logger.write(trace)
+
+
+def _fusion_rankings(
+    dense_results: list[RetrievalResult],
+    sparse_results: list[RetrievalResult],
+    fused_results: list[RetrievalResult],
+) -> list[dict[str, int | str | None]]:
+    dense_ranks = {result.chunk_id: rank for rank, result in enumerate(dense_results, start=1)}
+    sparse_ranks = {result.chunk_id: rank for rank, result in enumerate(sparse_results, start=1)}
+    return [
+        {
+            "chunk_id": result.chunk_id,
+            "dense_rank": dense_ranks.get(result.chunk_id),
+            "sparse_rank": sparse_ranks.get(result.chunk_id),
+            "fusion_rank": rank,
+        }
+        for rank, result in enumerate(fused_results, start=1)
+    ]
+
+
+def _candidate_rankings(
+    dense_results: list[RetrievalResult],
+    sparse_results: list[RetrievalResult],
+    fused_results: list[RetrievalResult],
+) -> list[dict[str, int | str | None]]:
+    dense_ranks = {result.chunk_id: rank for rank, result in enumerate(dense_results, start=1)}
+    sparse_ranks = {result.chunk_id: rank for rank, result in enumerate(sparse_results, start=1)}
+    fusion_ranks = {result.chunk_id: rank for rank, result in enumerate(fused_results, start=1)}
+    candidate_ids = dict.fromkeys(
+        [result.chunk_id for result in dense_results]
+        + [result.chunk_id for result in sparse_results]
+    )
+    return [
+        {
+            "chunk_id": chunk_id,
+            "dense_rank": dense_ranks.get(chunk_id),
+            "sparse_rank": sparse_ranks.get(chunk_id),
+            "fusion_rank": fusion_ranks.get(chunk_id),
+        }
+        for chunk_id in candidate_ids
+    ]
 
 
 def _best_dense_score(results: list[RetrievalResult]) -> float | None:

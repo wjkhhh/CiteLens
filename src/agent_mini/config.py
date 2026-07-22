@@ -19,6 +19,10 @@ class Settings:
     log_dir: Path = Path("logs")
     default_collection: str = "default"
     retrieval_top_k: int = 5
+    retrieval_candidate_multiplier: int = 3
+    retrieval_rrf_rank_constant: int = 60
+    retrieval_dense_weight: float = 0.7
+    retrieval_sparse_weight: float = 0.3
     no_answer_min_score: float = 0.2
     no_answer_min_sources: int = 1
     citation_required: bool = True
@@ -83,6 +87,10 @@ class Settings:
             log_dir=log_dir,
             default_collection=default_collection,
             retrieval_top_k=int(_get(raw, "retrieval.top_k", 5)),
+            retrieval_candidate_multiplier=int(_get(raw, "retrieval.candidate_multiplier", 3)),
+            retrieval_rrf_rank_constant=int(_get(raw, "retrieval.rrf_rank_constant", 60)),
+            retrieval_dense_weight=float(_get(raw, "retrieval.dense_weight", 0.7)),
+            retrieval_sparse_weight=float(_get(raw, "retrieval.sparse_weight", 0.3)),
             no_answer_min_score=float(_get(raw, "no_answer.min_score", 0.2)),
             no_answer_min_sources=int(_get(raw, "no_answer.min_sources", 1)),
             citation_required=bool(_get(raw, "no_answer.citation_required", True)),

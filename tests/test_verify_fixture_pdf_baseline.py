@@ -42,7 +42,9 @@ def test_build_fixture_cases_resolves_runtime_source_paths(tmp_path):
     assert {Path(case.expected_sources[0]).name for case in cases if case.expected_sources} == set(
         module.FIXTURE_FILENAMES
     )
+    assert sum(case.expected_answerable for case in cases) == 15
     assert sum(not case.expected_answerable for case in cases) == 3
+    assert len(module.FIXTURE_FILENAMES) == 7
 
 
 def test_verify_fixture_pdf_baseline_uses_isolated_components_and_cleans_vectors(
@@ -90,6 +92,14 @@ def test_verify_fixture_pdf_baseline_uses_isolated_components_and_cleans_vectors
     assert len(result.diagnostics) == len(module.FIXTURE_CASE_SPECS)
     assert result.diagnostics[0]["expected_source"] == "simple.pdf"
     assert result.diagnostics[0]["top_source"] in module.FIXTURE_FILENAMES
+    rankings = result.diagnostics[0]["fusion_rankings"]
+    assert rankings[0]["fusion_rank"] == 1
+    assert {"chunk_id", "dense_rank", "sparse_rank", "fusion_rank"} <= rankings[0].keys()
+    candidate_rankings = result.diagnostics[0]["candidate_rankings"]
+    assert len(candidate_rankings) >= len(rankings)
+    assert {item["chunk_id"] for item in rankings} <= {
+        item["chunk_id"] for item in candidate_rankings
+    }
     assert result.diagnostics[-1]["expected_source"] is None
     assert result.diagnostics[-1]["expected_answerable"] is False
     assert vector_store.query([0.0] * 8, top_k=20, filters={"collection": "fixture-baseline"}) == []

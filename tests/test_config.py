@@ -25,6 +25,9 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(settings.data_dir, Path("data"))
         self.assertEqual(settings.log_dir, Path("logs"))
         self.assertEqual(settings.retrieval_top_k, 5)
+        self.assertEqual(settings.retrieval_candidate_multiplier, 3)
+        self.assertEqual(settings.retrieval_dense_weight, 0.7)
+        self.assertEqual(settings.retrieval_sparse_weight, 0.3)
         self.assertTrue(settings.citation_required)
         self.assertFalse(settings.llm_answer_enabled)
 
@@ -40,6 +43,10 @@ class SettingsTests(unittest.TestCase):
                         "  name: demo-rag",
                         "retrieval:",
                         "  top_k: 9",
+                        "  candidate_multiplier: 4",
+                        "  rrf_rank_constant: 30",
+                        "  dense_weight: 0.8",
+                        "  sparse_weight: 0.2",
                         "no_answer:",
                         "  min_score: 0.42",
                         "  min_sources: 2",
@@ -66,6 +73,10 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(settings.data_dir, Path("custom-data"))
         self.assertEqual(settings.log_dir, Path("custom-logs"))
         self.assertEqual(settings.retrieval_top_k, 9)
+        self.assertEqual(settings.retrieval_candidate_multiplier, 4)
+        self.assertEqual(settings.retrieval_rrf_rank_constant, 30)
+        self.assertEqual(settings.retrieval_dense_weight, 0.8)
+        self.assertEqual(settings.retrieval_sparse_weight, 0.2)
         self.assertEqual(settings.no_answer_min_score, 0.42)
         self.assertEqual(settings.no_answer_min_sources, 2)
         self.assertFalse(settings.citation_required)

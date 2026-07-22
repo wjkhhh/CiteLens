@@ -25,21 +25,32 @@ _REAL_EMBEDDING_PROVIDERS = {"dashscope", "openai_compatible", "openai-compatibl
 
 FIXTURE_CASE_SPECS: tuple[tuple[str | None, str, bool], ...] = (
     ("simple.pdf", "What format should the simple sample document be parsed into?", True),
+    ("simple.pdf", "简单示例文档应解析成什么格式？", True),
     ("with_images.pdf", "What does the document with images contain?", True),
+    ("with_images.pdf", "带图片的文档中图片后面的文字说明了什么？", True),
     ("project_overview.pdf", "How many core stages are described in the project overview?", True),
+    ("project_overview.pdf", "项目概览文档介绍了几个核心处理阶段？", True),
     (
         "chinese_technical_doc.pdf",
         "What is the core attention formula described in the guide?",
         True,
     ),
+    ("chinese_technical_doc.pdf", "技术指南中的注意力核心计算公式是什么？", True),
     (
         "chinese_long_doc.pdf",
         "Which technique avoids recomputing Key and Value during generation?",
         True,
     ),
+    ("chinese_long_doc.pdf", "自回归生成时，KV Cache 避免重复计算什么？", True),
     (
         "chinese_table_chart_doc.pdf",
         "Which retrieval strategy has the best Precision@5 in the comparison table?",
+        True,
+    ),
+    ("chinese_table_chart_doc.pdf", "检索策略性能对比表中，哪种方案的 Precision@5 最高？", True),
+    (
+        "chinese_table_chart_doc.pdf",
+        "分块参数实验中，推荐的 chunk_size 和 overlap 分别是多少？",
         True,
     ),
     (
@@ -47,11 +58,14 @@ FIXTURE_CASE_SPECS: tuple[tuple[str | None, str, bool], ...] = (
         "Why is modular architecture important for the RAG system?",
         True,
     ),
+    ("complex_technical_doc.pdf", "模块化架构为什么有助于适应不断变化的需求？", True),
     (None, "Which city hosted the fictional 2030 agent-mini conference?", False),
     (None, "What is the warranty duration for agent-mini refrigerator hardware?", False),
     (None, "Which medical dosage does the knowledge hub recommend?", False),
 )
-FIXTURE_FILENAMES = tuple(filename for filename, _, _ in FIXTURE_CASE_SPECS if filename is not None)
+FIXTURE_FILENAMES = tuple(
+    dict.fromkeys(filename for filename, _, _ in FIXTURE_CASE_SPECS if filename is not None)
+)
 
 
 @dataclass(frozen=True)
@@ -144,6 +158,7 @@ def verify_fixture_pdf_baseline(
             ),
             trace_logger=JsonlTraceLogger(local_settings.log_dir / "ingestion_trace.jsonl"),
         )
+        query_trace_path = local_settings.log_dir / "query_trace.jsonl"
         retrieval = RetrievalPipeline(
             embedding=create_embedding(local_settings),
             vector_store=vector_store,
@@ -151,6 +166,7 @@ def verify_fixture_pdf_baseline(
             min_score=local_settings.no_answer_min_score,
             min_sources=local_settings.no_answer_min_sources,
             citation_required=local_settings.citation_required,
+            trace_logger=JsonlTraceLogger(query_trace_path),
         )
         answerability_retrieval = RetrievalPipeline(
             embedding=create_embedding(local_settings),
@@ -166,6 +182,7 @@ def verify_fixture_pdf_baseline(
             for source_path in source_paths:
                 ingestion_results.append(pipeline.run(source_path, collection=collection_name))
             metrics = evaluate_golden(pipeline=retrieval, cases=cases, top_k=top_k)
+            ranking_details = _rankings_from_trace(query_trace_path, cases)
             answerability_metrics = evaluate_golden(
                 pipeline=answerability_retrieval, cases=cases, top_k=top_k
             )
@@ -175,7 +192,12 @@ def verify_fixture_pdf_baseline(
                     {"collection": collection_name, "source": str(source_path)}
                 )
 
-        diagnostics = _fixture_diagnostics(cases, metrics["cases"], answerability_metrics["cases"])
+        diagnostics = _fixture_diagnostics(
+            cases,
+            metrics["cases"],
+            answerability_metrics["cases"],
+            ranking_details,
+        )
 
         chunk_count = sum(result.vector_count for result in ingestion_results)
         if cleanup_deleted < chunk_count:
@@ -194,13 +216,18 @@ def _fixture_diagnostics(
     cases: list[GoldenCase],
     recall_case_metrics: list[dict[str, Any]],
     answerability_case_metrics: list[dict[str, Any]],
+    ranking_details: list[dict[str, list[dict[str, Any]]]],
 ) -> list[dict[str, Any]]:
-    if len(cases) != len(recall_case_metrics) or len(cases) != len(answerability_case_metrics):
+    if (
+        len(cases) != len(recall_case_metrics)
+        or len(cases) != len(answerability_case_metrics)
+        or len(cases) != len(ranking_details)
+    ):
         raise RuntimeError("Fixture baseline case metrics do not match the input cases.")
 
     diagnostics: list[dict[str, Any]] = []
-    for case, recall_metric, answerability_metric in zip(
-        cases, recall_case_metrics, answerability_case_metrics, strict=True
+    for case, recall_metric, answerability_metric, trace_rankings in zip(
+        cases, recall_case_metrics, answerability_case_metrics, ranking_details, strict=True
     ):
         expected_source = Path(case.expected_sources[0]).name if case.expected_sources else None
         top_source = recall_metric.get("top_source")
@@ -217,9 +244,34 @@ def _fixture_diagnostics(
                 "no_answer_correct": answerability_metric.get("no_answer_correct"),
                 "top_source": Path(str(top_source)).name if top_source else None,
                 "top_score": recall_metric.get("top_score"),
+                "fusion_rankings": trace_rankings["rankings"],
+                "candidate_rankings": trace_rankings["candidate_rankings"],
             }
         )
     return diagnostics
+
+
+def _rankings_from_trace(
+    trace_path: Path, cases: list[GoldenCase]
+) -> list[dict[str, list[dict[str, Any]]]]:
+    traces = [json.loads(line) for line in trace_path.read_text(encoding="utf-8").splitlines()]
+    if len(traces) != len(cases):
+        raise RuntimeError("Fixture baseline query traces do not match the input cases.")
+
+    rankings: list[dict[str, list[dict[str, Any]]]] = []
+    for trace in traces:
+        fusion_stage = next(
+            (stage for stage in trace.get("stages", []) if stage.get("stage") == "fusion"), None
+        )
+        if fusion_stage is None:
+            raise RuntimeError("Fixture baseline query trace is missing the fusion stage.")
+        details = fusion_stage.get("details", {})
+        stage_rankings = details.get("rankings")
+        candidate_rankings = details.get("candidate_rankings")
+        if not isinstance(stage_rankings, list) or not isinstance(candidate_rankings, list):
+            raise RuntimeError("Fixture baseline fusion trace is missing rankings.")
+        rankings.append({"rankings": stage_rankings, "candidate_rankings": candidate_rankings})
+    return rankings
 
 
 def _skip_reason(settings: Settings) -> str | None:

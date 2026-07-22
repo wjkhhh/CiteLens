@@ -10,6 +10,10 @@ collections:
 
 retrieval:
   top_k: 5
+  candidate_multiplier: 3
+  rrf_rank_constant: 60
+  dense_weight: 0.7
+  sparse_weight: 0.3
 
 no_answer:
   min_score: 0.2

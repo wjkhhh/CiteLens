@@ -1,4 +1,4 @@
-# 功能：提供本地 BM25 稀疏索引的构建、持久化和关键词检索能力。
+# 功能：提供本地 BM25 稀疏索引的构建、语言感知分词、持久化迁移和关键词检索能力。
 from __future__ import annotations
 
 import json
@@ -10,16 +10,49 @@ from typing import Any
 
 from agent_mini.core.types import ChunkRecord, RetrievalResult
 
-_TOKEN_PATTERN = re.compile(r"\w+", re.UNICODE)
+_TOKEN_PATTERN = re.compile(
+    r"[A-Za-z][A-Za-z0-9_]*|\d+(?:\.\d+)?|[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]+"
+)
+_CJK_TOKEN_PATTERN = re.compile(r"[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]+$")
+_ENGLISH_STOPWORDS = frozenset(
+    {
+        "a",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "by",
+        "for",
+        "from",
+        "in",
+        "is",
+        "it",
+        "of",
+        "on",
+        "or",
+        "that",
+        "the",
+        "to",
+        "what",
+        "which",
+        "with",
+    }
+)
 
 
 class BM25Indexer:
-    """Small JSON-backed BM25 indexer for MVP hybrid retrieval."""
+    """Small JSON-backed BM25 indexer with deterministic CJK bigram fallback."""
+
+    tokenizer_version = "cjk-bigram-stopwords-v2"
 
     def __init__(self, persist_dir: str | Path = "data/db/bm25") -> None:
         self.persist_dir = Path(persist_dir)
         self.index_path = self.persist_dir / "index.json"
-        self._documents: dict[str, dict[str, Any]] = self._load()
+        self._documents, needs_migration = self._load()
+        if needs_migration:
+            self._persist()
 
     def upsert(self, records: list[ChunkRecord]) -> int:
         for record in records:
@@ -114,19 +147,42 @@ class BM25Indexer:
             self._documents
         )
 
-    def _load(self) -> dict[str, dict[str, Any]]:
+    def _load(self) -> tuple[dict[str, dict[str, Any]], bool]:
         if not self.index_path.exists():
-            return {}
+            return {}, False
         raw = json.loads(self.index_path.read_text(encoding="utf-8"))
-        return dict(raw.get("documents", {}))
+        documents = dict(raw.get("documents", {}))
+        needs_migration = raw.get("tokenizer_version") != self.tokenizer_version
+        if needs_migration:
+            for document in documents.values():
+                terms = Counter(_tokenize(str(document.get("text", ""))))
+                document["terms"] = dict(terms)
+                document["length"] = sum(terms.values())
+        return documents, needs_migration
 
     def _persist(self) -> None:
         self.persist_dir.mkdir(parents=True, exist_ok=True)
-        payload = {"documents": dict(sorted(self._documents.items()))}
+        payload = {
+            "tokenizer_version": self.tokenizer_version,
+            "documents": dict(sorted(self._documents.items())),
+        }
         self.index_path.write_text(
             json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
         )
 
 
 def _tokenize(text: str) -> list[str]:
-    return [match.group(0).lower() for match in _TOKEN_PATTERN.finditer(text)]
+    terms: list[str] = []
+    for match in _TOKEN_PATTERN.finditer(text):
+        token = match.group(0).lower()
+        if _CJK_TOKEN_PATTERN.fullmatch(token):
+            terms.extend(_cjk_bigrams(token))
+        elif token not in _ENGLISH_STOPWORDS:
+            terms.append(token)
+    return terms
+
+
+def _cjk_bigrams(token: str) -> list[str]:
+    if len(token) == 1:
+        return [token]
+    return [token[index : index + 2] for index in range(len(token) - 1)]

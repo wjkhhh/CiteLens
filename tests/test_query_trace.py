@@ -54,6 +54,13 @@ def test_retrieval_pipeline_writes_query_trace(tmp_path):
     no_answer_stage = next(stage for stage in trace["stages"] if stage["stage"] == "no_answer")
     assert no_answer_stage["details"]["score_source"] == "dense"
     assert no_answer_stage["details"]["confidence_score"] is not None
+    fusion_stage = next(stage for stage in trace["stages"] if stage["stage"] == "fusion")
+    assert fusion_stage["details"]["candidate_top_k"] == 3
+    assert fusion_stage["details"]["weights"] == [0.7, 0.3]
+    assert fusion_stage["details"]["rankings"] == [
+        {"chunk_id": "chunk-alpha", "dense_rank": 1, "sparse_rank": 1, "fusion_rank": 1}
+    ]
+    assert fusion_stage["details"]["candidate_rankings"] == fusion_stage["details"]["rankings"]
 
 
 def test_retrieval_pipeline_records_answer_synthesis_trace(tmp_path):

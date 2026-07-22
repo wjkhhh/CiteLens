@@ -155,7 +155,11 @@ powershell -ExecutionPolicy Bypass -File scripts\verify_external_qdrant_embeddin
 
 该基线只在临时本地目录和本次独立 Qdrant collection 中运行；样本目录通过命令行传入，绝对路径不会写入仓库。为避免 RRF 分数尺度影响排序统计，脚本在自身的临时配置中将 `min_score` 设为 `0.0`，默认关闭 LLM answer synthesis；输出是当前检索质量快照，不将指标阈值当作通过/失败条件。DashScope 兼容 embedding 默认每批最多发送 10 条，可用 `EMBED_BATCH_SIZE` 按 provider 限制调整。
 
-命令完成后会输出逐用例诊断（期望来源、实际首位来源、命中名次、最佳分数和可回答判断），用于定位回归。基线分为 recall（固定 min_score=0.0）与 answerability（使用真实配置）两部分，避免关闭拒答时的结果被误读。P0 已将 min_score 的比较对象改为 dense 检索的最高置信度，不再比较 RRF 排名分数；DashScope + Qdrant 的初始校准值为 0.53。最新 7 份样本、56 chunks、7 个正例和 3 个难负例的 answerability no-answer accuracy 为 1.0。该阈值依赖当前模型与语料，变更 embedding、chunking 或语料后必须重新校准。
+命令完成后会输出逐用例诊断（期望来源、实际首位来源、命中名次、最佳分数和可回答判断），用于定位回归。基线分为 recall（固定 min_score=0.0）与 answerability（使用真实配置）两部分，避免关闭拒答时的结果被误读。P0 已将 min_score 的比较对象改为 dense 检索的最高置信度，不再比较 RRF 排名分数；DashScope + Qdrant 的初始校准值为 0.53。初始校准基线的 7 份样本、56 chunks、7 个正例和 3 个难负例的 answerability no-answer accuracy 为 1.0。该阈值依赖当前模型与语料，变更 embedding、chunking 或语料后必须重新校准。
+
+BM25 现使用 CJK 双字词兜底与英文停用词过滤。已有 BM25 索引在首次读取时会根据 `tokenizer_version` 从保存的 chunk 文本自动重建词项，不需要重建向量或重新摄取。混合检索可通过 `retrieval.candidate_multiplier`、`retrieval.rrf_rank_constant`、`retrieval.dense_weight` 与 `retrieval.sparse_weight` 调整；Query Trace 的 fusion 阶段记录最终 Top-K 和完整候选池的 Dense、Sparse 与最终排名。
+
+真实基线现有 18 个用例（15 个正例，含中英文和 2 个表格事实；3 个难负例）。当前结果为 Hit@3 `0.7222`、MRR `0.5833`、正例 source coverage `0.8667`、answerability no-answer accuracy `1.0`。两条未命中正例的目标文档均已进入 Dense 候选池：中文图片问题为 Dense 第 1，英文表格问题为 Dense 第 2，却被 Sparse 命中的其他文档挤出 RRF Top-3。`0.9/0.1` 权重未带来收益；下一步应以 Top-M reranker 验证精排收益，而不是继续盲调融合权重。
 
 ## 文档索引管理
 

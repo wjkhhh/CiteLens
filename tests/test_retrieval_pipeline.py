@@ -163,7 +163,31 @@ def test_retrieval_pipeline_rejects_when_dense_confidence_is_below_threshold(tmp
     assert response.no_answer_reason == "low_score"
 
 
-def _pipeline_with_fixed_candidates(tmp_path, *, dense_score: float) -> RetrievalPipeline:
+def test_retrieval_pipeline_uses_expanded_candidate_pool_before_fusion(tmp_path):
+    pipeline = _pipeline_with_fixed_candidates(tmp_path, dense_score=0.8, candidate_multiplier=3)
+    requested_top_ks: list[int] = []
+
+    def capture_dense(*args, **kwargs):
+        del args
+        requested_top_ks.append(kwargs["top_k"])
+        return []
+
+    def capture_sparse(*args, **kwargs):
+        del args
+        requested_top_ks.append(kwargs["top_k"])
+        return []
+
+    pipeline.dense_retriever.retrieve = capture_dense
+    pipeline.sparse_retriever.retrieve = capture_sparse
+
+    pipeline.query("candidate pool", top_k=2, collection="manuals")
+
+    assert requested_top_ks == [6, 6]
+
+
+def _pipeline_with_fixed_candidates(
+    tmp_path, *, dense_score: float, candidate_multiplier: int = 1
+) -> RetrievalPipeline:
     embedding = HashEmbedding(dimension=16)
     vector_store = ChromaStore(tmp_path / "chroma")
     bm25 = BM25Indexer(tmp_path / "bm25")
@@ -183,6 +207,7 @@ def _pipeline_with_fixed_candidates(tmp_path, *, dense_score: float) -> Retrieva
         bm25=bm25,
         min_score=0.5,
         min_sources=1,
+        candidate_multiplier=candidate_multiplier,
     )
 
     def dense_retrieve(*args, **kwargs):

@@ -9,6 +9,20 @@
 - 验证设计：真实 PDF 基线的 recall 模式固定 `0.0`，answerability 模式使用真实配置，二者分别输出，避免召回指标与拒答指标互相污染。
 - 剩余风险：`0.53` 仅对当前 DashScope embedding、chunking 和语料有效；扩充语料或更换模型后必须重跑校准。当前难负例仅覆盖三个主题，尚未实现独立语义拒答模型。
 
+## P0.1 语言感知稀疏检索与混合融合
+
+- 已完成：BM25 使用确定性的 CJK 双字词兜底和英文停用词过滤；持久化索引写入 `tokenizer_version`，读取旧索引时基于已保存的 chunk 文本自动重建词项，无需重新生成 embedding 或重新摄取。
+- 已完成：Dense 与 Sparse 都扩大到 `candidate_multiplier * top_k` 后再执行加权 RRF；`candidate_multiplier`、`rrf_rank_constant`、`dense_weight`、`sparse_weight` 可通过 `retrieval` 配置控制。Query Trace 的 fusion 阶段记录候选池大小、参数及每个返回 chunk 的 dense/sparse/fusion 排名。
+- 真实验证：DashScope + Qdrant 的 7 PDF、56 chunks、10 用例基线在默认 `0.7/0.3` 权重下为 Hit@3 `0.6`、MRR `0.5333`、answerability no-answer accuracy `1.0`。试验 `0.9/0.1` 权重得到相同结果，未固化为新的默认值。
+- 剩余风险：英文问题到中文语料的词法通道无法自行翻译，表格文档仍未进 Top-3；需要扩充跨语言评测集，并在候选已召回但排序仍不足时进入 M2 reranker，而不是继续盲调 RRF 权重。
+
+## P1. 跨语言与表格检索评测（已完成基线）
+
+- 已完成：真实 PDF 基线扩展为 18 个用例（15 个正例、3 个难负例），覆盖中英文提问、每份样本的事实问题和两个表格事实；诊断输出包含最终 Top-K 与完整候选池的 Dense/Sparse/Fusion 排名。
+- 真实结果：Hit@3 `0.7222`、MRR `0.5833`、正例 source coverage `0.8667`、answerability no-answer accuracy `1.0`。
+- 关键证据：中文图片问题的目标文档是 Dense 第 1，英文表格问题的目标文档是 Dense 第 2；二者没有有效 Sparse 匹配，均被同时命中 Dense/Sparse 的其他候选挤出 RRF Top-3。这是精排问题，不是召回缺失。
+- 后续决策：M2 reranker 的触发条件已满足。应限制为对当前候选池 Top-M 精排，提供超时与失败回退；在用户明确进入 M2 前不实现该能力。
+
 ## 1. PDF 解析增强与质量基准
 
 - 当前状态：已完成文本可提取 PDF 的 MarkItDown -> PyMuPDF fallback 和基础文本质量基准；不代表复杂 PDF 解析能力已全部完成。
