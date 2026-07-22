@@ -5,6 +5,8 @@ import importlib.util
 import sys
 from pathlib import Path
 
+import pytest
+
 from agent_mini.config import Settings
 from agent_mini.ingestion.storage.bm25 import BM25Indexer
 from agent_mini.libs.embedding.hash import HashEmbedding
@@ -100,6 +102,52 @@ def test_verify_fixture_pdf_baseline_uses_isolated_components_and_cleans_vectors
     assert {item["chunk_id"] for item in rankings} <= {
         item["chunk_id"] for item in candidate_rankings
     }
+    assert result.diagnostics[0]["rerank_fallback"] is False
+    assert result.diagnostics[0]["rerank_rankings"][0]["rerank_rank"] == 1
     assert result.diagnostics[-1]["expected_source"] is None
     assert result.diagnostics[-1]["expected_answerable"] is False
     assert vector_store.query([0.0] * 8, top_k=20, filters={"collection": "fixture-baseline"}) == []
+
+
+def test_filter_cases_selects_exact_queries_and_rejects_unknown_query():
+    module = _load_script_module()
+    selected = module._filter_cases(
+        [
+            module.GoldenCase(
+                query="first",
+                expected_chunk_ids=[],
+                expected_sources=[],
+                expected_answerable=False,
+                collection="fixture",
+            ),
+            module.GoldenCase(
+                query="second",
+                expected_chunk_ids=[],
+                expected_sources=[],
+                expected_answerable=False,
+                collection="fixture",
+            ),
+        ],
+        ["second"],
+        None,
+    )
+
+    assert [case.query for case in selected] == ["second"]
+    with pytest.raises(ValueError, match="requested fixture cases"):
+        module._filter_cases(selected, ["missing"], None)
+
+
+def test_filter_cases_selects_indices_and_rejects_out_of_range_index():
+    module = _load_script_module()
+    cases = [
+        module.GoldenCase(
+            query="first", expected_chunk_ids=[], expected_sources=[], expected_answerable=False
+        ),
+        module.GoldenCase(
+            query="second", expected_chunk_ids=[], expected_sources=[], expected_answerable=False
+        ),
+    ]
+
+    assert [case.query for case in module._filter_cases(cases, None, [1])] == ["second"]
+    with pytest.raises(ValueError, match="out of range"):
+        module._filter_cases(cases, None, [2])

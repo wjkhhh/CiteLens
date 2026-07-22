@@ -9,6 +9,7 @@ from agent_mini.providers.factory import (
     create_ingestion_pipeline,
     create_llm,
     create_manifest_store,
+    create_reranker,
     create_retrieval_pipeline,
     create_vector_store,
 )
@@ -21,6 +22,7 @@ __all__ = [
     "create_ingestion_pipeline",
     "create_llm",
     "create_manifest_store",
+    "create_reranker",
     "create_retrieval_pipeline",
     "create_vector_store",
 ]

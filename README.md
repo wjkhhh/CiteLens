@@ -1,6 +1,6 @@
 # agent-mini
 
-agent-mini 是一个本地优先的 Python RAG MCP Server 项目。当前已完成阶段 A-G：工程骨架、可插拔接口层、PDF 摄取链路、本地 hybrid retrieval、query trace、轻量评估、最小 MCP Stdio Server 与 `query_knowledge_hub` tool，以及 ingest -> query -> MCP -> evaluate 的端到端 MVP 验收闭环。阶段 G 已完成 M1 稳定性强化，包含默认关闭的可选 LLM answer synthesis、文本可提取 PDF parser fallback、rebuild、重复 source-version manifest 检测、best-effort repair 和进程内补偿。
+agent-mini 是一个本地优先的 Python RAG MCP Server 项目。当前已完成阶段 A-G，并已进入阶段 H 的 LLM Top-M 精排子阶段：工程骨架、可插拔接口层、PDF 摄取链路、本地 hybrid retrieval、query trace、轻量评估、最小 MCP Stdio Server 与 `query_knowledge_hub` tool，以及 ingest -> query -> MCP -> evaluate 的端到端 MVP 验收闭环。阶段 G 已完成 M1 稳定性强化，包含默认关闭的可选 LLM answer synthesis、文本可提取 PDF parser fallback、rebuild、重复 source-version manifest 检测、best-effort repair 和进程内补偿。
 
 ## 当前能力
 
@@ -14,7 +14,7 @@ agent-mini 是一个本地优先的 Python RAG MCP Server 项目。当前已完�
 - IndexManifest：成功摄取后记录 chunk/vector/BM25 写入清单
 - DocumentManager：支持按 source 删除向量、BM25、SQLite history 和 manifest，并通过 CLI 提供轻量 reconcile 报告
 - Provider 工厂：统一创建 embedding、vector store、BM25、ingestion/retrieval pipeline
-- Retrieval：Dense + Sparse + RRF Fusion
+- Retrieval：Dense + Sparse + RRF Fusion；可选 LLM Top-M rerank
 - no-answer：支持 `min_score`、`min_sources`、`citation_required`
 - Trace：`logs/ingestion_trace.jsonl`、`logs/query_trace.jsonl`
 - Evaluation：golden JSONL + hit/MRR/no-answer/source coverage 指标
@@ -88,6 +88,22 @@ powershell -ExecutionPolicy Bypass -File scripts\verify.ps1
 
 默认不会调用 LLM 生成自然语言答案，只返回检索结果、引用和 no-answer 状态。如需启用可选生成层，配置 `AGENT_MINI_ENABLE_LLM_ANSWER=true`，并提供 `LLM_BASE_URL`、`LLM_MODEL_ID`、`LLM_API_KEY`。生成只在 no-answer 未触发时运行，失败时回退为原检索结果。
 
+## 可选 LLM 精排
+
+默认 `providers.reranker=none`，检索结果保持原 RRF 顺序，不产生额外网络调用。配置为 `llm` 后，管线先生成 `candidate_multiplier * top_k` 的融合候选，再只对其中 Top-M 调用已配置的 OpenAI-compatible LLM；模型必须返回完整且无重复的 `chunk_id` JSON 排序。响应格式错误、超时或服务异常时会写入 Query Trace，并自动回退到原 RRF 排序。
+
+```yaml
+providers:
+  reranker: llm
+reranker:
+  top_m: 8
+```
+
+也可使用 `AGENT_MINI_RERANKER_PROVIDER=llm` 和 `AGENT_MINI_RERANKER_TOP_M=8` 覆盖。真实 LLM 连通性与输出约束可显式验证：
+
+```powershell
+.\.venv\Scripts\python.exe scripts\verify_real_reranker.py --settings config\settings.real-services.local.yaml
+```
 ## 运行轻量评估
 
 ```powershell
@@ -161,6 +177,9 @@ BM25 现使用 CJK 双字词兜底与英文停用词过滤。已有 BM25 索引�
 
 真实基线现有 18 个用例（15 个正例，含中英文和 2 个表格事实；3 个难负例）。当前结果为 Hit@3 `0.7222`、MRR `0.5833`、正例 source coverage `0.8667`、answerability no-answer accuracy `1.0`。两条未命中正例的目标文档均已进入 Dense 候选池：中文图片问题为 Dense 第 1，英文表格问题为 Dense 第 2，却被 Sparse 命中的其他文档挤出 RRF Top-3。`0.9/0.1` 权重未带来收益；下一步应以 Top-M reranker 验证精排收益，而不是继续盲调融合权重。
 
+## LLM 精排实测
+
+真实服务 smoke 已验证 LLM 能返回完整、受约束的重排结果。对英文 Precision@5 表格问题的定向基线中，目标文档从 RRF 候选第 6 位提升到 rerank 第 1 位，Hit@3/MRR 均为 `1.0`，没有回退；该单用例完整链路约 56 秒。全量 18 用例的远程精排在当前服务条件下两次均超过 8 分钟执行预算，中文图片说明的单用例也在 3 分钟内未完成。因此 `providers.reranker` 继续默认 `none`；LLM 精排目前仅适合作为显式启用的质量优先能力，批量评测应使用定向用例或后续的 Cross-Encoder provider。
 ## 文档索引管理
 
 检查 manifest 与本地 vector/BM25 索引是否一致：
@@ -190,7 +209,7 @@ query/MCP 合同和默认离线验证保持不变。真实 Qdrant、阿里 embed
 - `ChromaStore` 当前不是 `chromadb`，而是保留接口名的 JSON 持久化实现。
 - 默认 `HashEmbedding` 适合 deterministic MVP 和测试；真实语义检索可切换到 `dashscope` embedding。
 - Splitter 当前是无外部依赖的 `RecursiveSplitter`，不是 LangChain splitter。
-- Rerank provider 尚未接入。
+- LLM Top-M rerank 已接入；Cross-Encoder provider 与效果基线仍待后续扩展。
 - DeepSeek LLM provider 已可 smoke 验证；query/MCP 可通过 `AGENT_MINI_ENABLE_LLM_ANSWER=true` 显式开启自然语言答案合成，默认仍只返回检索结果和 citations。
 - 真实 ingest/query 验证已提供 opt-in 脚本，但仍不进入默认 `scripts/verify.ps1`，以免外部网络或服务状态影响本地回归。
 - DocumentManager 当前已提供库级能力和独立 CLI；MCP 管理工具尚未实现。rebuild/repair 与进程内补偿已完成，但持久化 WAL 和 forced-process-exit recovery 已完成并有回归覆盖。

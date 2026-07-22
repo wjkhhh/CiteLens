@@ -11,6 +11,7 @@ from agent_mini.ingestion.storage.bm25 import BM25Indexer
 from agent_mini.ingestion.trace import JsonlTraceLogger
 from agent_mini.libs.embedding.base import BaseEmbedding
 from agent_mini.libs.llm.base import BaseLLM
+from agent_mini.libs.reranker import BaseReranker, NoneReranker
 from agent_mini.libs.vector_store.base import BaseVectorStore
 from agent_mini.retrieval.fusion import reciprocal_rank_fusion
 from agent_mini.retrieval.retrievers import DenseRetriever, SparseRetriever
@@ -56,6 +57,8 @@ class RetrievalPipeline:
         rrf_rank_constant: int = 60,
         dense_weight: float = 0.7,
         sparse_weight: float = 0.3,
+        reranker: BaseReranker | None = None,
+        rerank_top_m: int = 8,
         trace_logger: JsonlTraceLogger | None = None,
         llm: BaseLLM | None = None,
         enable_answer_synthesis: bool = False,
@@ -70,10 +73,14 @@ class RetrievalPipeline:
             raise ValueError("rrf_rank_constant must be greater than or equal to 1.")
         if dense_weight < 0 or sparse_weight < 0 or dense_weight + sparse_weight <= 0:
             raise ValueError("Dense and sparse weights must be non-negative with a positive total.")
+        if rerank_top_m < 1:
+            raise ValueError("rerank_top_m must be greater than or equal to 1.")
         self.citation_required = citation_required
         self.candidate_multiplier = candidate_multiplier
         self.rrf_rank_constant = rrf_rank_constant
         self.fusion_weights = [dense_weight, sparse_weight]
+        self.reranker = reranker or NoneReranker()
+        self.rerank_top_m = rerank_top_m
         self.trace_logger = trace_logger
         self.llm = llm
         self.enable_answer_synthesis = enable_answer_synthesis
@@ -107,13 +114,13 @@ class RetrievalPipeline:
                 ),
                 details={"requested_top_k": candidate_top_k, "final_top_k": top_k},
             )
-            results = self._timed(
+            fused_candidates = self._timed(
                 trace,
                 "fusion",
                 "reciprocal_rank_fusion",
                 lambda: reciprocal_rank_fusion(
                     [dense_results, sparse_results],
-                    top_k=top_k,
+                    top_k=candidate_top_k,
                     rank_constant=self.rrf_rank_constant,
                     weights=self.fusion_weights,
                 ),
@@ -121,11 +128,19 @@ class RetrievalPipeline:
                     "candidate_top_k": candidate_top_k,
                     "rank_constant": self.rrf_rank_constant,
                     "weights": list(self.fusion_weights),
-                    "rankings": _fusion_rankings(dense_results, sparse_results, fused_results),
+                    "rankings": _fusion_rankings(
+                        dense_results, sparse_results, fused_results[:top_k]
+                    ),
                     "candidate_rankings": _candidate_rankings(
                         dense_results, sparse_results, fused_results
                     ),
                 },
+            )
+            results = self._rerank_then_limit(
+                query=query,
+                candidates=fused_candidates,
+                top_k=top_k,
+                trace=trace,
             )
             citations = _citations_from_results(results) if self.citation_required else []
             dense_confidence_score = _best_dense_score(dense_results)
@@ -172,6 +187,48 @@ class RetrievalPipeline:
             )
             self._finish_trace(trace)
             raise
+
+    def _rerank_then_limit(
+        self,
+        *,
+        query: str,
+        candidates: list[RetrievalResult],
+        top_k: int,
+        trace: TraceContext,
+    ) -> list[RetrievalResult]:
+        rerank_count = min(self.rerank_top_m, len(candidates))
+        rerank_candidates = candidates[:rerank_count]
+        started = time.perf_counter()
+        try:
+            reranked = self.reranker.rerank(query, rerank_candidates, trace=trace)
+            _validate_reranked_candidates(rerank_candidates, reranked)
+            ordered_results = reranked + candidates[rerank_count:]
+            trace.record_stage(
+                "rerank",
+                method=self.reranker.__class__.__name__,
+                elapsed_ms=(time.perf_counter() - started) * 1000,
+                details={
+                    "input_count": rerank_count,
+                    "rerank_top_m": self.rerank_top_m,
+                    "fallback": False,
+                    "rankings": _rerank_rankings(rerank_candidates, reranked),
+                },
+            )
+            return ordered_results[:top_k]
+        except Exception as exc:
+            trace.record_stage(
+                "rerank",
+                method=self.reranker.__class__.__name__,
+                elapsed_ms=(time.perf_counter() - started) * 1000,
+                details={
+                    "input_count": rerank_count,
+                    "rerank_top_m": self.rerank_top_m,
+                    "fallback": True,
+                    "fallback_method": "fusion",
+                },
+                error=str(exc),
+            )
+            return candidates[:top_k]
 
     def _no_answer_reason(
         self,
@@ -305,6 +362,32 @@ def _candidate_rankings(
             "fusion_rank": fusion_ranks.get(chunk_id),
         }
         for chunk_id in candidate_ids
+    ]
+
+
+def _validate_reranked_candidates(
+    original: list[RetrievalResult], reranked: list[RetrievalResult]
+) -> None:
+    original_ids = [result.chunk_id for result in original]
+    reranked_ids = [result.chunk_id for result in reranked]
+    if len(reranked_ids) != len(original_ids) or set(reranked_ids) != set(original_ids):
+        raise ValueError("Reranker must return every input candidate exactly once.")
+    if len(set(reranked_ids)) != len(reranked_ids):
+        raise ValueError("Reranker returned duplicate chunk_ids.")
+
+
+def _rerank_rankings(
+    original: list[RetrievalResult], reranked: list[RetrievalResult]
+) -> list[dict[str, int | float | str | None]]:
+    fusion_ranks = {result.chunk_id: rank for rank, result in enumerate(original, start=1)}
+    return [
+        {
+            "chunk_id": result.chunk_id,
+            "fusion_rank": fusion_ranks[result.chunk_id],
+            "rerank_rank": rank,
+            "rerank_score": result.rerank_score,
+        }
+        for rank, result in enumerate(reranked, start=1)
     ]
 
 

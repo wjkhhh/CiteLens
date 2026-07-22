@@ -15,6 +15,7 @@ from agent_mini.libs.embedding.hash import HashEmbedding
 from agent_mini.libs.embedding.openai_compatible import OpenAICompatibleEmbedding
 from agent_mini.libs.llm.base import BaseLLM
 from agent_mini.libs.llm.openai_compatible import OpenAICompatibleLLM
+from agent_mini.libs.reranker import BaseReranker, LLMListwiseReranker, NoneReranker
 from agent_mini.libs.splitter.recursive import RecursiveSplitter
 from agent_mini.libs.vector_store.base import BaseVectorStore
 from agent_mini.libs.vector_store.chroma import ChromaStore
@@ -94,6 +95,16 @@ def create_llm(settings: Settings) -> BaseLLM:
     raise ProviderConfigError(f"Unsupported LLM provider: {settings.llm_provider}")
 
 
+def create_reranker(settings: Settings, *, llm: BaseLLM | None = None) -> BaseReranker:
+    """Create the configured reranker without changing the default offline path."""
+    provider = settings.reranker_provider.lower()
+    if provider == "none":
+        return NoneReranker()
+    if provider in {"llm", "openai_compatible", "openai-compatible"}:
+        return LLMListwiseReranker(llm or create_llm(settings))
+    raise ProviderConfigError(f"Unsupported reranker provider: {settings.reranker_provider}")
+
+
 def create_ingestion_pipeline(settings: Settings) -> IngestionPipeline:
     return IngestionPipeline(
         loader=PdfLoader(),
@@ -110,6 +121,7 @@ def create_ingestion_pipeline(settings: Settings) -> IngestionPipeline:
 
 def create_retrieval_pipeline(settings: Settings) -> RetrievalPipeline:
     llm = create_llm(settings) if settings.llm_answer_enabled else None
+    reranker = create_reranker(settings, llm=llm)
     return RetrievalPipeline(
         embedding=create_embedding(settings),
         vector_store=create_vector_store(settings),
@@ -121,6 +133,8 @@ def create_retrieval_pipeline(settings: Settings) -> RetrievalPipeline:
         rrf_rank_constant=settings.retrieval_rrf_rank_constant,
         dense_weight=settings.retrieval_dense_weight,
         sparse_weight=settings.retrieval_sparse_weight,
+        reranker=reranker,
+        rerank_top_m=settings.reranker_top_m,
         trace_logger=JsonlTraceLogger(settings.log_dir / "query_trace.jsonl"),
         llm=llm,
         enable_answer_synthesis=settings.llm_answer_enabled,

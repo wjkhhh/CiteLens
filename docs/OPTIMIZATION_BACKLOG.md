@@ -21,8 +21,13 @@
 - 已完成：真实 PDF 基线扩展为 18 个用例（15 个正例、3 个难负例），覆盖中英文提问、每份样本的事实问题和两个表格事实；诊断输出包含最终 Top-K 与完整候选池的 Dense/Sparse/Fusion 排名。
 - 真实结果：Hit@3 `0.7222`、MRR `0.5833`、正例 source coverage `0.8667`、answerability no-answer accuracy `1.0`。
 - 关键证据：中文图片问题的目标文档是 Dense 第 1，英文表格问题的目标文档是 Dense 第 2；二者没有有效 Sparse 匹配，均被同时命中 Dense/Sparse 的其他候选挤出 RRF Top-3。这是精排问题，不是召回缺失。
-- 后续决策：M2 reranker 的触发条件已满足。应限制为对当前候选池 Top-M 精排，提供超时与失败回退；在用户明确进入 M2 前不实现该能力。
+- 后续决策：M2 reranker 的触发条件已满足。应限制为对当前候选池 Top-M 精排，提供超时与失败回退；现已进入 M2 并完成 LLM Top-M 版本；Cross-Encoder 与真实效果基线仍留待后续。
 
+## M2. LLM Top-M 精排（已实现，真实效果基线待验证）
+
+- 已完成：RRF 保留完整候选池后，对其 Top-M 运行 OpenAI-compatible LLM 列表式精排，再截断到最终 Top-K；默认 `none` 重排器保持现有离线行为。
+- 安全边界：模型仅可返回候选 `chunk_id` 的完整无重复 JSON 排序；任何格式错误、候选集合变化或调用异常都会记录 rerank Trace，并回退原 RRF 顺序。
+- 实测：真实 LLM smoke 通过；英文 Precision@5 表格问题将目标从 RRF 第 6 位升到第 1 位。18 用例全量精排在当前服务条件下两次均超过 8 分钟，中文图片问题的定向精排也超过 3 分钟，因此不能宣称全量质量收益。默认 `none` 和调用失败回退继续保留；下一步优先考虑低延迟 Cross-Encoder、批量/缓存策略或仅对诊断失败用例定向评估。
 ## 1. PDF 解析增强与质量基准
 
 - 当前状态：已完成文本可提取 PDF 的 MarkItDown -> PyMuPDF fallback 和基础文本质量基准；不代表复杂 PDF 解析能力已全部完成。

@@ -7,6 +7,10 @@ param(
     [string]$Settings = "config/settings.real-services.local.yaml",
     [string]$CollectionPrefix = "agent-mini-real-validation",
     [string]$FixtureSourceDir,
+    [string]$RerankerProvider,
+    [string[]]$FixtureQuery,
+    [int[]]$FixtureCaseIndex,
+    [switch]$VerifyReranker,
     [switch]$SkipIngestQuery
 )
 
@@ -49,12 +53,22 @@ $runId = Get-Date -Format "yyyyMMddHHmmssfff"
 $env:QDRANT_COLLECTION = "$CollectionPrefix-$runId"
 $env:AGENT_MINI_DATA_DIR = "tmp/real-services/$runId/data"
 $env:AGENT_MINI_LOG_DIR = "tmp/real-services/$runId/logs"
+if ($RerankerProvider) {
+    if ($RerankerProvider -notin @("none", "llm")) {
+        throw "RerankerProvider must be none or llm."
+    }
+    $env:AGENT_MINI_RERANKER_PROVIDER = $RerankerProvider
+}
 
 $exitCode = 0
 Push-Location $repoRoot
 try {
     & $python "scripts/verify_real_services.py" --settings $Settings --skip-llm
     $exitCode = $LASTEXITCODE
+    if ($exitCode -eq 0 -and $VerifyReranker) {
+        & $python "scripts/verify_real_reranker.py" --settings $Settings
+        $exitCode = $LASTEXITCODE
+    }
     if ($exitCode -eq 0 -and -not $SkipIngestQuery) {
         & $python "scripts/verify_real_ingest_query.py" --settings $Settings --collection "agent-mini-real-validation"
         $exitCode = $LASTEXITCODE
@@ -64,7 +78,19 @@ try {
         $exitCode = $LASTEXITCODE
     }
     if ($exitCode -eq 0 -and -not $SkipIngestQuery -and $FixtureSourceDir) {
-        & $python "scripts/verify_fixture_pdf_baseline.py" --settings $Settings --collection "agent-mini-real-validation" --source-dir $FixtureSourceDir
+        $fixtureArgs = @(
+            "scripts/verify_fixture_pdf_baseline.py",
+            "--settings", $Settings,
+            "--collection", "agent-mini-real-validation",
+            "--source-dir", $FixtureSourceDir
+        )
+        foreach ($query in $FixtureQuery) {
+            $fixtureArgs += "--query", $query
+        }
+        foreach ($caseIndex in $FixtureCaseIndex) {
+            $fixtureArgs += "--case-index", $caseIndex
+        }
+        & $python @fixtureArgs
         $exitCode = $LASTEXITCODE
     }
 }

@@ -10,6 +10,7 @@ from agent_mini.ingestion.storage.bm25 import BM25Indexer
 from agent_mini.libs.embedding.hash import HashEmbedding
 from agent_mini.libs.embedding.openai_compatible import OpenAICompatibleEmbedding
 from agent_mini.libs.llm.openai_compatible import OpenAICompatibleLLM
+from agent_mini.libs.reranker import LLMListwiseReranker, NoneReranker
 from agent_mini.libs.vector_store.chroma import ChromaStore
 from agent_mini.libs.vector_store.qdrant import QdrantVectorStore
 from agent_mini.providers import (
@@ -19,6 +20,7 @@ from agent_mini.providers import (
     create_embedding,
     create_llm,
     create_manifest_store,
+    create_reranker,
     create_retrieval_pipeline,
     create_vector_store,
 )
@@ -130,3 +132,20 @@ def test_retrieval_pipeline_creates_llm_when_answer_synthesis_is_enabled(tmp_pat
 
     assert isinstance(pipeline.llm, OpenAICompatibleLLM)
     assert pipeline.enable_answer_synthesis is True
+
+
+def test_provider_factory_creates_default_and_llm_rerankers(tmp_path):
+    default_reranker = create_reranker(Settings(data_dir=tmp_path))
+    llm_reranker = create_reranker(
+        Settings(
+            data_dir=tmp_path,
+            reranker_provider="llm",
+            llm_provider="deepseek",
+            llm_base_url="https://api.deepseek.com/v1",
+            llm_api_key="llm-key",
+            llm_model_id="deepseek-v4-pro",
+        )
+    )
+
+    assert isinstance(default_reranker, NoneReranker)
+    assert isinstance(llm_reranker, LLMListwiseReranker)

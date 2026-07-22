@@ -228,3 +228,48 @@ def _pipeline_with_fixed_candidates(
     pipeline.dense_retriever.retrieve = dense_retrieve
     pipeline.sparse_retriever.retrieve = sparse_retrieve
     return pipeline
+
+
+class ReverseReranker:
+    def rerank(self, query, candidates, trace=None):
+        return list(reversed(candidates))
+
+
+class FailingReranker:
+    def rerank(self, query, candidates, trace=None):
+        raise RuntimeError("provider unavailable")
+
+
+def test_retrieval_pipeline_reranks_before_final_top_k(tmp_path):
+    pipeline = _pipeline_with_fixed_candidates(tmp_path, dense_score=0.8, candidate_multiplier=2)
+    pipeline.reranker = ReverseReranker()
+    pipeline.rerank_top_m = 3
+
+    def dense_retrieve(*args, **kwargs):
+        del args, kwargs
+        return [
+            RetrievalResult(
+                chunk_id=chunk_id,
+                text=f"{chunk_id} content",
+                metadata={"source": f"{chunk_id}.pdf", "collection": "manuals"},
+                dense_score=0.8 - index * 0.1,
+            )
+            for index, chunk_id in enumerate(["alpha", "beta", "gamma"])
+        ]
+
+    pipeline.dense_retriever.retrieve = dense_retrieve
+    pipeline.sparse_retriever.retrieve = lambda *args, **kwargs: []
+
+    response = pipeline.query("question", top_k=2, collection="manuals")
+
+    assert [item.chunk_id for item in response.results] == ["gamma", "beta"]
+
+
+def test_retrieval_pipeline_falls_back_to_fusion_when_reranker_fails(tmp_path):
+    pipeline = _pipeline_with_fixed_candidates(tmp_path, dense_score=0.8)
+    pipeline.reranker = FailingReranker()
+    pipeline.rerank_top_m = 1
+
+    response = pipeline.query("question", top_k=1, collection="manuals")
+
+    assert [item.chunk_id for item in response.results] == ["candidate"]

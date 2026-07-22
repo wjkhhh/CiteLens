@@ -4,7 +4,7 @@
 
 ## 1. 当前验收状态
 
-- 当前阶段：阶段 G：M1 稳定性强化已完成，包括真实 provider、可选 LLM answer synthesis、PDF fallback 和存储一致性 repair/compensation。
+- 当前阶段：阶段 H：M2 精排子阶段已开始，包括真实 provider、可选 LLM answer synthesis、PDF fallback 和存储一致性 repair/compensation。
 - 最近完成：阶段 G 已完成 rebuild、重复 source-version manifest 检测、best-effort repair 和进程内补偿；既有 query/MCP 合同及默认离线验证不变。
 - 最新验证命令：`powershell -ExecutionPolicy Bypass -File scripts/verify.ps1`。
 - 最新验证结果：阶段 G 指定聚焦测试为 64 passed in 10.59s。Python 3.11.7 下 scripts/verify.ps1 通过：Ruff 通过、152 passed、build 通过、2 E2E 通过，exit 0。
@@ -73,7 +73,7 @@
 - [x] Qdrant、DashScope/OpenAI-compatible embedding、DeepSeek/OpenAI-compatible LLM adapter 已实现；真实服务连通性通过 `scripts/verify_real_services.py` 单独验收。
 - [x] DashScope/OpenAI-compatible embedding + Qdrant 的 ingest/query/citations/trace/cleanup 链路已沉淀为 `scripts/verify_real_ingest_query.py` opt-in 验证；不进入默认 `scripts/verify.ps1`。
 - [x] 查询管线支持默认关闭的可选 LLM answer synthesis；开启后仅在 no-answer 未触发时基于检索 chunks 生成 `answer`。
-- [ ] 真实 Chroma、Ollama、FAISS、Ragas/DeepEval、rerank 等 provider 尚未实现，进入后续阶段后另行验收。
+- [ ] 真实 Chroma、Ollama、FAISS、Ragas/DeepEval 和 Cross-Encoder provider 尚未实现，进入后续阶段后另行验收。
 
 ## 8. 阶段 E 验收：MCP Server 层与 Tools
 
@@ -116,6 +116,13 @@
 - [x] MCP 内部异常返回稳定 `-32603`，异常细节仅写 stderr，stdout 保持逐行合法 JSON-RPC。
 - [x] MCP 子进程测试同时覆盖成功调用与 `-32700`、`-32601`、`-32602` 错误路径。
 
+## 10.1 阶段 H 验收：LLM Top-M 精排
+
+- [x] 默认 `NoneReranker` 保持原 RRF 排序且不调用真实 LLM。
+- [x] LLM provider 仅对融合候选 Top-M 精排，并在最终 Top-K 截断前生效。
+- [x] 模型返回的 `ranked_chunk_ids` 必须完整、无重复且与候选集合一致。
+- [x] 重排调用失败时自动回退 RRF；Query Trace 记录输入数、排名或错误和回退标记。
+- [x] 提供独立 `verify_real_reranker.py`，不纳入默认离线验证。
 ## 11. 当前已知限制
 
 - 当前 `ChromaStore` 是本地 JSON 持久化实现，保留 ChromaStore 接口名；不是真实 `chromadb` 依赖。

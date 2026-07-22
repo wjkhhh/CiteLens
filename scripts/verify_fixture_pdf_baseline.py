@@ -17,8 +17,14 @@ from agent_mini.ingestion.manifest import JsonIndexManifestStore
 from agent_mini.ingestion.pipeline import IngestionPipeline
 from agent_mini.ingestion.temp_cleanup import temporary_directory_with_retry
 from agent_mini.ingestion.trace import JsonlTraceLogger
+from agent_mini.libs.reranker import NoneReranker
 from agent_mini.libs.splitter.recursive import RecursiveSplitter
-from agent_mini.providers import create_bm25, create_embedding, create_vector_store
+from agent_mini.providers import (
+    create_bm25,
+    create_embedding,
+    create_reranker,
+    create_vector_store,
+)
 from agent_mini.retrieval.pipeline import RetrievalPipeline
 
 _REAL_EMBEDDING_PROVIDERS = {"dashscope", "openai_compatible", "openai-compatible"}
@@ -90,6 +96,19 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--top-k", type=int, default=3, help="Number of chunks to retrieve per case."
     )
+    parser.add_argument(
+        "--query",
+        action="append",
+        default=None,
+        help="Run only an exact fixture query; repeatable.",
+    )
+    parser.add_argument(
+        "--case-index",
+        action="append",
+        type=int,
+        default=None,
+        help="Run only a fixture case index; repeatable.",
+    )
     return parser
 
 
@@ -115,19 +134,45 @@ def build_fixture_cases(source_dir: str | Path, *, collection: str) -> list[Gold
     return cases
 
 
+def _filter_cases(
+    cases: list[GoldenCase],
+    queries: list[str] | None,
+    case_indices: list[int] | None,
+) -> list[GoldenCase]:
+    if not queries and not case_indices:
+        return cases
+    selected_queries = set(queries or [])
+    selected_indices = set(case_indices or [])
+    invalid_indices = [index for index in selected_indices if index < 0 or index >= len(cases)]
+    if invalid_indices:
+        raise ValueError(f"Fixture case indices are out of range: {sorted(invalid_indices)}")
+    selected = [
+        case
+        for index, case in enumerate(cases)
+        if case.query in selected_queries or index in selected_indices
+    ]
+    if not selected:
+        raise ValueError("None of the requested fixture cases were found.")
+    return selected
+
+
 def verify_fixture_pdf_baseline(
     settings: Settings,
     *,
     source_dir: str | Path,
     collection: str | None = None,
     top_k: int = 3,
+    queries: list[str] | None = None,
+    case_indices: list[int] | None = None,
 ) -> FixturePdfBaselineResult:
     if top_k < 1:
         raise ValueError("top_k must be positive.")
 
     source_root = Path(source_dir).resolve()
     collection_name = collection or f"agent-mini-fixture-baseline-{uuid4().hex[:10]}"
-    cases = build_fixture_cases(source_root, collection=collection_name)
+    cases = _filter_cases(
+        build_fixture_cases(source_root, collection=collection_name), queries, case_indices
+    )
     source_paths = [source_root / filename for filename in FIXTURE_FILENAMES]
 
     with temporary_directory_with_retry(prefix="agent-mini-fixture-baseline-") as root_path:
@@ -159,6 +204,7 @@ def verify_fixture_pdf_baseline(
             trace_logger=JsonlTraceLogger(local_settings.log_dir / "ingestion_trace.jsonl"),
         )
         query_trace_path = local_settings.log_dir / "query_trace.jsonl"
+        reranker = create_reranker(local_settings)
         retrieval = RetrievalPipeline(
             embedding=create_embedding(local_settings),
             vector_store=vector_store,
@@ -166,6 +212,8 @@ def verify_fixture_pdf_baseline(
             min_score=local_settings.no_answer_min_score,
             min_sources=local_settings.no_answer_min_sources,
             citation_required=local_settings.citation_required,
+            reranker=reranker,
+            rerank_top_m=local_settings.reranker_top_m,
             trace_logger=JsonlTraceLogger(query_trace_path),
         )
         answerability_retrieval = RetrievalPipeline(
@@ -175,6 +223,8 @@ def verify_fixture_pdf_baseline(
             min_score=settings.no_answer_min_score,
             min_sources=local_settings.no_answer_min_sources,
             citation_required=local_settings.citation_required,
+            reranker=NoneReranker(),
+            rerank_top_m=local_settings.reranker_top_m,
         )
         ingestion_results = []
         cleanup_deleted = 0
@@ -246,6 +296,8 @@ def _fixture_diagnostics(
                 "top_score": recall_metric.get("top_score"),
                 "fusion_rankings": trace_rankings["rankings"],
                 "candidate_rankings": trace_rankings["candidate_rankings"],
+                "rerank_rankings": trace_rankings["rerank_rankings"],
+                "rerank_fallback": trace_rankings["rerank_fallback"],
             }
         )
     return diagnostics
@@ -268,9 +320,29 @@ def _rankings_from_trace(
         details = fusion_stage.get("details", {})
         stage_rankings = details.get("rankings")
         candidate_rankings = details.get("candidate_rankings")
-        if not isinstance(stage_rankings, list) or not isinstance(candidate_rankings, list):
-            raise RuntimeError("Fixture baseline fusion trace is missing rankings.")
-        rankings.append({"rankings": stage_rankings, "candidate_rankings": candidate_rankings})
+        rerank_stage = next(
+            (stage for stage in trace.get("stages", []) if stage.get("stage") == "rerank"), None
+        )
+        if rerank_stage is None:
+            raise RuntimeError("Fixture baseline query trace is missing the rerank stage.")
+        rerank_details = rerank_stage.get("details", {})
+        rerank_rankings = rerank_details.get("rankings")
+        rerank_fallback = rerank_details.get("fallback")
+        if (
+            not isinstance(stage_rankings, list)
+            or not isinstance(candidate_rankings, list)
+            or not isinstance(rerank_rankings, list)
+            or not isinstance(rerank_fallback, bool)
+        ):
+            raise RuntimeError("Fixture baseline query trace is missing rankings.")
+        rankings.append(
+            {
+                "rankings": stage_rankings,
+                "candidate_rankings": candidate_rankings,
+                "rerank_rankings": rerank_rankings,
+                "rerank_fallback": rerank_fallback,
+            }
+        )
     return rankings
 
 
@@ -298,6 +370,7 @@ def main(argv: list[str] | None = None) -> int:
             source_dir=args.source_dir,
             collection=args.collection,
             top_k=args.top_k,
+            queries=args.query,
         )
     except Exception as exc:
         print(f"FAIL: Fixture PDF baseline - {type(exc).__name__}: {exc}")

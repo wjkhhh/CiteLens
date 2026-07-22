@@ -4,9 +4,9 @@
 
 ## 1. 当前阶段
 
-- 阶段名称：阶段 G：M1 稳定性强化
+- 阶段名称：阶段 H：M2 精排子阶段
 - 目标：在阶段 F MVP 闭环之上，按最小路径补充真实 provider 与可选 LLM answer synthesis，同时保持默认本地验证稳定。
-- 状态：阶段 G 已完成；真实 provider adapter、可选 LLM answer synthesis、文本可提取 PDF fallback、rebuild、repair 与进程内补偿均已实现。
+- 状态：阶段 G 已完成；阶段 H 正在推进，已完成可选 LLM Top-M reranker，默认离线行为保持不变。
 - 最近完成：阶段 G 补齐 rebuild、重复 source-version manifest 检测、best-effort repair 与进程内补偿，并保持默认本地验证外部服务无关。
 
 ## 2. 执行原则
@@ -98,7 +98,7 @@
 ### 阶段 H：M2 Dashboard 与高级评估扩展
 
 - [ ] 实现 Streamlit Dashboard 六页面。
-- [ ] 接入 Cross-Encoder / LLM Rerank provider。
+- [x] 接入带 Top-M、严格 JSON 输出校验、Trace 和失败回退的 LLM Rerank provider。
 - [ ] 将 Ragas / DeepEval 作为 optional evaluator 接入。
 - [ ] 增强 Image Caption 字段、配置和返回能力。
 
@@ -158,6 +158,8 @@ MVP 验证阶段：
 | 2026-07-22 | 阶段 G / P1 | 扩展真实 PDF 基线为逐用例诊断；定位中文技术文档未进 Top-3、表格文档命中第 3 位和难负例误判。该证据已驱动后续 P0 dense 置信度校准，未以 RRF 分数直接调整 no-answer 阈值 | 完成 |
 | 2026-07-22 | 阶段 G / P0.1 | 完成语言感知 BM25（CJK 双字词、英文停用词、旧索引自动词项迁移）、扩展候选池、加权 RRF 配置与逐候选排名 Trace；真实 PDF 基线仍为 Hit@3 0.6 / MRR 0.5333，0.9/0.1 权重无收益，表格排序问题保留给跨语言评测和 M2 reranker | 完成 |
 | 2026-07-22 | 阶段 G / P1 | 扩展真实 PDF 基线至 18 用例（15 正例、3 难负例）并输出完整候选池排名；真实结果 Hit@3 0.7222 / MRR 0.5833 / no-answer accuracy 1.0，两个未命中正例均已在 Dense 候选池第 1 或第 2，确认应由 M2 Top-M reranker 解决精排而非继续调 RRF | 完成 |
+| 2026-07-22 | 阶段 H / M2 | 接入可选 LLM Top-M reranker：完整 RRF 候选池先精排再截断，严格校验 chunk_id 集合，异常时回退 RRF，并记录 rerank Trace；默认 provider 为 none | 完成 |
+| 2026-07-22 | 阶段 H / M2 验证 | 真实 LLM smoke 通过；英文 Precision@5 用例将目标从 RRF 第 6 位提升到第 1 位。18 用例全量精排两次超过 8 分钟，中文图片定向用例超过 3 分钟，保留默认关闭和失败回退 | 部分完成 |
 ## 6. 待确认事项
 
 - 默认 embedding provider 是否需要本地 Ollama fallback。

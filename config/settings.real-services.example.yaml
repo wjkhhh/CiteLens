@@ -10,12 +10,15 @@ providers:
   embedding: dashscope
   vector_store: qdrant
   sparse_store: bm25
+  reranker: none
 retrieval:
   top_k: 3
   candidate_multiplier: 3
   rrf_rank_constant: 60
   dense_weight: 0.7
   sparse_weight: 0.3
+reranker:
+  top_m: 8
 no_answer:
   min_score: 0.2
   min_sources: 1

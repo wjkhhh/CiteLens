@@ -61,6 +61,9 @@ def test_retrieval_pipeline_writes_query_trace(tmp_path):
         {"chunk_id": "chunk-alpha", "dense_rank": 1, "sparse_rank": 1, "fusion_rank": 1}
     ]
     assert fusion_stage["details"]["candidate_rankings"] == fusion_stage["details"]["rankings"]
+    rerank_stage = next(stage for stage in trace["stages"] if stage["stage"] == "rerank")
+    assert rerank_stage["details"]["fallback"] is False
+    assert rerank_stage["details"]["input_count"] == 1
 
 
 def test_retrieval_pipeline_records_answer_synthesis_trace(tmp_path):
