@@ -303,7 +303,7 @@ M2 用于增强可视化、评估和检索质量：
 
 - 包管理当前已采用 `pip + pyproject.toml`；是否引入锁文件或切换 `uv` 后续再确认。
 - MarkItDown 对复杂 PDF、表格、扫描件和图片抽取的效果需要样例验证。
-- 当前 `ChromaStore` 为 JSON 持久化实现，真实 Chroma provider 仍待后续设计；跨存储失败的进程内补偿已完成，仅 persistent WAL 与 forced-process-exit recovery 尚未完成并保留在 backlog。
+- 当前 `ChromaStore` 为 JSON 持久化实现，真实 Chroma provider 仍待后续设计；跨存储失败的进程内补偿已完成，持久化 WAL 与 forced-process-exit recovery 已完成并有回归覆盖。
 - 项目不进行商业发布，PyMuPDF 的商业许可证不是当前风险；仅当未来转为商业分发时复核适用许可。
 - Rerank 模型的默认选择、成本、延迟和本地可用性需要确认。
 - Vision caption 是否默认开启、使用哪个视觉模型、失败时如何降级需要确认。
@@ -316,4 +316,4 @@ M2 用于增强可视化、评估和检索质量：
 
 阶段 G 已完成 rebuild、重复 source-version manifest 检测、repair 和进程内补偿。rebuild-by-source 只重建已有 manifest 的 source，不会隐式执行首次摄取；无 manifest 返回 not_indexed，source 缺失返回 source_missing，两种状态均为零存储变更。reconcile --repair 按文档逐个执行 best-effort 修复，漂移仍存在或修复未完成时返回非零；补偿精确删除新 ID 并恢复旧向量、BM25、SQLite history 和 manifest 快照，trace 不在回滚边界。
 
-既有 query/MCP 合同和默认离线验证保持不变。真实 Qdrant、阿里 embedding 与 LLM 环境下的主动漂移、repair、二次检索和 cleanup 已通过 opt-in 验证。持久化 WAL 和 forced-process-exit recovery 不属于本阶段。
+既有 query/MCP 合同和默认离线验证保持不变。真实 Qdrant、阿里 embedding 与 LLM 环境下的主动漂移、repair、二次检索和 cleanup 已通过 opt-in 验证。持久化 WAL 和 forced-process-exit recovery 已作为 M1 稳定性能力完成。

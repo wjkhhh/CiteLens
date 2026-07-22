@@ -6,6 +6,7 @@ param(
     [string]$EnvFile,
     [string]$Settings = "config/settings.real-services.local.yaml",
     [string]$CollectionPrefix = "agent-mini-real-validation",
+    [string]$FixtureSourceDir,
     [switch]$SkipIngestQuery
 )
 
@@ -60,6 +61,10 @@ try {
     }
     if ($exitCode -eq 0 -and -not $SkipIngestQuery) {
         & $python "scripts/verify_real_pdf_ingest_query.py" --settings $Settings --collection "agent-mini-real-validation"
+        $exitCode = $LASTEXITCODE
+    }
+    if ($exitCode -eq 0 -and -not $SkipIngestQuery -and $FixtureSourceDir) {
+        & $python "scripts/verify_fixture_pdf_baseline.py" --settings $Settings --collection "agent-mini-real-validation" --source-dir $FixtureSourceDir
         $exitCode = $LASTEXITCODE
     }
 }

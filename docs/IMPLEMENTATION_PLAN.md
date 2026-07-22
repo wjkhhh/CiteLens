@@ -152,6 +152,8 @@ MVP 验证阶段：
 | 2026-07-14 | 阶段 G | 强化 MCP malformed JSON、method/tool、params/arguments 和内部异常边界；诊断分流到 stderr；完整验证 69 tests/build/2 e2e 通过 | 完成 |
 | 2026-07-14 | 阶段 G | 完成文本可提取 PDF 的 MarkItDown -> PyMuPDF fallback、基础质量报告、metadata/trace 与真实两页 PDF opt-in 冒烟；Python 3.11.7 下安装 `pdf` extra 前后完整验证均为 96 tests 通过，真实冒烟结果为 `parser='pymupdf' pages=2 fallback=True quality=True` | 完成 |
 
+| 2026-07-22 | 阶段 G / P0 | 增加 manifest 写入后 `os._exit` 的 WAL 跨进程恢复回归，并修复 Windows SQLite 连接未关闭导致的临时目录清理锁定 | 完成 |
+| 2026-07-22 | 阶段 G / P1 | 增加显式 opt-in 的真实 PDF 语料质量基线：7 份样本、文件级 golden cases、来源级 hit/MRR、隔离 Qdrant cleanup，以及 DashScope 默认 10 条的 embedding 批处理 | 完成 |
 ## 6. 待确认事项
 
 - 默认 embedding provider 是否需要本地 Ollama fallback。
@@ -161,4 +163,4 @@ MVP 验证阶段：
 
 ## 7. 阶段 G 收尾记录
 
-rebuild-by-source 不承担首次摄取；source_missing 返回后不改变存储。reconcile --repair 是文档级 best-effort，未收敛漂移保留非零退出。本阶段保持 query/MCP 合同和默认离线验证不变；真实 Qdrant、阿里 embedding 与 LLM 的主动漂移、repair、二次检索和 cleanup 已验证通过。阶段 G 指定聚焦测试为 64 passed in 10.59s；Python 3.11.7 下 scripts/verify.ps1 通过 Ruff、144 passed、build 和 2 E2E，exit 0。持久化 WAL 与 forced-process-exit recovery 转入 backlog，项目不商业发布，PyMuPDF 商业许可证不构成当前项目风险。
+rebuild-by-source 不承担首次摄取；source_missing 返回后不改变存储。reconcile --repair 是文档级 best-effort，未收敛漂移保留非零退出。本阶段保持 query/MCP 合同和默认离线验证不变；真实 Qdrant、阿里 embedding 与 LLM 的主动漂移、repair、二次检索和 cleanup 已验证通过。阶段 G 指定聚焦测试为 64 passed in 10.59s；Python 3.11.7 下 scripts/verify.ps1 最新通过 Ruff、152 passed、build 和 2 E2E，exit 0。持久化 WAL 与 forced-process-exit recovery 已完成并有回归覆盖，项目不商业发布，PyMuPDF 商业许可证不构成当前项目风险。

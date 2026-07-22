@@ -40,6 +40,7 @@ def create_embedding(settings: Settings) -> BaseEmbedding:
             base_url=base_url,
             model=model,
             dimension=settings.embedding_dimension,
+            batch_size=settings.embedding_batch_size,
             timeout=settings.embedding_timeout,
         )
     raise ProviderConfigError(f"Unsupported embedding provider: {settings.embedding_provider}")

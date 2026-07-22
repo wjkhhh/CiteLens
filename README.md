@@ -47,7 +47,7 @@ powershell -ExecutionPolicy Bypass -File scripts\verify.ps1
 - `python -m build`
 - e2e 已加入 MCP stdio 子进程测试和阶段 F MVP 端到端闭环测试；完整验证需运行 `scripts/verify.ps1`
 
-阶段 G 指定聚焦测试为 64 passed in 10.59s。Python 3.11.7 下 scripts/verify.ps1 通过：Ruff 通过、144 passed、build 通过、2 E2E passed，exit 0。
+阶段 G 指定聚焦测试为 64 passed in 10.59s。Python 3.11.7 下 scripts/verify.ps1 通过：Ruff 通过、152 passed、build 通过、2 E2E passed，exit 0。
 
 真实 PDF fallback 冒烟验证是显式 opt-in，不进入默认 `scripts/verify.ps1`：
 
@@ -130,7 +130,7 @@ golden JSONL case 示例：
 - AGENT_MINI_DATA_DIR
 - AGENT_MINI_LOG_DIR
 - AGENT_MINI_EMBEDDING_PROVIDER / AGENT_MINI_VECTOR_STORE_PROVIDER / AGENT_MINI_SPARSE_STORE_PROVIDER
-- EMBED_MODEL_TYPE / EMBED_MODEL_NAME / EMBED_BASE_URL / EMBED_API_KEY
+- EMBED_MODEL_TYPE / EMBED_MODEL_NAME / EMBED_BASE_URL / EMBED_API_KEY / EMBED_BATCH_SIZE
 - QDRANT_URL / QDRANT_API_KEY / QDRANT_COLLECTION / QDRANT_VECTOR_SIZE
 - LLM_BASE_URL / LLM_MODEL_ID / LLM_API_KEY
 - AGENT_MINI_ENABLE_LLM_ANSWER=true：显式开启查询/MCP 的可选 LLM answer synthesis
@@ -145,6 +145,16 @@ golden JSONL case 示例：
 该入口只加载所需环境变量，忽略外部 QDRANT_COLLECTION，为本次验证生成独立 collection 和本地临时目录，且不打印密钥、不调用 LLM。它会依次验证真实 embedding、Qdrant 写查删，以及 synthetic 文本的 ingest/query、BM25、retrieval、citations、trace、repair、二次检索和向量清理；测试记录会删除。远端会保留一个空的隔离 collection，需时可在 Qdrant 控制台手动删除。
 
 仅验证 provider 连通性时可追加 -SkipIngestQuery。直接调用 verify_real_services.py 或 verify_real_ingest_query.py --env-file 仍可用于已有独立 collection 的场景，但不会自动隔离外部 .env 中配置的 collection。
+### 真实 PDF 质量基线
+
+可在上述隔离验证中显式传入真实样本目录，运行 7 份 PDF 的摄取、文件级 golden queries、hit/MRR、source coverage 和 no-answer accuracy 基线：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\verify_external_qdrant_embedding.ps1 -EnvFile path\to\external.env -FixtureSourceDir path\to\sample_documents
+```
+
+该基线只在临时本地目录和本次独立 Qdrant collection 中运行；样本目录通过命令行传入，绝对路径不会写入仓库。为避免 RRF 分数尺度影响排序统计，脚本在自身的临时配置中将 `min_score` 设为 `0.0`，默认关闭 LLM answer synthesis；输出是当前检索质量快照，不将指标阈值当作通过/失败条件。DashScope 兼容 embedding 默认每批最多发送 10 条，可用 `EMBED_BATCH_SIZE` 按 provider 限制调整。
+
 ## 文档索引管理
 
 检查 manifest 与本地 vector/BM25 索引是否一致：
@@ -166,7 +176,7 @@ golden JSONL case 示例：
 
 DocumentManager 已完成 rebuild、重复 source-version manifest 检测、best-effort repair 和进程内补偿。rebuild-by-source 只重建已索引 source，不会隐式执行首次摄取；没有 manifest 时返回 not_indexed，source 缺失返回 source_missing，且两种状态均不修改存储。reconcile --repair 会逐个尝试修复，漂移仍存在或任一修复未完成时返回非零；摄取替换失败时补偿精确删除新写入 ID，并恢复旧 vector、BM25、SQLite history 和 manifest 快照，trace 持久化不回滚已提交索引。
 
-query/MCP 合同和默认离线验证保持不变。真实 Qdrant、阿里 embedding 与 LLM 配置下的主动漂移、repair、二次检索和 cleanup 已通过 opt-in 验证。阶段 G 指定聚焦测试为 64 passed in 10.59s；Python 3.11.7 下 scripts/verify.ps1 通过 Ruff、144 passed、build 和 2 E2E，exit 0。持久化 WAL 与 forced-process-exit recovery 仍在 backlog。
+query/MCP 合同和默认离线验证保持不变。真实 Qdrant、阿里 embedding 与 LLM 配置下的主动漂移、repair、二次检索和 cleanup 已通过 opt-in 验证。阶段 G 指定聚焦测试为 64 passed in 10.59s；Python 3.11.7 下 scripts/verify.ps1 最新通过 Ruff、152 passed、build 和 2 E2E，exit 0。持久化 WAL 与 forced-process-exit recovery 已完成并有回归覆盖。
 
 ## 当前限制
 
@@ -177,7 +187,7 @@ query/MCP 合同和默认离线验证保持不变。真实 Qdrant、阿里 embed
 - Rerank provider 尚未接入。
 - DeepSeek LLM provider 已可 smoke 验证；query/MCP 可通过 `AGENT_MINI_ENABLE_LLM_ANSWER=true` 显式开启自然语言答案合成，默认仍只返回检索结果和 citations。
 - 真实 ingest/query 验证已提供 opt-in 脚本，但仍不进入默认 `scripts/verify.ps1`，以免外部网络或服务状态影响本地回归。
-- DocumentManager 当前已提供库级能力和独立 CLI；MCP 管理工具尚未实现。rebuild/repair 与进程内补偿已完成，但持久化 WAL 和 forced-process-exit recovery 仍在 backlog。
+- DocumentManager 当前已提供库级能力和独立 CLI；MCP 管理工具尚未实现。rebuild/repair 与进程内补偿已完成，但持久化 WAL 和 forced-process-exit recovery 已完成并有回归覆盖。
 - 文本可提取 PDF 已支持 MarkItDown -> PyMuPDF fallback；OCR、复杂表格和高级版面质量仍未实现。
 
 ## 文档入口

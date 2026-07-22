@@ -22,8 +22,11 @@ class LightweightEvaluator(BaseEvaluator):
         expected_answerable: bool | None = None,
         answered: bool | None = None,
     ) -> dict[str, Any]:
-        expected = expected_chunk_ids or []
-        rank = _first_matching_rank(results, expected)
+        rank = _first_matching_rank(
+            results,
+            expected_chunk_ids or [],
+            expected_sources or [],
+        )
         hit = 1.0 if rank is not None else 0.0
         mrr = 1.0 / rank if rank is not None else 0.0
 
@@ -49,12 +52,16 @@ class LightweightEvaluator(BaseEvaluator):
 def _first_matching_rank(
     results: list[RetrievalResult],
     expected_chunk_ids: list[str],
+    expected_sources: list[str],
 ) -> int | None:
     expected = set(expected_chunk_ids)
-    if not expected:
+    expected_source_set = set(expected_sources)
+    if not expected and not expected_source_set:
         return None
 
     for index, result in enumerate(results, start=1):
         if result.chunk_id in expected:
+            return index
+        if not expected and str(result.metadata.get("source", "")) in expected_source_set:
             return index
     return None

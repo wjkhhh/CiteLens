@@ -1,0 +1,89 @@
+# 功能：验证真实 PDF 样本质量基线脚本的样本映射、隔离摄取、指标汇总和清理行为。
+from __future__ import annotations
+
+import importlib.util
+import sys
+from pathlib import Path
+
+from agent_mini.config import Settings
+from agent_mini.ingestion.storage.bm25 import BM25Indexer
+from agent_mini.libs.embedding.hash import HashEmbedding
+from agent_mini.libs.vector_store.chroma import ChromaStore
+
+SCRIPT_PATH = Path(__file__).resolve().parents[1] / "scripts" / "verify_fixture_pdf_baseline.py"
+
+
+def _load_script_module():
+    spec = importlib.util.spec_from_file_location("verify_fixture_pdf_baseline", SCRIPT_PATH)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _write_fixture_pdfs(root: Path, filenames: tuple[str, ...]) -> None:
+    root.mkdir(parents=True, exist_ok=True)
+    for filename in filenames:
+        (root / filename).write_bytes(f"%PDF-1.4 fixture {filename}".encode())
+
+
+def test_build_fixture_cases_resolves_runtime_source_paths(tmp_path):
+    module = _load_script_module()
+    source_dir = tmp_path / "sample_documents"
+    _write_fixture_pdfs(source_dir, module.FIXTURE_FILENAMES)
+
+    cases = module.build_fixture_cases(source_dir, collection="fixture-baseline")
+
+    assert len(cases) == len(module.FIXTURE_CASE_SPECS)
+    assert all(case.collection == "fixture-baseline" for case in cases)
+    assert all(case.expected_chunk_ids == [] for case in cases)
+    assert {Path(case.expected_sources[0]).name for case in cases if case.expected_sources} == set(
+        module.FIXTURE_FILENAMES
+    )
+    assert any(not case.expected_answerable for case in cases)
+
+
+def test_verify_fixture_pdf_baseline_uses_isolated_components_and_cleans_vectors(
+    tmp_path, monkeypatch
+):
+    module = _load_script_module()
+    source_dir = tmp_path / "sample_documents"
+    _write_fixture_pdfs(source_dir, module.FIXTURE_FILENAMES)
+    vector_store = ChromaStore(tmp_path / "chroma")
+    bm25 = BM25Indexer(tmp_path / "bm25")
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        log_dir=tmp_path / "logs",
+        embedding_provider="dashscope",
+        embedding_dimension=8,
+        vector_store_provider="qdrant",
+        qdrant_url="http://localhost:6333",
+        qdrant_collection="agent-mini-fixture-test",
+        qdrant_vector_size=8,
+        no_answer_min_score=0.0,
+    )
+
+    monkeypatch.setattr(module, "create_embedding", lambda _: HashEmbedding(dimension=8))
+    monkeypatch.setattr(module, "create_vector_store", lambda _: vector_store)
+    monkeypatch.setattr(module, "create_bm25", lambda _: bm25)
+    original_loader = module.PdfLoader
+    monkeypatch.setattr(
+        module,
+        "PdfLoader",
+        lambda: original_loader(converter=lambda path: f"fixture document {path.stem}"),
+    )
+
+    result = module.verify_fixture_pdf_baseline(
+        settings,
+        source_dir=source_dir,
+        collection="fixture-baseline",
+        top_k=3,
+    )
+
+    assert result.document_count == len(module.FIXTURE_FILENAMES)
+    assert result.chunk_count >= result.document_count
+    assert result.metrics["case_count"] == len(module.FIXTURE_CASE_SPECS)
+    assert result.cleanup_deleted == result.chunk_count
+    assert vector_store.query([0.0] * 8, top_k=20, filters={"collection": "fixture-baseline"}) == []

@@ -66,3 +66,28 @@ def test_openai_compatible_llm_posts_chat_completion_and_returns_text():
         {"role": "system", "content": "You are concise."},
         {"role": "user", "content": "ping"},
     ]
+
+
+def test_openai_compatible_embedding_batches_requests_and_preserves_order():
+    http = FakeJsonHttpClient(
+        [
+            {"data": [{"embedding": [0.1]}, {"embedding": [0.2]}]},
+            {"data": [{"embedding": [0.3]}]},
+        ]
+    )
+    embedding = OpenAICompatibleEmbedding(
+        api_key="secret",
+        base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+        model="text-embedding-v3",
+        dimension=1,
+        batch_size=2,
+        http=http,
+    )
+
+    vectors = embedding.embed_texts(["alpha", "beta", "gamma"])
+
+    assert vectors == [[0.1], [0.2], [0.3]]
+    assert [request["payload"]["input"] for request in http.requests] == [
+        ["alpha", "beta"],
+        ["gamma"],
+    ]

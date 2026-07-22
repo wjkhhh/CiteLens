@@ -7,7 +7,7 @@
 - 当前阶段：阶段 G：M1 稳定性强化已完成，包括真实 provider、可选 LLM answer synthesis、PDF fallback 和存储一致性 repair/compensation。
 - 最近完成：阶段 G 已完成 rebuild、重复 source-version manifest 检测、best-effort repair 和进程内补偿；既有 query/MCP 合同及默认离线验证不变。
 - 最新验证命令：`powershell -ExecutionPolicy Bypass -File scripts/verify.ps1`。
-- 最新验证结果：阶段 G 指定聚焦测试为 64 passed in 10.59s。Python 3.11.7 下 scripts/verify.ps1 通过：Ruff 通过、144 passed、build 通过、2 E2E 通过，exit 0。
+- 最新验证结果：阶段 G 指定聚焦测试为 64 passed in 10.59s。Python 3.11.7 下 scripts/verify.ps1 通过：Ruff 通过、152 passed、build 通过、2 E2E 通过，exit 0。
 - 当前验证注意：请确保使用项目 `.venv`（Python 3.11.7）运行验证。
 
 ## 2. 总体验收
@@ -124,7 +124,7 @@
 - 默认 PDF 解析使用可选的 MarkItDown-first / PyMuPDF fallback chain；复杂 PDF、表格、扫描件和 OCR 仍未实现。
 - DeepSeek/OpenAI-compatible LLM adapter 已接入并可 smoke 验证；query/MCP 的 LLM 生成回答必须显式开启，默认关闭。
 - MCP Server 当前为最小 JSON-RPC/Stdio 实现，尚未接入官方 MCP SDK。
-- DocumentManager 当前已提供库级能力和本地 CLI；尚未提供 MCP 管理入口。跨存储失败使用进程内 best-effort 补偿；持久化 WAL 与 forced-process-exit recovery 仍在 backlog。
+- DocumentManager 当前已提供库级能力和本地 CLI；尚未提供 MCP 管理入口。跨存储失败使用进程内 best-effort 补偿；持久化 WAL 与 forced-process-exit recovery 已完成并有回归覆盖。
 
 ## 12. 自动化验证
 
@@ -154,5 +154,5 @@ powershell -ExecutionPolicy Bypass -File scripts/verify.ps1
 - [x] rebuild-by-source 不会隐式首次摄取；not_indexed 和 source_missing 均为零存储变更。
 - [x] reconcile --repair 是 best-effort；漂移仍存在或修复未完成时以非零退出。
 - [x] query/MCP 合同和默认离线验证保持不变；真实 Qdrant、阿里 embedding 与 LLM 的主动漂移、repair、二次检索和 cleanup 已通过 opt-in 验证。
-- [x] 阶段 G 指定聚焦测试为 64 passed in 10.59s；Python 3.11.7 下 scripts/verify.ps1 通过 Ruff、144 passed、build、2 E2E，exit 0。
+- [x] 阶段 G 指定聚焦测试为 64 passed in 10.59s；Python 3.11.7 下 scripts/verify.ps1 通过 Ruff、152 passed、build、2 E2E，exit 0。
 - [x] 项目不进行商业发布，PyMuPDF 的商业许可证不是当前项目风险。

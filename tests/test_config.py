@@ -91,6 +91,7 @@ class SettingsTests(unittest.TestCase):
                 "EMBED_MODEL_NAME": "text-embedding-v3",
                 "EMBED_BASE_URL": "https://dashscope.aliyuncs.com/compatible-mode/v1",
                 "EMBED_API_KEY": "embed-secret",
+                "EMBED_BATCH_SIZE": "7",
                 "QDRANT_URL": "http://localhost:6333",
                 "QDRANT_COLLECTION": "external_vectors",
                 "QDRANT_VECTOR_SIZE": "1024",
@@ -108,6 +109,7 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(settings.embedding_provider, "dashscope")
         self.assertEqual(settings.embedding_model, "text-embedding-v3")
         self.assertEqual(settings.embedding_dimension, 1024)
+        self.assertEqual(settings.embedding_batch_size, 7)
         self.assertEqual(settings.vector_store_provider, "qdrant")
         self.assertEqual(settings.qdrant_collection, "external_vectors")
         self.assertEqual(settings.llm_provider, "deepseek")

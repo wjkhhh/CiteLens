@@ -1,4 +1,4 @@
-# 功能：接入 OpenAI-compatible Embedding API，支持 DashScope 等真实向量服务。
+# 功能：接入 OpenAI-compatible Embedding API，并按可配置批次请求 DashScope 等真实向量服务。
 from __future__ import annotations
 
 from typing import Any
@@ -17,6 +17,7 @@ class OpenAICompatibleEmbedding(BaseEmbedding):
         base_url: str,
         model: str,
         dimension: int | None = None,
+        batch_size: int = 10,
         timeout: int = 30,
         http: Any | None = None,
     ) -> None:
@@ -26,24 +27,37 @@ class OpenAICompatibleEmbedding(BaseEmbedding):
             raise ValueError("Embedding base_url is required.")
         if not model:
             raise ValueError("Embedding model is required.")
+        if batch_size <= 0:
+            raise ValueError("Embedding batch_size must be positive.")
         self.api_key = api_key
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.model_name = f"openai-compatible:{model}"
         self.dimension = dimension
+        self.batch_size = batch_size
         self.timeout = timeout
         self.http = http or JsonHttpClient()
 
     def embed_texts(self, texts: list[str]) -> list[list[float]]:
         if not texts:
             return []
-        response = self.http.request_json(
-            "POST",
-            f"{self.base_url}/embeddings",
-            headers={"Authorization": f"Bearer {self.api_key}"},
-            payload={"model": self.model, "input": texts},
-            timeout=self.timeout,
-        )
+
+        vectors: list[list[float]] = []
+        for start in range(0, len(texts), self.batch_size):
+            batch = texts[start : start + self.batch_size]
+            response = self.http.request_json(
+                "POST",
+                f"{self.base_url}/embeddings",
+                headers={"Authorization": f"Bearer {self.api_key}"},
+                payload={"model": self.model, "input": batch},
+                timeout=self.timeout,
+            )
+            vectors.extend(self._vectors_from_response(response, expected_count=len(batch)))
+        return vectors
+
+    def _vectors_from_response(
+        self, response: dict[str, Any], *, expected_count: int
+    ) -> list[list[float]]:
         data = response.get("data")
         if not isinstance(data, list):
             raise ValueError("Embedding response must include a data list.")
@@ -58,8 +72,8 @@ class OpenAICompatibleEmbedding(BaseEmbedding):
                     f"Embedding dimension mismatch: expected {self.dimension}, got {len(vector)}."
                 )
             vectors.append(vector)
-        if len(vectors) != len(texts):
+        if len(vectors) != expected_count:
             raise ValueError(
-                f"Embedding count mismatch: expected {len(texts)}, got {len(vectors)}."
+                f"Embedding count mismatch: expected {expected_count}, got {len(vectors)}."
             )
         return vectors

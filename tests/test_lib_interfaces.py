@@ -44,6 +44,36 @@ class LibInterfaceTests(unittest.TestCase):
         self.assertEqual(metrics["mrr"], 0.5)
         self.assertEqual(metrics["no_answer_correct"], 1.0)
 
+    def test_lightweight_evaluator_uses_sources_when_chunk_ids_are_not_stable(self) -> None:
+        from agent_mini.core.types import RetrievalResult
+        from agent_mini.libs.evaluator import LightweightEvaluator
+
+        results = [
+            RetrievalResult(
+                chunk_id="unrelated",
+                text="",
+                metadata={"source": "other.pdf"},
+                fusion_score=0.8,
+            ),
+            RetrievalResult(
+                chunk_id="runtime-generated-id",
+                text="",
+                metadata={"source": "expected.pdf"},
+                fusion_score=0.7,
+            ),
+        ]
+
+        metrics = LightweightEvaluator().evaluate(
+            query="question",
+            results=results,
+            expected_sources=["expected.pdf"],
+        )
+
+        self.assertEqual(metrics["hit"], 1.0)
+        self.assertEqual(metrics["rank"], 2)
+        self.assertEqual(metrics["mrr"], 0.5)
+        self.assertEqual(metrics["source_coverage"], 1.0)
+
     def test_abstract_interfaces_define_expected_methods(self) -> None:
         from agent_mini.libs.embedding import BaseEmbedding
         from agent_mini.libs.llm import BaseLLM

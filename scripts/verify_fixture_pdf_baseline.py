@@ -1,0 +1,213 @@
+# 功能：使用指定真实 PDF 样本和真实 provider 建立可复现的文件级检索质量基线。
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import json
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+from agent_mini.config import Settings
+from agent_mini.evaluation import GoldenCase, evaluate_golden
+from agent_mini.ingestion.file_integrity import SQLiteFileIntegrityStore
+from agent_mini.ingestion.loaders.pdf import PdfLoader
+from agent_mini.ingestion.manifest import JsonIndexManifestStore
+from agent_mini.ingestion.pipeline import IngestionPipeline
+from agent_mini.ingestion.temp_cleanup import temporary_directory_with_retry
+from agent_mini.ingestion.trace import JsonlTraceLogger
+from agent_mini.libs.splitter.recursive import RecursiveSplitter
+from agent_mini.providers import create_bm25, create_embedding, create_vector_store
+from agent_mini.retrieval.pipeline import RetrievalPipeline
+
+_REAL_EMBEDDING_PROVIDERS = {"dashscope", "openai_compatible", "openai-compatible"}
+
+FIXTURE_CASE_SPECS: tuple[tuple[str | None, str, bool], ...] = (
+    ("simple.pdf", "What format should the simple sample document be parsed into?", True),
+    ("with_images.pdf", "What does the document with images contain?", True),
+    ("project_overview.pdf", "How many core stages are described in the project overview?", True),
+    (
+        "chinese_technical_doc.pdf",
+        "What is the core attention formula described in the guide?",
+        True,
+    ),
+    (
+        "chinese_long_doc.pdf",
+        "Which technique avoids recomputing Key and Value during generation?",
+        True,
+    ),
+    (
+        "chinese_table_chart_doc.pdf",
+        "Which retrieval strategy has the best Precision@5 in the comparison table?",
+        True,
+    ),
+    (
+        "complex_technical_doc.pdf",
+        "Why is modular architecture important for the RAG system?",
+        True,
+    ),
+    (None, "Which city hosted the fictional 2030 agent-mini conference?", False),
+)
+FIXTURE_FILENAMES = tuple(filename for filename, _, _ in FIXTURE_CASE_SPECS if filename is not None)
+
+
+@dataclass(frozen=True)
+class FixturePdfBaselineResult:
+    document_count: int
+    chunk_count: int
+    metrics: dict[str, Any]
+    cleanup_deleted: int
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Run a real-provider retrieval baseline against fixture PDF documents."
+    )
+    parser.add_argument(
+        "--source-dir", required=True, help="Directory containing the fixture PDFs."
+    )
+    parser.add_argument("--settings", default=None, help="Optional settings YAML path.")
+    parser.add_argument("--collection", default=None, help="Temporary logical collection.")
+    parser.add_argument(
+        "--top-k", type=int, default=3, help="Number of chunks to retrieve per case."
+    )
+    return parser
+
+
+def build_fixture_cases(source_dir: str | Path, *, collection: str) -> list[GoldenCase]:
+    root = Path(source_dir).resolve()
+    sources = {filename: root / filename for filename in FIXTURE_FILENAMES}
+    missing = [path.name for path in sources.values() if not path.is_file()]
+    if missing:
+        raise FileNotFoundError(f"Fixture PDF files are missing: {', '.join(sorted(missing))}")
+
+    cases: list[GoldenCase] = []
+    for filename, query, expected_answerable in FIXTURE_CASE_SPECS:
+        expected_sources = [] if filename is None else [str(sources[filename])]
+        cases.append(
+            GoldenCase(
+                query=query,
+                expected_chunk_ids=[],
+                expected_sources=expected_sources,
+                expected_answerable=expected_answerable,
+                collection=collection,
+            )
+        )
+    return cases
+
+
+def verify_fixture_pdf_baseline(
+    settings: Settings,
+    *,
+    source_dir: str | Path,
+    collection: str | None = None,
+    top_k: int = 3,
+) -> FixturePdfBaselineResult:
+    if top_k < 1:
+        raise ValueError("top_k must be positive.")
+
+    source_root = Path(source_dir).resolve()
+    collection_name = collection or f"agent-mini-fixture-baseline-{uuid4().hex[:10]}"
+    cases = build_fixture_cases(source_root, collection=collection_name)
+    source_paths = [source_root / filename for filename in FIXTURE_FILENAMES]
+
+    with temporary_directory_with_retry(prefix="agent-mini-fixture-baseline-") as root_path:
+        local_settings = replace(
+            settings,
+            data_dir=root_path / "data",
+            log_dir=root_path / "logs",
+            llm_answer_enabled=False,
+            no_answer_min_score=0.0,
+        )
+        local_settings.data_dir.mkdir(parents=True, exist_ok=True)
+        local_settings.log_dir.mkdir(parents=True, exist_ok=True)
+        vector_store = create_vector_store(local_settings)
+        if hasattr(vector_store, "ensure_collection"):
+            vector_store.ensure_collection()
+        bm25 = create_bm25(local_settings)
+        pipeline = IngestionPipeline(
+            loader=PdfLoader(),
+            splitter=RecursiveSplitter(),
+            embedding=create_embedding(local_settings),
+            vector_store=vector_store,
+            bm25=bm25,
+            integrity_store=SQLiteFileIntegrityStore(
+                local_settings.data_dir / "ingestion_history.sqlite3"
+            ),
+            manifest_store=JsonIndexManifestStore(
+                local_settings.data_dir / "db" / "manifests" / "index.json"
+            ),
+            trace_logger=JsonlTraceLogger(local_settings.log_dir / "ingestion_trace.jsonl"),
+        )
+        retrieval = RetrievalPipeline(
+            embedding=create_embedding(local_settings),
+            vector_store=vector_store,
+            bm25=bm25,
+            min_score=local_settings.no_answer_min_score,
+            min_sources=local_settings.no_answer_min_sources,
+            citation_required=local_settings.citation_required,
+        )
+        ingestion_results = []
+        cleanup_deleted = 0
+        try:
+            for source_path in source_paths:
+                ingestion_results.append(pipeline.run(source_path, collection=collection_name))
+            metrics = evaluate_golden(pipeline=retrieval, cases=cases, top_k=top_k)
+        finally:
+            for source_path in source_paths:
+                cleanup_deleted += vector_store.delete_by_metadata(
+                    {"collection": collection_name, "source": str(source_path)}
+                )
+
+        chunk_count = sum(result.vector_count for result in ingestion_results)
+        if cleanup_deleted < chunk_count:
+            raise RuntimeError("Fixture baseline cleanup removed fewer vectors than were written.")
+        return FixturePdfBaselineResult(
+            document_count=len(ingestion_results),
+            chunk_count=chunk_count,
+            metrics=metrics,
+            cleanup_deleted=cleanup_deleted,
+        )
+
+
+def _skip_reason(settings: Settings) -> str | None:
+    if settings.embedding_provider.lower() not in _REAL_EMBEDDING_PROVIDERS:
+        return f"embedding provider is {settings.embedding_provider!r}"
+    if settings.vector_store_provider.lower() != "qdrant":
+        return f"vector store provider is {settings.vector_store_provider!r}"
+    return None
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    if importlib.util.find_spec("pymupdf") is None:
+        print("SKIP: Fixture PDF baseline requires pymupdf; install agent-mini[pdf].")
+        return 0
+    settings = Settings.load(args.settings)
+    skip_reason = _skip_reason(settings)
+    if skip_reason is not None:
+        print(f"SKIP: Fixture PDF baseline - {skip_reason}")
+        return 0
+    try:
+        result = verify_fixture_pdf_baseline(
+            settings,
+            source_dir=args.source_dir,
+            collection=args.collection,
+            top_k=args.top_k,
+        )
+    except Exception as exc:
+        print(f"FAIL: Fixture PDF baseline - {type(exc).__name__}: {exc}")
+        return 1
+
+    print(
+        "PASS: Fixture PDF baseline - "
+        f"documents={result.document_count} chunks={result.chunk_count} "
+        f"cases={result.metrics['case_count']} cleanup_deleted={result.cleanup_deleted}"
+    )
+    print(json.dumps(result.metrics["averages"], ensure_ascii=False, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

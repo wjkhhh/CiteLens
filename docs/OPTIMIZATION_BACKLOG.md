@@ -13,10 +13,10 @@
 
 ## 2. 持久化崩溃恢复
 
-- 当前状态：已完成 append-only JSONL WAL、启动时自动恢复与管理 CLI recover。WAL 在跨存储写入前持久化快照、新 chunk ID 与 manifest ID；未提交事务会精确删除新数据并恢复旧 snapshot。
-- 验证：单元测试覆盖 WAL 快照与恢复；默认 verify.ps1 通过 146 tests、build 和 2 E2E。
-- 剩余风险：Windows 上短生命周期 SQLite 临时目录可能因文件锁保留残留目录；不影响 WAL 或向量清理，后续可加入延迟重试清理。
-
+- 当前状态：已完成 append-only JSONL WAL、启动时自动恢复、管理 CLI recover，以及跨存储写入前的 snapshot、新 chunk ID 和 manifest ID 持久化。
+- 验证：单元测试覆盖 WAL 快照和模拟恢复；另有子进程在 manifest 写入后执行 `os._exit(86)` 的回归测试，验证下一进程可清理 vector、BM25、SQLite history 与 manifest，并终结 WAL 事务。
+- 已解决：Windows SQLite 连接现已显式关闭，真实 PDF 验证后的临时目录清理不再受 `history.sqlite3` 文件锁影响。
+- 剩余风险：该机制已覆盖受控进程中断；机器掉电、磁盘损坏、远端 Qdrant 不可用或恢复过程中再次失败仍可能需要人工执行 `manage_documents.py recover` 或 reconcile。
 ## 3. Image Caption 检索策略
 
 - 建议内容：不要默认把图片 caption 混入正文；先独立保存为 `image_captions` 或 metadata，再通过配置决定是否拼接到检索文本，后续可做加权检索或图片专用召回。

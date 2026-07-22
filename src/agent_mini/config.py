@@ -27,6 +27,7 @@ class Settings:
     embedding_model: str = "hash-embedding-v1"
     embedding_base_url: str = ""
     embedding_api_key: str = ""
+    embedding_batch_size: int = 10
     embedding_timeout: int = 30
     vector_store_provider: str = "local_chroma"
     sparse_store_provider: str = "bm25"
@@ -95,6 +96,9 @@ class Settings:
             embedding_model=str(_env("EMBED_MODEL_NAME", _get(raw, "embedding.model", ""))),
             embedding_base_url=str(_env("EMBED_BASE_URL", _get(raw, "embedding.base_url", ""))),
             embedding_api_key=str(_env("EMBED_API_KEY", _get(raw, "embedding.api_key", ""))),
+            embedding_batch_size=int(
+                _env("EMBED_BATCH_SIZE", _get(raw, "embedding.batch_size", 10))
+            ),
             embedding_timeout=int(_env("EMBED_TIMEOUT", _get(raw, "embedding.timeout", 30))),
             vector_store_provider=vector_store_provider,
             sparse_store_provider=str(
