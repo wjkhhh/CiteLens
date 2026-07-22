@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import hashlib
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -46,7 +48,7 @@ class SQLiteFileIntegrityStore:
         return record is not None and record.status == "success"
 
     def get_record(self, file_hash: str) -> IngestionRecord | None:
-        with self._connect() as connection:
+        with self._connection() as connection:
             row = connection.execute(
                 """
                 SELECT file_hash, file_path, file_size, status, processed_at, error_msg, chunk_count
@@ -91,7 +93,7 @@ class SQLiteFileIntegrityStore:
         return self._upsert(path, status="failed", file_hash=file_hash, error_msg=error_msg)
 
     def restore_record(self, record: IngestionRecord) -> IngestionRecord:
-        with self._connect() as connection:
+        with self._connection() as connection:
             connection.execute(
                 """
                 INSERT INTO ingestion_history (
@@ -124,7 +126,7 @@ class SQLiteFileIntegrityStore:
         return restored
 
     def remove_record(self, file_hash: str) -> bool:
-        with self._connect() as connection:
+        with self._connection() as connection:
             cursor = connection.execute(
                 "DELETE FROM ingestion_history WHERE file_hash = ?",
                 (file_hash,),
@@ -133,7 +135,7 @@ class SQLiteFileIntegrityStore:
         return cursor.rowcount > 0
 
     def _initialize(self) -> None:
-        with self._connect() as connection:
+        with self._connection() as connection:
             connection.execute("PRAGMA journal_mode=WAL")
             connection.execute(
                 """
@@ -159,10 +161,14 @@ class SQLiteFileIntegrityStore:
             )
             connection.commit()
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def _connection(self) -> Iterator[sqlite3.Connection]:
         connection = sqlite3.connect(self.db_path)
         connection.row_factory = sqlite3.Row
-        return connection
+        try:
+            yield connection
+        finally:
+            connection.close()
 
     def _upsert(
         self,
@@ -183,7 +189,7 @@ class SQLiteFileIntegrityStore:
         if status == "success":
             error_msg = None
 
-        with self._connect() as connection:
+        with self._connection() as connection:
             connection.execute(
                 """
                 INSERT INTO ingestion_history (

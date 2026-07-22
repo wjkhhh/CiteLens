@@ -4,7 +4,6 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import os
-import tempfile
 from dataclasses import dataclass, replace
 from pathlib import Path
 from uuid import uuid4
@@ -14,6 +13,7 @@ from agent_mini.ingestion.file_integrity import SQLiteFileIntegrityStore
 from agent_mini.ingestion.loaders.pdf import PdfLoader
 from agent_mini.ingestion.manifest import JsonIndexManifestStore
 from agent_mini.ingestion.pipeline import IngestionPipeline
+from agent_mini.ingestion.temp_cleanup import temporary_directory_with_retry
 from agent_mini.ingestion.trace import JsonlTraceLogger
 from agent_mini.libs.splitter.recursive import RecursiveSplitter
 from agent_mini.providers import create_bm25, create_embedding, create_vector_store
@@ -49,10 +49,7 @@ def verify_real_pdf_ingest_query(
     import pymupdf
 
     collection_name = collection or f"agent-mini-real-pdf-{uuid4().hex[:10]}"
-    with tempfile.TemporaryDirectory(
-        prefix="agent-mini-real-pdf-", ignore_cleanup_errors=True
-    ) as root:
-        root_path = Path(root)
+    with temporary_directory_with_retry(prefix="agent-mini-real-pdf-") as root_path:
         pdf_path = root_path / "real-provider-validation.pdf"
         with pymupdf.open() as document:
             for text in (_PDF_TEXT, "Second page preserves PDF page metadata."):
