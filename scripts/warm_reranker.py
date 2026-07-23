@@ -37,6 +37,9 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:
         print(f"FAIL: Reranker warm-up - {type(exc).__name__}: {exc}")
         return 1
+    if state != "ready":
+        print(f"FAIL: Reranker warm-up - state={state}")
+        return 1
 
     elapsed_ms = (time.perf_counter() - started) * 1000
     print(

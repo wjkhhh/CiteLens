@@ -75,6 +75,21 @@ def test_warm_reranker_returns_one_when_model_loading_fails(monkeypatch, capsys)
     assert "RuntimeError: model unavailable" in capsys.readouterr().out
 
 
+def test_warm_reranker_returns_one_when_warmup_finishes_failed(monkeypatch, capsys):
+    module = _load_script_module()
+    reranker = FakeCrossEncoderReranker(state="failed")
+    monkeypatch.setattr(
+        module.Settings,
+        "load",
+        lambda _: Settings(reranker_provider="cross_encoder"),
+    )
+    monkeypatch.setattr(module, "create_reranker", lambda _: reranker)
+    monkeypatch.setattr(module, "CrossEncoderReranker", FakeCrossEncoderReranker)
+
+    assert module.main([]) == 1
+    assert "state=failed" in capsys.readouterr().out
+
+
 def test_warm_reranker_has_no_retrieval_service_dependencies():
     source = SCRIPT_PATH.read_text(encoding="utf-8")
 
