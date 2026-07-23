@@ -1,9 +1,13 @@
 # 功能：验证阶段 D/G 检索管线的 dense、sparse、RRF、citation、no-answer 和 LLM 合成行为。
 from __future__ import annotations
 
+import json
+
 from agent_mini.core.types import ChunkRecord, RetrievalResult
 from agent_mini.ingestion.storage.bm25 import BM25Indexer
+from agent_mini.ingestion.trace import JsonlTraceLogger
 from agent_mini.libs.embedding.hash import HashEmbedding
+from agent_mini.libs.reranker import RerankerWarmingUpError
 from agent_mini.libs.vector_store.chroma import ChromaStore
 from agent_mini.retrieval.pipeline import RetrievalPipeline
 
@@ -240,6 +244,13 @@ class FailingReranker:
         raise RuntimeError("provider unavailable")
 
 
+class WarmingReranker:
+    warmup_state = "warming"
+
+    def rerank(self, query, candidates, trace=None):
+        raise RerankerWarmingUpError("warming")
+
+
 def test_retrieval_pipeline_reranks_before_final_top_k(tmp_path):
     pipeline = _pipeline_with_fixed_candidates(tmp_path, dense_score=0.8, candidate_multiplier=2)
     pipeline.reranker = ReverseReranker()
@@ -273,6 +284,22 @@ def test_retrieval_pipeline_falls_back_to_fusion_when_reranker_fails(tmp_path):
     response = pipeline.query("question", top_k=1, collection="manuals")
 
     assert [item.chunk_id for item in response.results] == ["candidate"]
+
+
+def test_retrieval_pipeline_falls_back_while_warming_without_opening_circuit(tmp_path):
+    trace_path = tmp_path / "query_trace.jsonl"
+    pipeline = _pipeline_with_fixed_candidates(tmp_path, dense_score=0.8)
+    pipeline.reranker = WarmingReranker()
+    pipeline.trace_logger = JsonlTraceLogger(trace_path)
+    pipeline.rerank_failure_threshold = 1
+
+    response = pipeline.query("question", top_k=1, collection="manuals")
+
+    assert [item.chunk_id for item in response.results] == ["candidate"]
+    assert pipeline._rerank_failure_count == 0
+    rerank_stage = json.loads(trace_path.read_text(encoding="utf-8"))["stages"][-2]
+    assert rerank_stage["details"]["reason"] == "warming_up"
+    assert rerank_stage["details"]["warmup_state"] == "warming"
 
 
 class CountingFailingReranker:

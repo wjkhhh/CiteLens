@@ -11,7 +11,11 @@ from agent_mini.ingestion.storage.bm25 import BM25Indexer
 from agent_mini.ingestion.trace import JsonlTraceLogger
 from agent_mini.libs.embedding.base import BaseEmbedding
 from agent_mini.libs.llm.base import BaseLLM
-from agent_mini.libs.reranker import BaseReranker, NoneReranker
+from agent_mini.libs.reranker import (
+    BaseReranker,
+    NoneReranker,
+    RerankerWarmingUpError,
+)
 from agent_mini.libs.vector_store.base import BaseVectorStore
 from agent_mini.retrieval.fusion import reciprocal_rank_fusion
 from agent_mini.retrieval.retrievers import DenseRetriever, SparseRetriever
@@ -239,20 +243,39 @@ class RetrievalPipeline:
             self._rerank_failure_count = 0
             self._rerank_circuit_open_until = 0.0
             ordered_results = reranked + candidates[rerank_count:]
+            details: dict[str, object] = {
+                "input_count": rerank_count,
+                "rerank_top_m": self.rerank_top_m,
+                "timeout_seconds": self.rerank_timeout_seconds,
+                "soft_timeout_exceeded": elapsed_ms > self.rerank_timeout_seconds * 1000,
+                "fallback": False,
+                "rankings": _rerank_rankings(rerank_candidates, reranked),
+            }
+            if hasattr(self.reranker, "warmup_state"):
+                details["warmup_state"] = self.reranker.warmup_state
             trace.record_stage(
                 "rerank",
                 method=self.reranker.__class__.__name__,
                 elapsed_ms=elapsed_ms,
+                details=details,
+            )
+            return ordered_results[:top_k]
+        except RerankerWarmingUpError:
+            trace.record_stage(
+                "rerank",
+                method=self.reranker.__class__.__name__,
+                elapsed_ms=(time.perf_counter() - started) * 1000,
                 details={
                     "input_count": rerank_count,
                     "rerank_top_m": self.rerank_top_m,
                     "timeout_seconds": self.rerank_timeout_seconds,
-                    "soft_timeout_exceeded": elapsed_ms > self.rerank_timeout_seconds * 1000,
-                    "fallback": False,
-                    "rankings": _rerank_rankings(rerank_candidates, reranked),
+                    "fallback": True,
+                    "fallback_method": "fusion",
+                    "reason": "warming_up",
+                    "warmup_state": getattr(self.reranker, "warmup_state", "warming"),
                 },
             )
-            return ordered_results[:top_k]
+            return candidates[:top_k]
         except Exception as exc:
             elapsed_ms = (time.perf_counter() - started) * 1000
             self._rerank_failure_count += 1
