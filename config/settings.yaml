@@ -17,6 +17,11 @@ retrieval:
 
 reranker:
   top_m: 8
+  timeout_seconds: 20
+  failure_threshold: 2
+  cooldown_seconds: 60
+  model: cross-encoder/mmarco-mMiniLMv2-L12-H384-v1
+  max_length: 512
 
 no_answer:
   min_score: 0.2

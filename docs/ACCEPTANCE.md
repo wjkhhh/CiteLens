@@ -73,7 +73,7 @@
 - [x] Qdrant、DashScope/OpenAI-compatible embedding、DeepSeek/OpenAI-compatible LLM adapter 已实现；真实服务连通性通过 `scripts/verify_real_services.py` 单独验收。
 - [x] DashScope/OpenAI-compatible embedding + Qdrant 的 ingest/query/citations/trace/cleanup 链路已沉淀为 `scripts/verify_real_ingest_query.py` opt-in 验证；不进入默认 `scripts/verify.ps1`。
 - [x] 查询管线支持默认关闭的可选 LLM answer synthesis；开启后仅在 no-answer 未触发时基于检索 chunks 生成 `answer`。
-- [ ] 真实 Chroma、Ollama、FAISS、Ragas/DeepEval 和 Cross-Encoder provider 尚未实现，进入后续阶段后另行验收。
+- [ ] 真实 Chroma、Ollama、FAISS、Ragas/DeepEval 尚未实现，进入后续阶段后另行验收。Cross-Encoder provider 已实现，真实模型效果与延迟基线待 opt-in 验收。
 
 ## 8. 阶段 E 验收：MCP Server 层与 Tools
 
@@ -116,13 +116,17 @@
 - [x] MCP 内部异常返回稳定 `-32603`，异常细节仅写 stderr，stdout 保持逐行合法 JSON-RPC。
 - [x] MCP 子进程测试同时覆盖成功调用与 `-32700`、`-32601`、`-32602` 错误路径。
 
-## 10.1 阶段 H 验收：LLM Top-M 精排
+## 10.1 阶段 H 验收：精排治理与 Provider
 
 - [x] 默认 `NoneReranker` 保持原 RRF 排序且不调用真实 LLM。
 - [x] LLM provider 仅对融合候选 Top-M 精排，并在最终 Top-K 截断前生效。
 - [x] 模型返回的 `ranked_chunk_ids` 必须完整、无重复且与候选集合一致。
 - [x] 重排调用失败时自动回退 RRF；Query Trace 记录输入数、排名或错误和回退标记。
 - [x] 提供独立 `verify_real_reranker.py`，不纳入默认离线验证。
+- [x] LLM 精排使用独立超时配置；连续失败达到阈值后，冷却窗口内直接回退 RRF。
+- [x] `cross_encoder` provider 延迟加载可选 `sentence-transformers` 模型，未安装依赖或加载失败时回退 RRF。
+- [x] 默认模型采用约 471 MB 的多语言 `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1`；真实 18 用例 baseline 的正例 Hit@3/MRR/source coverage 为 `0.7778/0.7778/0.9333`，独立 no-answer accuracy 为 `1.0`。
+- [x] 真实英文表格与中文图片目标用例均由融合第 6 位提升到重排第 1 位；`--case-index` CLI 过滤已回归覆盖。
 ## 11. 当前已知限制
 
 - 当前 `ChromaStore` 是本地 JSON 持久化实现，保留 ChromaStore 接口名；不是真实 `chromadb` 依赖。

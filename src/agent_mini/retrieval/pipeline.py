@@ -59,6 +59,9 @@ class RetrievalPipeline:
         sparse_weight: float = 0.3,
         reranker: BaseReranker | None = None,
         rerank_top_m: int = 8,
+        rerank_timeout_seconds: int = 20,
+        rerank_failure_threshold: int = 2,
+        rerank_cooldown_seconds: int = 60,
         trace_logger: JsonlTraceLogger | None = None,
         llm: BaseLLM | None = None,
         enable_answer_synthesis: bool = False,
@@ -75,12 +78,23 @@ class RetrievalPipeline:
             raise ValueError("Dense and sparse weights must be non-negative with a positive total.")
         if rerank_top_m < 1:
             raise ValueError("rerank_top_m must be greater than or equal to 1.")
+        if rerank_timeout_seconds < 1:
+            raise ValueError("rerank_timeout_seconds must be greater than or equal to 1.")
+        if rerank_failure_threshold < 1:
+            raise ValueError("rerank_failure_threshold must be greater than or equal to 1.")
+        if rerank_cooldown_seconds < 0:
+            raise ValueError("rerank_cooldown_seconds must be greater than or equal to zero.")
         self.citation_required = citation_required
         self.candidate_multiplier = candidate_multiplier
         self.rrf_rank_constant = rrf_rank_constant
         self.fusion_weights = [dense_weight, sparse_weight]
         self.reranker = reranker or NoneReranker()
         self.rerank_top_m = rerank_top_m
+        self.rerank_timeout_seconds = rerank_timeout_seconds
+        self.rerank_failure_threshold = rerank_failure_threshold
+        self.rerank_cooldown_seconds = rerank_cooldown_seconds
+        self._rerank_failure_count = 0
+        self._rerank_circuit_open_until = 0.0
         self.trace_logger = trace_logger
         self.llm = llm
         self.enable_answer_synthesis = enable_answer_synthesis
@@ -198,33 +212,66 @@ class RetrievalPipeline:
     ) -> list[RetrievalResult]:
         rerank_count = min(self.rerank_top_m, len(candidates))
         rerank_candidates = candidates[:rerank_count]
+        remaining_cooldown = self._rerank_circuit_open_until - time.monotonic()
+        if remaining_cooldown > 0:
+            trace.record_stage(
+                "rerank",
+                method=self.reranker.__class__.__name__,
+                elapsed_ms=0.0,
+                details={
+                    "input_count": rerank_count,
+                    "rerank_top_m": self.rerank_top_m,
+                    "timeout_seconds": self.rerank_timeout_seconds,
+                    "fallback": True,
+                    "fallback_method": "fusion",
+                    "reason": "circuit_open",
+                    "failure_count": self._rerank_failure_count,
+                    "circuit_remaining_seconds": round(remaining_cooldown, 3),
+                },
+            )
+            return candidates[:top_k]
+
         started = time.perf_counter()
         try:
             reranked = self.reranker.rerank(query, rerank_candidates, trace=trace)
             _validate_reranked_candidates(rerank_candidates, reranked)
+            elapsed_ms = (time.perf_counter() - started) * 1000
+            self._rerank_failure_count = 0
+            self._rerank_circuit_open_until = 0.0
             ordered_results = reranked + candidates[rerank_count:]
             trace.record_stage(
                 "rerank",
                 method=self.reranker.__class__.__name__,
-                elapsed_ms=(time.perf_counter() - started) * 1000,
+                elapsed_ms=elapsed_ms,
                 details={
                     "input_count": rerank_count,
                     "rerank_top_m": self.rerank_top_m,
+                    "timeout_seconds": self.rerank_timeout_seconds,
+                    "soft_timeout_exceeded": elapsed_ms > self.rerank_timeout_seconds * 1000,
                     "fallback": False,
                     "rankings": _rerank_rankings(rerank_candidates, reranked),
                 },
             )
             return ordered_results[:top_k]
         except Exception as exc:
+            elapsed_ms = (time.perf_counter() - started) * 1000
+            self._rerank_failure_count += 1
+            circuit_opened = self._rerank_failure_count >= self.rerank_failure_threshold
+            if circuit_opened:
+                self._rerank_circuit_open_until = time.monotonic() + self.rerank_cooldown_seconds
             trace.record_stage(
                 "rerank",
                 method=self.reranker.__class__.__name__,
-                elapsed_ms=(time.perf_counter() - started) * 1000,
+                elapsed_ms=elapsed_ms,
                 details={
                     "input_count": rerank_count,
                     "rerank_top_m": self.rerank_top_m,
+                    "timeout_seconds": self.rerank_timeout_seconds,
                     "fallback": True,
                     "fallback_method": "fusion",
+                    "failure_count": self._rerank_failure_count,
+                    "failure_threshold": self.rerank_failure_threshold,
+                    "circuit_opened": circuit_opened,
                 },
                 error=str(exc),
             )

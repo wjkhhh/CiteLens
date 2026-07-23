@@ -21,7 +21,7 @@
 - 已完成：真实 PDF 基线扩展为 18 个用例（15 个正例、3 个难负例），覆盖中英文提问、每份样本的事实问题和两个表格事实；诊断输出包含最终 Top-K 与完整候选池的 Dense/Sparse/Fusion 排名。
 - 真实结果：Hit@3 `0.7222`、MRR `0.5833`、正例 source coverage `0.8667`、answerability no-answer accuracy `1.0`。
 - 关键证据：中文图片问题的目标文档是 Dense 第 1，英文表格问题的目标文档是 Dense 第 2；二者没有有效 Sparse 匹配，均被同时命中 Dense/Sparse 的其他候选挤出 RRF Top-3。这是精排问题，不是召回缺失。
-- 后续决策：M2 reranker 的触发条件已满足。应限制为对当前候选池 Top-M 精排，提供超时与失败回退；现已进入 M2 并完成 LLM Top-M 版本；Cross-Encoder 与真实效果基线仍留待后续。
+- 后续决策：M2 reranker 的触发条件已满足。应限制为对当前候选池 Top-M 精排，提供独立超时、失败回退与熔断；现已完成 LLM 与 Cross-Encoder provider，真实 Cross-Encoder 效果基线仍留待后续。
 
 ## M2. LLM Top-M 精排（已实现，真实效果基线待验证）
 
@@ -98,3 +98,6 @@
 - 何时修改：开始阶段 A 工程骨架实现之前必须确认。
 - 修改位置：`docs/SPEC.md` 技术约束、`scripts/verify.ps1`、README、实施计划阶段 A。
 - 触发信号：准备创建 `pyproject.toml` 或添加真实依赖。
+
+- 阶段 H / P0-P1 更新：LLM 精排与答案合成分别使用超时配置；精排连续失败达到阈值后进入冷却熔断并直接回退 RRF。Cross-Encoder 已作为可选 `rerank` extra 接入，延迟加载模型；真实模型下载、18 用例质量、首次加载和稳态延迟仍需显式验证。
+- 阶段 H / P1 实机验证：已安装 `sentence-transformers` 和 CPU PyTorch。原 2.27 GB `BAAI/bge-reranker-v2-m3` 首次加载超出预算，已改用约 471 MB 的多语言 `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1`；首次下载和两候选加载约 102 秒，缓存后完整 18 用例验证约 45 秒。真实正例 Hit@3/MRR/source coverage 为 `0.7778/0.7778/0.9333`，独立 no-answer accuracy 为 `1.0`。后续仍需为本地模型首次加载增加独立进程级超时策略。

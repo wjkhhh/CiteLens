@@ -15,7 +15,12 @@ from agent_mini.libs.embedding.hash import HashEmbedding
 from agent_mini.libs.embedding.openai_compatible import OpenAICompatibleEmbedding
 from agent_mini.libs.llm.base import BaseLLM
 from agent_mini.libs.llm.openai_compatible import OpenAICompatibleLLM
-from agent_mini.libs.reranker import BaseReranker, LLMListwiseReranker, NoneReranker
+from agent_mini.libs.reranker import (
+    BaseReranker,
+    CrossEncoderReranker,
+    LLMListwiseReranker,
+    NoneReranker,
+)
 from agent_mini.libs.splitter.recursive import RecursiveSplitter
 from agent_mini.libs.vector_store.base import BaseVectorStore
 from agent_mini.libs.vector_store.chroma import ChromaStore
@@ -82,7 +87,7 @@ def create_ingestion_wal(settings: Settings) -> JsonlIngestionWal:
     return JsonlIngestionWal(settings.data_dir / "db" / "ingestion.wal.jsonl")
 
 
-def create_llm(settings: Settings) -> BaseLLM:
+def create_llm(settings: Settings, *, timeout: int | None = None) -> BaseLLM:
     provider = settings.llm_provider.lower()
     if provider in {"deepseek", "openai_compatible", "openai-compatible"}:
         base_url = settings.llm_base_url or "https://api.deepseek.com/v1"
@@ -90,18 +95,23 @@ def create_llm(settings: Settings) -> BaseLLM:
             api_key=settings.llm_api_key,
             base_url=base_url,
             model=settings.llm_model_id,
-            timeout=settings.llm_timeout,
+            timeout=timeout if timeout is not None else settings.llm_timeout,
         )
     raise ProviderConfigError(f"Unsupported LLM provider: {settings.llm_provider}")
 
 
-def create_reranker(settings: Settings, *, llm: BaseLLM | None = None) -> BaseReranker:
+def create_reranker(settings: Settings) -> BaseReranker:
     """Create the configured reranker without changing the default offline path."""
     provider = settings.reranker_provider.lower()
     if provider == "none":
         return NoneReranker()
     if provider in {"llm", "openai_compatible", "openai-compatible"}:
-        return LLMListwiseReranker(llm or create_llm(settings))
+        return LLMListwiseReranker(create_llm(settings, timeout=settings.reranker_timeout_seconds))
+    if provider in {"cross_encoder", "cross-encoder", "crossencoder"}:
+        return CrossEncoderReranker(
+            model_name=settings.reranker_model,
+            max_length=settings.reranker_max_length,
+        )
     raise ProviderConfigError(f"Unsupported reranker provider: {settings.reranker_provider}")
 
 
@@ -121,7 +131,7 @@ def create_ingestion_pipeline(settings: Settings) -> IngestionPipeline:
 
 def create_retrieval_pipeline(settings: Settings) -> RetrievalPipeline:
     llm = create_llm(settings) if settings.llm_answer_enabled else None
-    reranker = create_reranker(settings, llm=llm)
+    reranker = create_reranker(settings)
     return RetrievalPipeline(
         embedding=create_embedding(settings),
         vector_store=create_vector_store(settings),
@@ -135,6 +145,9 @@ def create_retrieval_pipeline(settings: Settings) -> RetrievalPipeline:
         sparse_weight=settings.retrieval_sparse_weight,
         reranker=reranker,
         rerank_top_m=settings.reranker_top_m,
+        rerank_timeout_seconds=settings.reranker_timeout_seconds,
+        rerank_failure_threshold=settings.reranker_failure_threshold,
+        rerank_cooldown_seconds=settings.reranker_cooldown_seconds,
         trace_logger=JsonlTraceLogger(settings.log_dir / "query_trace.jsonl"),
         llm=llm,
         enable_answer_synthesis=settings.llm_answer_enabled,

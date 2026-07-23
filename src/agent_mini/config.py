@@ -25,6 +25,11 @@ class Settings:
     retrieval_sparse_weight: float = 0.3
     reranker_provider: str = "none"
     reranker_top_m: int = 8
+    reranker_timeout_seconds: int = 20
+    reranker_failure_threshold: int = 2
+    reranker_cooldown_seconds: int = 60
+    reranker_model: str = "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1"
+    reranker_max_length: int = 512
     no_answer_min_score: float = 0.2
     no_answer_min_sources: int = 1
     citation_required: bool = True
@@ -97,6 +102,32 @@ class Settings:
                 _env("AGENT_MINI_RERANKER_PROVIDER", _get(raw, "providers.reranker", "none"))
             ),
             reranker_top_m=int(_env("AGENT_MINI_RERANKER_TOP_M", _get(raw, "reranker.top_m", 8))),
+            reranker_timeout_seconds=int(
+                _env(
+                    "AGENT_MINI_RERANKER_TIMEOUT_SECONDS", _get(raw, "reranker.timeout_seconds", 20)
+                )
+            ),
+            reranker_failure_threshold=int(
+                _env(
+                    "AGENT_MINI_RERANKER_FAILURE_THRESHOLD",
+                    _get(raw, "reranker.failure_threshold", 2),
+                )
+            ),
+            reranker_cooldown_seconds=int(
+                _env(
+                    "AGENT_MINI_RERANKER_COOLDOWN_SECONDS",
+                    _get(raw, "reranker.cooldown_seconds", 60),
+                )
+            ),
+            reranker_model=str(
+                _env(
+                    "AGENT_MINI_RERANKER_MODEL",
+                    _get(raw, "reranker.model", "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1"),
+                )
+            ),
+            reranker_max_length=int(
+                _env("AGENT_MINI_RERANKER_MAX_LENGTH", _get(raw, "reranker.max_length", 512))
+            ),
             no_answer_min_score=float(_get(raw, "no_answer.min_score", 0.2)),
             no_answer_min_sources=int(_get(raw, "no_answer.min_sources", 1)),
             citation_required=bool(_get(raw, "no_answer.citation_required", True)),

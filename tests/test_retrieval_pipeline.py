@@ -273,3 +273,25 @@ def test_retrieval_pipeline_falls_back_to_fusion_when_reranker_fails(tmp_path):
     response = pipeline.query("question", top_k=1, collection="manuals")
 
     assert [item.chunk_id for item in response.results] == ["candidate"]
+
+
+class CountingFailingReranker:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def rerank(self, query, candidates, trace=None):
+        self.calls += 1
+        raise RuntimeError("provider unavailable")
+
+
+def test_retrieval_pipeline_opens_rerank_circuit_after_configured_failures(tmp_path):
+    pipeline = _pipeline_with_fixed_candidates(tmp_path, dense_score=0.8)
+    reranker = CountingFailingReranker()
+    pipeline.reranker = reranker
+    pipeline.rerank_failure_threshold = 1
+    pipeline.rerank_cooldown_seconds = 60
+
+    pipeline.query("first", top_k=1, collection="manuals")
+    pipeline.query("second", top_k=1, collection="manuals")
+
+    assert reranker.calls == 1

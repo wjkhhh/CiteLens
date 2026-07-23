@@ -1,6 +1,6 @@
 # agent-mini
 
-agent-mini 是一个本地优先的 Python RAG MCP Server 项目。当前已完成阶段 A-G，并已进入阶段 H 的 LLM Top-M 精排子阶段：工程骨架、可插拔接口层、PDF 摄取链路、本地 hybrid retrieval、query trace、轻量评估、最小 MCP Stdio Server 与 `query_knowledge_hub` tool，以及 ingest -> query -> MCP -> evaluate 的端到端 MVP 验收闭环。阶段 G 已完成 M1 稳定性强化，包含默认关闭的可选 LLM answer synthesis、文本可提取 PDF parser fallback、rebuild、重复 source-version manifest 检测、best-effort repair 和进程内补偿。
+agent-mini 是一个本地优先的 Python RAG MCP Server 项目。当前已完成阶段 A-G，并已进入阶段 H 的精排治理子阶段：工程骨架、可插拔接口层、PDF 摄取链路、本地 hybrid retrieval、query trace、轻量评估、最小 MCP Stdio Server 与 `query_knowledge_hub` tool，以及 ingest -> query -> MCP -> evaluate 的端到端 MVP 验收闭环。阶段 G 已完成 M1 稳定性强化，包含默认关闭的可选 LLM answer synthesis、文本可提取 PDF parser fallback、rebuild、重复 source-version manifest 检测、best-effort repair 和进程内补偿。
 
 ## 当前能力
 
@@ -14,7 +14,7 @@ agent-mini 是一个本地优先的 Python RAG MCP Server 项目。当前已完�
 - IndexManifest：成功摄取后记录 chunk/vector/BM25 写入清单
 - DocumentManager：支持按 source 删除向量、BM25、SQLite history 和 manifest，并通过 CLI 提供轻量 reconcile 报告
 - Provider 工厂：统一创建 embedding、vector store、BM25、ingestion/retrieval pipeline
-- Retrieval：Dense + Sparse + RRF Fusion；可选 LLM Top-M rerank
+- Retrieval：Dense + Sparse + RRF Fusion；可选 LLM 或本地 Cross-Encoder Top-M rerank
 - no-answer：支持 `min_score`、`min_sources`、`citation_required`
 - Trace：`logs/ingestion_trace.jsonl`、`logs/query_trace.jsonl`
 - Evaluation：golden JSONL + hit/MRR/no-answer/source coverage 指标
@@ -88,7 +88,7 @@ powershell -ExecutionPolicy Bypass -File scripts\verify.ps1
 
 默认不会调用 LLM 生成自然语言答案，只返回检索结果、引用和 no-answer 状态。如需启用可选生成层，配置 `AGENT_MINI_ENABLE_LLM_ANSWER=true`，并提供 `LLM_BASE_URL`、`LLM_MODEL_ID`、`LLM_API_KEY`。生成只在 no-answer 未触发时运行，失败时回退为原检索结果。
 
-## 可选 LLM 精排
+## 可选精排
 
 默认 `providers.reranker=none`，检索结果保持原 RRF 顺序，不产生额外网络调用。配置为 `llm` 后，管线先生成 `candidate_multiplier * top_k` 的融合候选，再只对其中 Top-M 调用已配置的 OpenAI-compatible LLM；模型必须返回完整且无重复的 `chunk_id` JSON 排序。响应格式错误、超时或服务异常时会写入 Query Trace，并自动回退到原 RRF 排序。
 
@@ -209,7 +209,7 @@ query/MCP 合同和默认离线验证保持不变。真实 Qdrant、阿里 embed
 - `ChromaStore` 当前不是 `chromadb`，而是保留接口名的 JSON 持久化实现。
 - 默认 `HashEmbedding` 适合 deterministic MVP 和测试；真实语义检索可切换到 `dashscope` embedding。
 - Splitter 当前是无外部依赖的 `RecursiveSplitter`，不是 LangChain splitter。
-- LLM Top-M rerank 已接入；Cross-Encoder provider 与效果基线仍待后续扩展。
+- LLM Top-M 与本地 Cross-Encoder provider 已接入；Cross-Encoder 的真实模型下载、延迟与效果基线仍待显式 opt-in 验证。
 - DeepSeek LLM provider 已可 smoke 验证；query/MCP 可通过 `AGENT_MINI_ENABLE_LLM_ANSWER=true` 显式开启自然语言答案合成，默认仍只返回检索结果和 citations。
 - 真实 ingest/query 验证已提供 opt-in 脚本，但仍不进入默认 `scripts/verify.ps1`，以免外部网络或服务状态影响本地回归。
 - DocumentManager 当前已提供库级能力和独立 CLI；MCP 管理工具尚未实现。rebuild/repair 与进程内补偿已完成，但持久化 WAL 和 forced-process-exit recovery 已完成并有回归覆盖。
@@ -221,3 +221,12 @@ query/MCP 合同和默认离线验证保持不变。真实 Qdrant、阿里 embed
 - 验收标准：[docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)
 - 实施计划：[docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md)
 - 优化 backlog：[docs/OPTIMIZATION_BACKLOG.md](docs/OPTIMIZATION_BACKLOG.md)
+
+### 精排治理说明
+
+`reranker.timeout_seconds` 独立于 `llm.timeout`，避免答案合成与精排互相共享超时预算。`reranker.failure_threshold` 和 `reranker.cooldown_seconds` 控制进程内熔断：连续失败达到阈值后，冷却期内查询直接返回 RRF 排序，并在 Query Trace 中记录 `reason=circuit_open`。`cross_encoder` 使用延迟加载的本地 `sentence-transformers` 模型；启用前安装 `pip install -e ".[dev,pdf,rerank]"`，模型仅在首次查询时加载。默认 `providers.reranker=none` 不受影响。
+默认 Cross-Encoder 已切换为较小的多语言模型 `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1`（约 471 MB 主权重）。首次下载和两候选加载约 102 秒；缓存命中后，完整 18 用例真实 PDF 基线约 45 秒。该模型使正例 Hit@3/MRR/source coverage 从 `0.7222/0.5833/0.8667` 提升到 `0.7778/0.7778/0.9333`，独立 no-answer accuracy 保持 `1.0`。
+
+### 小型 Cross-Encoder 实测
+
+真实 DashScope + Qdrant 验证使用 `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1`。英文 Precision@5 表格问题和中文图片说明问题均从 RRF 第 6 位提升到重排第 1 位，二者 `Hit@3/MRR` 都从 `0/0` 变为 `1/1`。`scripts/verify_fixture_pdf_baseline.py` 的 `--case-index` 已修复为真正过滤指定用例，便于后续定向质量诊断。

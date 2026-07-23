@@ -4,6 +4,7 @@ from __future__ import annotations
 import importlib.util
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -151,3 +152,37 @@ def test_filter_cases_selects_indices_and_rejects_out_of_range_index():
     assert [case.query for case in module._filter_cases(cases, None, [1])] == ["second"]
     with pytest.raises(ValueError, match="out of range"):
         module._filter_cases(cases, None, [2])
+
+
+def test_main_forwards_case_indices_to_the_baseline(monkeypatch, tmp_path):
+    module = _load_script_module()
+    captured: dict[str, object] = {}
+    args = SimpleNamespace(
+        settings=None,
+        source_dir=tmp_path,
+        collection=None,
+        top_k=3,
+        query=None,
+        case_index=[10],
+    )
+    result = SimpleNamespace(
+        document_count=0,
+        chunk_count=0,
+        cleanup_deleted=0,
+        metrics={"case_count": 1, "averages": {}},
+        answerability_metrics={"averages": {}},
+        diagnostics=[],
+    )
+
+    monkeypatch.setattr(module, "build_parser", lambda: SimpleNamespace(parse_args=lambda _: args))
+    monkeypatch.setattr(module.importlib.util, "find_spec", lambda _: object())
+    monkeypatch.setattr(module.Settings, "load", lambda _: Settings())
+    monkeypatch.setattr(module, "_skip_reason", lambda _: None)
+    monkeypatch.setattr(
+        module,
+        "verify_fixture_pdf_baseline",
+        lambda settings, **kwargs: captured.update(kwargs) or result,
+    )
+
+    assert module.main([]) == 0
+    assert captured["case_indices"] == [10]

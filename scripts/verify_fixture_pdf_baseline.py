@@ -371,6 +371,7 @@ def main(argv: list[str] | None = None) -> int:
             collection=args.collection,
             top_k=args.top_k,
             queries=args.query,
+            case_indices=args.case_index,
         )
     except Exception as exc:
         print(f"FAIL: Fixture PDF baseline - {type(exc).__name__}: {exc}")

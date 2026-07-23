@@ -30,6 +30,12 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(settings.retrieval_sparse_weight, 0.3)
         self.assertEqual(settings.reranker_provider, "none")
         self.assertEqual(settings.reranker_top_m, 8)
+        self.assertEqual(settings.reranker_timeout_seconds, 20)
+        self.assertEqual(settings.reranker_failure_threshold, 2)
+        self.assertEqual(
+            settings.reranker_model,
+            "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1",
+        )
         self.assertTrue(settings.citation_required)
         self.assertFalse(settings.llm_answer_enabled)
 
@@ -53,6 +59,11 @@ class SettingsTests(unittest.TestCase):
                         "  reranker: llm",
                         "reranker:",
                         "  top_m: 6",
+                        "  timeout_seconds: 11",
+                        "  failure_threshold: 3",
+                        "  cooldown_seconds: 120",
+                        "  model: local-model",
+                        "  max_length: 256",
                         "no_answer:",
                         "  min_score: 0.42",
                         "  min_sources: 2",
@@ -85,6 +96,11 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(settings.retrieval_sparse_weight, 0.2)
         self.assertEqual(settings.reranker_provider, "llm")
         self.assertEqual(settings.reranker_top_m, 6)
+        self.assertEqual(settings.reranker_timeout_seconds, 11)
+        self.assertEqual(settings.reranker_failure_threshold, 3)
+        self.assertEqual(settings.reranker_cooldown_seconds, 120)
+        self.assertEqual(settings.reranker_model, "local-model")
+        self.assertEqual(settings.reranker_max_length, 256)
         self.assertEqual(settings.no_answer_min_score, 0.42)
         self.assertEqual(settings.no_answer_min_sources, 2)
         self.assertFalse(settings.citation_required)

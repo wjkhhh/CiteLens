@@ -98,7 +98,9 @@
 ### 阶段 H：M2 Dashboard 与高级评估扩展
 
 - [ ] 实现 Streamlit Dashboard 六页面。
-- [x] 接入带 Top-M、严格 JSON 输出校验、Trace 和失败回退的 LLM Rerank provider。
+- [x] 接入 LLM Top-M provider：独立超时、严格 JSON 校验、Trace、失败回退和进程内熔断。
+- [x] 接入可选本地 Cross-Encoder provider：延迟加载 `sentence-transformers`，默认关闭；默认模型采用约 471 MB 的多语言 MMARCO MiniLM。
+- [x] 修复真实 PDF baseline CLI 的 `--case-index` 参数转发，并完成中英文目标用例和完整 18 用例 Cross-Encoder 验证。
 - [ ] 将 Ragas / DeepEval 作为 optional evaluator 接入。
 - [ ] 增强 Image Caption 字段、配置和返回能力。
 
@@ -160,6 +162,7 @@ MVP 验证阶段：
 | 2026-07-22 | 阶段 G / P1 | 扩展真实 PDF 基线至 18 用例（15 正例、3 难负例）并输出完整候选池排名；真实结果 Hit@3 0.7222 / MRR 0.5833 / no-answer accuracy 1.0，两个未命中正例均已在 Dense 候选池第 1 或第 2，确认应由 M2 Top-M reranker 解决精排而非继续调 RRF | 完成 |
 | 2026-07-22 | 阶段 H / M2 | 接入可选 LLM Top-M reranker：完整 RRF 候选池先精排再截断，严格校验 chunk_id 集合，异常时回退 RRF，并记录 rerank Trace；默认 provider 为 none | 完成 |
 | 2026-07-22 | 阶段 H / M2 验证 | 真实 LLM smoke 通过；英文 Precision@5 用例将目标从 RRF 第 6 位提升到第 1 位。18 用例全量精排两次超过 8 分钟，中文图片定向用例超过 3 分钟，保留默认关闭和失败回退 | 部分完成 |
+| 2026-07-22 | 阶段 H / P0-P1 | LLM 精排改用独立超时；检索管线增加失败阈值、冷却熔断、Trace 字段和 RRF 直回退；接入延迟加载的可选 Cross-Encoder provider 与 `rerank` extra，默认行为不变 | 完成（真实模型效果基线待验证） |
 ## 6. 待确认事项
 
 - 默认 embedding provider 是否需要本地 Ollama fallback。
@@ -170,3 +173,4 @@ MVP 验证阶段：
 ## 7. 阶段 G 收尾记录
 
 rebuild-by-source 不承担首次摄取；source_missing 返回后不改变存储。reconcile --repair 是文档级 best-effort，未收敛漂移保留非零退出。本阶段保持 query/MCP 合同和默认离线验证不变；真实 Qdrant、阿里 embedding 与 LLM 的主动漂移、repair、二次检索和 cleanup 已验证通过。阶段 G 指定聚焦测试为 64 passed in 10.59s；Python 3.11.7 下 scripts/verify.ps1 最新通过 Ruff、152 passed、build 和 2 E2E，exit 0。持久化 WAL 与 forced-process-exit recovery 已完成并有回归覆盖，项目不商业发布，PyMuPDF 商业许可证不构成当前项目风险。
+| 2026-07-22 | 阶段 H / P0-P1 | LLM 精排改用独立超时；检索管线增加失败阈值、冷却熔断、Trace 字段和 RRF 直回退；接入延迟加载的可选 Cross-Encoder provider 与 `rerank` extra，默认行为不变 | 完成（真实模型效果基线待验证） |
