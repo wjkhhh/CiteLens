@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import threading
+from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
 
@@ -10,8 +12,22 @@ from agent_mini.core.types import RetrievalResult, TraceContext
 from agent_mini.libs.reranker.base import BaseReranker
 
 
+def _load_cross_encoder(model_name: str, max_length: int) -> Any:
+    try:
+        from sentence_transformers import CrossEncoder
+    except ImportError as exc:
+        raise RuntimeError(
+            "Cross-Encoder reranking requires the agent-mini[rerank] extra."
+        ) from exc
+    return CrossEncoder(model_name, max_length=max_length)
+
+
+class RerankerWarmingUpError(RuntimeError):
+    """Raised when local reranking is warming up in the background."""
+
+
 class CrossEncoderReranker(BaseReranker):
-    """Lazily loads a local Cross-Encoder and ranks query-document pairs."""
+    """Lazily warms up a local Cross-Encoder and ranks query-document pairs."""
 
     def __init__(
         self,
@@ -19,6 +35,7 @@ class CrossEncoderReranker(BaseReranker):
         model_name: str,
         max_length: int = 512,
         model: Any | None = None,
+        loader: Callable[[str, int], Any] | None = None,
     ) -> None:
         if not model_name:
             raise ValueError("Cross-Encoder model_name is required.")
@@ -26,7 +43,41 @@ class CrossEncoderReranker(BaseReranker):
             raise ValueError("max_length must be greater than zero.")
         self.model_name = model_name
         self.max_length = max_length
+        self._loader = loader or _load_cross_encoder
         self._model = model
+        self._state_lock = threading.Lock()
+        self._warmup_done = threading.Event()
+        self._warmup_state = "ready" if model is not None else "idle"
+        self._warmup_thread: threading.Thread | None = None
+        self._warmup_error: Exception | None = None
+        if model is not None:
+            self._warmup_done.set()
+
+    @property
+    def warmup_state(self) -> str:
+        with self._state_lock:
+            return self._warmup_state
+
+    def warm_up(self, *, wait: bool, retry_failed: bool = False) -> str:
+        """Start background model loading and optionally wait for its completion."""
+        with self._state_lock:
+            should_start = self._warmup_state == "idle" or (
+                self._warmup_state == "failed" and retry_failed
+            )
+            if should_start:
+                self._warmup_error = None
+                self._warmup_done.clear()
+                self._warmup_state = "warming"
+                self._warmup_thread = threading.Thread(
+                    target=self._warm_up_in_background,
+                    daemon=True,
+                )
+                self._warmup_thread.start()
+            thread = self._warmup_thread
+
+        if wait and thread is not None:
+            thread.join()
+        return self.warmup_state
 
     def rerank(
         self,
@@ -37,9 +88,23 @@ class CrossEncoderReranker(BaseReranker):
         del trace
         if not candidates:
             return []
-        scores = self._model_or_load().predict(
-            [(query, candidate.text) for candidate in candidates]
-        )
+
+        with self._state_lock:
+            state = self._warmup_state
+            model = self._model
+            warmup_error = self._warmup_error
+
+        if state == "idle":
+            self.warm_up(wait=False)
+            raise RerankerWarmingUpError("Cross-Encoder reranker is warming up.")
+        if state == "warming":
+            raise RerankerWarmingUpError("Cross-Encoder reranker is warming up.")
+        if state == "failed":
+            raise RuntimeError("Cross-Encoder warm-up failed.") from warmup_error
+        if model is None:
+            raise RuntimeError("Cross-Encoder warm-up completed without a model.")
+
+        scores = model.predict([(query, candidate.text) for candidate in candidates])
         if len(scores) != len(candidates):
             raise ValueError("Cross-Encoder returned a score count that does not match candidates.")
         scored = [
@@ -49,14 +114,18 @@ class CrossEncoderReranker(BaseReranker):
         scored.sort(key=lambda item: (-float(item[1].rerank_score or 0.0), item[0]))
         return [candidate for _, candidate in scored]
 
-    def _model_or_load(self) -> Any:
-        if self._model is not None:
-            return self._model
+    def _warm_up_in_background(self) -> None:
         try:
-            from sentence_transformers import CrossEncoder
-        except ImportError as exc:
-            raise RuntimeError(
-                "Cross-Encoder reranking requires the agent-mini[rerank] extra."
-            ) from exc
-        self._model = CrossEncoder(self.model_name, max_length=self.max_length)
-        return self._model
+            model = self._loader(self.model_name, self.max_length)
+        except Exception as exc:
+            with self._state_lock:
+                self._warmup_error = exc
+                self._warmup_state = "failed"
+                self._warmup_done.set()
+            return
+
+        with self._state_lock:
+            self._model = model
+            self._warmup_error = None
+            self._warmup_state = "ready"
+            self._warmup_done.set()
