@@ -99,5 +99,7 @@
 - 修改位置：`docs/SPEC.md` 技术约束、`scripts/verify.ps1`、README、实施计划阶段 A。
 - 触发信号：准备创建 `pyproject.toml` 或添加真实依赖。
 
-- 阶段 H / P0-P1 更新：LLM 精排与答案合成分别使用超时配置；精排连续失败达到阈值后进入冷却熔断并直接回退 RRF。Cross-Encoder 已作为可选 `rerank` extra 接入，延迟加载模型；真实模型下载、18 用例质量、首次加载和稳态延迟仍需显式验证。
-- 阶段 H / P1 实机验证：已安装 `sentence-transformers` 和 CPU PyTorch。原 2.27 GB `BAAI/bge-reranker-v2-m3` 首次加载超出预算，已改用约 471 MB 的多语言 `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1`；首次下载和两候选加载约 102 秒，缓存后完整 18 用例验证约 45 秒。真实正例 Hit@3/MRR/source coverage 为 `0.7778/0.7778/0.9333`，独立 no-answer accuracy 为 `1.0`。后续仍需为本地模型首次加载增加独立进程级超时策略。
+- 阶段 H / P0-P1 更新：LLM 精排与答案合成分别使用超时配置；精排连续失败达到阈值后进入冷却熔断并直接回退 RRF。Cross-Encoder 已作为可选 `rerank` extra 接入，首次查询通过后台预热即时回退 RRF，并提供显式预热命令。
+- 阶段 H / P1 实机验证：已安装 `sentence-transformers` 和 CPU PyTorch。原 2.27 GB `BAAI/bge-reranker-v2-m3` 首次加载超出预算，已改用约 471 MB 的多语言 `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1`；首次下载和两候选加载约 102 秒，缓存后完整 18 用例验证约 45 秒，显式缓存预热约 75 秒。真实正例 Hit@3/MRR/source coverage 为 `0.7778/0.7778/0.9333`，独立 no-answer accuracy 为 `1.0`。
+
+- 剩余 P1 风险：后台 daemon 线程不能强制取消卡住的模型下载。仅在需要严格启动截止时间时，升级为独立进程预热并由父进程在超时后终止；当前本地优先场景保留线程预热与 RRF 回退，避免增加默认复杂度。

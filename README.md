@@ -104,6 +104,20 @@ reranker:
 ```powershell
 .\.venv\Scripts\python.exe scripts\verify_real_reranker.py --settings config\settings.real-services.local.yaml
 ```
+
+### Cross-Encoder 预热
+
+`cross_encoder` 首个查询不会同步等待模型下载或加载：它会启动后台预热，并立即以原 RRF 排序返回；Query Trace 的 `rerank` 阶段记录 `reason=warming_up`、`warmup_state=warming` 和 `fallback_method=fusion`。模型进入 `ready` 后，后续查询才会执行精排；真实加载错误仍遵循既有的失败计数与冷却熔断策略。
+
+生产启动前可显式完成预热，避免把首次本地模型加载带入用户查询：
+
+```powershell
+$env:AGENT_MINI_RERANKER_PROVIDER='cross_encoder'
+.\.venv\Scripts\python.exe scripts\warm_reranker.py --settings config\settings.real-services.local.yaml
+```
+
+该命令只创建 reranker 并等待其状态变为 `ready`，不会创建 Qdrant、Embedding 或 LLM 客户端。后台预热线程为 daemon；Python 线程无法强制取消卡住的模型下载。只有需要严格启动截止时间时，才应升级为独立进程加载并在超时后终止进程。
+
 ## 运行轻量评估
 
 ```powershell
@@ -209,7 +223,7 @@ query/MCP 合同和默认离线验证保持不变。真实 Qdrant、阿里 embed
 - `ChromaStore` 当前不是 `chromadb`，而是保留接口名的 JSON 持久化实现。
 - 默认 `HashEmbedding` 适合 deterministic MVP 和测试；真实语义检索可切换到 `dashscope` embedding。
 - Splitter 当前是无外部依赖的 `RecursiveSplitter`，不是 LangChain splitter。
-- LLM Top-M 与本地 Cross-Encoder provider 已接入；Cross-Encoder 的真实模型下载、延迟与效果基线仍待显式 opt-in 验证。
+- LLM Top-M 与本地 Cross-Encoder provider 已接入；Cross-Encoder 已通过显式缓存模型预热和 18 用例质量基线验证，默认 provider 仍为 `none`。
 - DeepSeek LLM provider 已可 smoke 验证；query/MCP 可通过 `AGENT_MINI_ENABLE_LLM_ANSWER=true` 显式开启自然语言答案合成，默认仍只返回检索结果和 citations。
 - 真实 ingest/query 验证已提供 opt-in 脚本，但仍不进入默认 `scripts/verify.ps1`，以免外部网络或服务状态影响本地回归。
 - DocumentManager 当前已提供库级能力和独立 CLI；MCP 管理工具尚未实现。rebuild/repair 与进程内补偿已完成，但持久化 WAL 和 forced-process-exit recovery 已完成并有回归覆盖。
@@ -224,7 +238,7 @@ query/MCP 合同和默认离线验证保持不变。真实 Qdrant、阿里 embed
 
 ### 精排治理说明
 
-`reranker.timeout_seconds` 独立于 `llm.timeout`，避免答案合成与精排互相共享超时预算。`reranker.failure_threshold` 和 `reranker.cooldown_seconds` 控制进程内熔断：连续失败达到阈值后，冷却期内查询直接返回 RRF 排序，并在 Query Trace 中记录 `reason=circuit_open`。`cross_encoder` 使用延迟加载的本地 `sentence-transformers` 模型；启用前安装 `pip install -e ".[dev,pdf,rerank]"`，模型仅在首次查询时加载。默认 `providers.reranker=none` 不受影响。
+`reranker.timeout_seconds` 独立于 `llm.timeout`，避免答案合成与精排互相共享超时预算。`reranker.failure_threshold` 和 `reranker.cooldown_seconds` 控制进程内熔断：连续失败达到阈值后，冷却期内查询直接返回 RRF 排序，并在 Query Trace 中记录 `reason=circuit_open`。`cross_encoder` 使用延迟加载的本地 `sentence-transformers` 模型；首次查询期间记录 `reason=warming_up` 并立即回退 RRF，模型就绪后才执行精排。启动前可通过 `scripts/warm_reranker.py` 显式预热；启用前安装 `pip install -e ".[dev,pdf,rerank]"`。默认 `providers.reranker=none` 不受影响。
 默认 Cross-Encoder 已切换为较小的多语言模型 `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1`（约 471 MB 主权重）。首次下载和两候选加载约 102 秒；缓存命中后，完整 18 用例真实 PDF 基线约 45 秒。该模型使正例 Hit@3/MRR/source coverage 从 `0.7222/0.5833/0.8667` 提升到 `0.7778/0.7778/0.9333`，独立 no-answer accuracy 保持 `1.0`。
 
 ### 小型 Cross-Encoder 实测

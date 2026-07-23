@@ -6,7 +6,7 @@
 
 - 阶段名称：阶段 H：M2 精排子阶段
 - 目标：在阶段 F MVP 闭环之上，按最小路径补充真实 provider 与可选 LLM answer synthesis，同时保持默认本地验证稳定。
-- 状态：阶段 G 已完成；阶段 H 正在推进，已完成可选 LLM Top-M reranker，默认离线行为保持不变。
+- 状态：阶段 G 已完成；阶段 H 正在推进，已完成可选 LLM Top-M 与 Cross-Encoder reranker 的首请求预热治理，默认离线行为保持不变。
 - 最近完成：阶段 G 补齐 rebuild、重复 source-version manifest 检测、best-effort repair 与进程内补偿，并保持默认本地验证外部服务无关。
 
 ## 2. 执行原则
@@ -99,7 +99,7 @@
 
 - [ ] 实现 Streamlit Dashboard 六页面。
 - [x] 接入 LLM Top-M provider：独立超时、严格 JSON 校验、Trace、失败回退和进程内熔断。
-- [x] 接入可选本地 Cross-Encoder provider：延迟加载 `sentence-transformers`，默认关闭；默认模型采用约 471 MB 的多语言 MMARCO MiniLM。
+- [x] 接入可选本地 Cross-Encoder provider：延迟加载 `sentence-transformers`，默认关闭；默认模型采用约 471 MB 的多语言 MMARCO MiniLM，并通过后台预热、`warming_up` RRF 回退、Trace 契约和显式预热命令治理首次加载。
 - [x] 修复真实 PDF baseline CLI 的 `--case-index` 参数转发，并完成中英文目标用例和完整 18 用例 Cross-Encoder 验证。
 - [ ] 将 Ragas / DeepEval 作为 optional evaluator 接入。
 - [ ] 增强 Image Caption 字段、配置和返回能力。
@@ -163,6 +163,8 @@ MVP 验证阶段：
 | 2026-07-22 | 阶段 H / M2 | 接入可选 LLM Top-M reranker：完整 RRF 候选池先精排再截断，严格校验 chunk_id 集合，异常时回退 RRF，并记录 rerank Trace；默认 provider 为 none | 完成 |
 | 2026-07-22 | 阶段 H / M2 验证 | 真实 LLM smoke 通过；英文 Precision@5 用例将目标从 RRF 第 6 位提升到第 1 位。18 用例全量精排两次超过 8 分钟，中文图片定向用例超过 3 分钟，保留默认关闭和失败回退 | 部分完成 |
 | 2026-07-22 | 阶段 H / P0-P1 | LLM 精排改用独立超时；检索管线增加失败阈值、冷却熔断、Trace 字段和 RRF 直回退；接入延迟加载的可选 Cross-Encoder provider 与 `rerank` extra，默认行为不变 | 完成（真实模型效果基线待验证） |
+| 2026-07-23 | 阶段 H / P0 | Cross-Encoder 增加 `idle/warming/ready/failed` 后台预热状态机；预热期查询直接回退 RRF 且不触发熔断；新增 `scripts/warm_reranker.py`，真实缓存 MMARCO 预热返回 `ready`（约 75 秒） | 完成 |
+
 ## 6. 待确认事项
 
 - 默认 embedding provider 是否需要本地 Ollama fallback。
