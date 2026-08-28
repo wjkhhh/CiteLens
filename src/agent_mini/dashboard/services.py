@@ -1,8 +1,10 @@
 # 功能：为本地 Dashboard 提供延迟初始化的总览、文档浏览与后续管理操作入口。
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, is_dataclass
+from pathlib import Path
 from typing import Any
 
 from agent_mini.config import Settings
@@ -11,7 +13,9 @@ from agent_mini.dashboard.models import OperationResult
 from agent_mini.providers.factory import (
     create_bm25,
     create_document_manager,
+    create_ingestion_pipeline,
     create_manifest_store,
+    create_retrieval_pipeline,
     create_vector_store,
 )
 
@@ -24,6 +28,8 @@ class DashboardFactories:
     vector_store: Factory = create_vector_store
     bm25: Factory = create_bm25
     document_manager: Factory = create_document_manager
+    ingestion_pipeline: Factory = create_ingestion_pipeline
+    retrieval_pipeline: Factory = create_retrieval_pipeline
 
 
 class DashboardService:
@@ -119,6 +125,132 @@ class DashboardService:
             payload={"manifest": manifest.to_dict(), "chunks": chunks},
         )
 
+    def save_upload(self, filename: str, content: bytes, collection: str) -> Path:
+        if not re.fullmatch(r"[A-Za-z0-9._-]+", collection):
+            raise ValueError("collection must use only letters, numbers, dot, dash or underscore.")
+        source_name = Path(filename)
+        if source_name.name != filename or source_name.is_absolute():
+            raise ValueError("filename must be a local basename.")
+        if source_name.suffix.lower() != ".pdf":
+            raise ValueError("Only PDF uploads are supported.")
+        if not content:
+            raise ValueError("Upload content must not be empty.")
+
+        root = (self.settings.data_dir / "uploads" / collection).resolve()
+        target = (root / filename).resolve()
+        if not target.is_relative_to(root):
+            raise ValueError("Upload target is outside the collection directory.")
+        root.mkdir(parents=True, exist_ok=True)
+        temporary = target.with_suffix(target.suffix + ".uploading")
+        try:
+            temporary.write_bytes(content)
+            temporary.replace(target)
+        except Exception:
+            temporary.unlink(missing_ok=True)
+            raise
+        return target
+
+    def ingest_pdf(
+        self,
+        path: str | Path,
+        collection: str,
+        *,
+        force: bool = False,
+    ) -> OperationResult:
+        pdf_path = Path(path)
+        if pdf_path.suffix.lower() != ".pdf" or not pdf_path.exists():
+            return OperationResult(status="skip", message="pdf_not_found")
+        try:
+            result = self.factories.ingestion_pipeline(self.settings).run(
+                pdf_path, collection=collection, force=force
+            )
+        except Exception as exc:
+            return _safe_error(exc)
+        payload = _to_payload(result)
+        status = "skip" if payload.get("skipped") else "ok"
+        return OperationResult(status=status, message="ingestion_complete", payload=payload)
+
+    def query(self, text: str, collection: str | None, top_k: int) -> OperationResult:
+        if not text.strip():
+            return OperationResult(status="skip", message="query_required")
+        if top_k <= 0:
+            return OperationResult(status="skip", message="top_k_must_be_positive")
+        try:
+            response = self.factories.retrieval_pipeline(self.settings).query(
+                text.strip(), collection=collection, top_k=top_k
+            )
+        except Exception as exc:
+            return _safe_error(exc)
+        return OperationResult(status="ok", message="query_complete", payload=response.to_dict())
+
+    def reconcile(self, *, repair: bool = False, confirmed: bool = False) -> OperationResult:
+        if repair and not confirmed:
+            return OperationResult(status="skip", message="confirmation_required")
+        try:
+            manager = self.factories.document_manager(self.settings)
+            result = manager.repair() if repair else manager.reconcile()
+        except Exception as exc:
+            return _safe_error(exc)
+        return OperationResult(
+            status="ok",
+            message="repair_complete" if repair else "reconcile_complete",
+            payload=_to_payload(result),
+        )
+
+    def delete_document(
+        self,
+        source: str,
+        collection: str,
+        *,
+        confirmed: bool = False,
+    ) -> OperationResult:
+        if not confirmed:
+            return OperationResult(status="skip", message="confirmation_required")
+        try:
+            result = self.factories.document_manager(self.settings).delete_by_source(
+                source, collection=collection
+            )
+        except Exception as exc:
+            return _safe_error(exc)
+        payload = _to_payload(result)
+        if not payload.get("found", False):
+            return OperationResult(status="skip", message="document_not_found", payload=payload)
+        return OperationResult(status="ok", message="document_deleted", payload=payload)
+
+    def rebuild_document(self, source: str, collection: str) -> OperationResult:
+        try:
+            result = self.factories.document_manager(self.settings).rebuild_by_source(
+                source, collection=collection
+            )
+        except Exception as exc:
+            return _safe_error(exc)
+        payload = _to_payload(result)
+        status_value = str(payload.get("status", "failed"))
+        if status_value in {"not_indexed", "source_missing"}:
+            return OperationResult(status="skip", message=status_value, payload=payload)
+        if status_value != "rebuilt":
+            return OperationResult(
+                status="error",
+                message="rebuild_failed",
+                payload={"status": status_value},
+            )
+        return OperationResult(status="ok", message="document_rebuilt", payload=payload)
+
+    def recover(self, *, confirmed: bool = False) -> OperationResult:
+        if not confirmed:
+            return OperationResult(status="skip", message="confirmation_required")
+        try:
+            recovered = self.factories.document_manager(
+                self.settings
+            ).recover_pending_transactions()
+        except Exception as exc:
+            return _safe_error(exc)
+        return OperationResult(
+            status="ok",
+            message="recovery_complete",
+            payload={"recovered_count": len(recovered)},
+        )
+
 
 def _display_chunk(
     chunk_id: str,
@@ -142,3 +274,18 @@ def _display_chunk(
         "image_captions": list(metadata.get("image_captions", [])),
         "storage": "vector" if vector_record is not None else "bm25",
     }
+
+
+def _to_payload(value: Any) -> dict[str, Any]:
+    if hasattr(value, "to_dict"):
+        payload = value.to_dict()
+        return dict(payload) if isinstance(payload, dict) else {"value": payload}
+    if is_dataclass(value) and not isinstance(value, type):
+        return asdict(value)
+    if isinstance(value, dict):
+        return dict(value)
+    return {"value": str(value)}
+
+
+def _safe_error(exc: Exception) -> OperationResult:
+    return OperationResult(status="error", message=exc.__class__.__name__)

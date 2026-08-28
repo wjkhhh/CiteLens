@@ -1,10 +1,21 @@
 # 功能：验证 Dashboard 服务的数据总览、文档浏览、管理操作和评估编排。
 from __future__ import annotations
 
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
 from agent_mini.config import Settings
-from agent_mini.core.types import ChunkRecord, IndexManifest
+from agent_mini.core.types import ChunkRecord, IndexManifest, RetrievalResult
 from agent_mini.dashboard.services import DashboardFactories, DashboardService
-from agent_mini.ingestion.document_manager import ReconcileReport
+from agent_mini.ingestion.document_manager import (
+    DocumentDeleteResult,
+    DocumentRebuildResult,
+    ReconcileReport,
+    RepairReport,
+)
+from agent_mini.retrieval.pipeline import RetrievalResponse
 
 
 class FakeManifestStore:
@@ -123,3 +134,135 @@ def test_get_document_returns_skip_for_unknown_id() -> None:
 
     assert result.status == "skip"
     assert result.message == "document_not_found"
+
+
+class FakeIngestionPipeline:
+    def run(self, path: Path, *, collection: str, force: bool):
+        return FakeSerializable(
+            {"source_path": str(path), "collection": collection, "skipped": False}
+        )
+
+
+class FakeRetrievalPipeline:
+    def __init__(self, error: Exception | None = None) -> None:
+        self.error = error
+
+    def query(self, text: str, *, collection: str | None, top_k: int):
+        if self.error is not None:
+            raise self.error
+        return RetrievalResponse(
+            query=text,
+            answerable=True,
+            results=[
+                RetrievalResult(
+                    chunk_id="chunk-1",
+                    text="result text",
+                    metadata={"source": "guide.pdf", "collection": collection},
+                    dense_score=0.9,
+                )
+            ],
+            citations=[],
+        )
+
+
+class FakeSerializable:
+    def __init__(self, payload: dict[str, object]) -> None:
+        self.payload = payload
+
+    def to_dict(self) -> dict[str, object]:
+        return dict(self.payload)
+
+
+class FakeActionManager(FakeManager):
+    def __init__(self) -> None:
+        super().__init__(ReconcileReport(manifest_count=0))
+
+    def repair(self) -> RepairReport:
+        return RepairReport(before=self.report, after=self.report)
+
+    def delete_by_source(self, source: str, *, collection: str) -> DocumentDeleteResult:
+        return DocumentDeleteResult(source_path=source, collection=collection, found=True)
+
+    def rebuild_by_source(self, source: str, *, collection: str) -> DocumentRebuildResult:
+        return DocumentRebuildResult(source, collection, "rebuilt", document_id="doc-1")
+
+    def recover_pending_transactions(self) -> list[object]:
+        return [{"transaction_id": "tx-1"}]
+
+
+def _action_service(tmp_path, *, retrieval_error: Exception | None = None) -> DashboardService:
+    manifest_store = FakeManifestStore([])
+    records = FakeRecordStore([])
+    manager = FakeActionManager()
+    factories = DashboardFactories(
+        manifest_store=lambda _: manifest_store,
+        vector_store=lambda _: records,
+        bm25=lambda _: records,
+        document_manager=lambda _: manager,
+        ingestion_pipeline=lambda _: FakeIngestionPipeline(),
+        retrieval_pipeline=lambda _: FakeRetrievalPipeline(retrieval_error),
+    )
+    return DashboardService(replace(Settings(), data_dir=tmp_path / "data"), factories=factories)
+
+
+@pytest.mark.parametrize(
+    ("filename", "collection", "content"),
+    [
+        ("../secret.pdf", "manuals", b"pdf"),
+        ("C:/secret.pdf", "manuals", b"pdf"),
+        ("guide.txt", "manuals", b"text"),
+        ("guide.pdf", "", b"pdf"),
+        ("guide.pdf", "../manuals", b"pdf"),
+        ("guide.pdf", "manuals", b""),
+    ],
+)
+def test_save_upload_rejects_unsafe_paths_and_invalid_inputs(
+    tmp_path, filename, collection, content
+) -> None:
+    with pytest.raises(ValueError):
+        _action_service(tmp_path).save_upload(filename, content, collection)
+
+
+def test_save_upload_writes_pdf_below_collection_root(tmp_path) -> None:
+    service = _action_service(tmp_path)
+
+    saved = service.save_upload("guide.pdf", b"%PDF-1.4", "manuals")
+
+    assert saved == (tmp_path / "data" / "uploads" / "manuals" / "guide.pdf").resolve()
+    assert saved.read_bytes() == b"%PDF-1.4"
+
+
+def test_ingest_and_query_return_core_payloads(tmp_path) -> None:
+    service = _action_service(tmp_path)
+    pdf_path = service.save_upload("guide.pdf", b"%PDF-1.4", "manuals")
+
+    ingested = service.ingest_pdf(pdf_path, "manuals", force=True)
+    queried = service.query("question", "manuals", 3)
+
+    assert ingested.status == "ok"
+    assert ingested.payload["collection"] == "manuals"
+    assert queried.status == "ok"
+    assert queried.payload["query"] == "question"
+    assert queried.payload["results"][0]["text"] == "result text"
+
+
+def test_state_changing_actions_require_confirmation(tmp_path) -> None:
+    service = _action_service(tmp_path)
+
+    assert service.delete_document("guide.pdf", "manuals").message == "confirmation_required"
+    assert service.reconcile(repair=True).message == "confirmation_required"
+    assert service.recover().message == "confirmation_required"
+    assert service.delete_document("guide.pdf", "manuals", confirmed=True).status == "ok"
+    assert service.reconcile(repair=True, confirmed=True).status == "ok"
+    assert service.recover(confirmed=True).status == "ok"
+    assert service.rebuild_document("guide.pdf", "manuals").status == "ok"
+
+
+def test_dashboard_actions_hide_raw_provider_error_messages(tmp_path) -> None:
+    service = _action_service(tmp_path, retrieval_error=RuntimeError("secret provider response"))
+
+    result = service.query("question", "manuals", 3)
+
+    assert result.status == "error"
+    assert result.message == "RuntimeError"
+    assert "secret" not in str(result.to_dict())
