@@ -56,7 +56,7 @@ powershell -ExecutionPolicy Bypass -File scripts\verify.ps1
 
 阶段 G 指定聚焦测试为 64 passed in 10.59s。Python 3.11.7 下 scripts/verify.ps1 通过：Ruff 通过、152 passed、build 通过、2 E2E passed，exit 0。
 
-阶段 H 最终聚焦测试为 60 passed；Python 3.11.7 下 `scripts/verify.ps1` 最新结果为 Ruff 通过、256 passed、非隔离 sdist/wheel build 通过、3 E2E passed，exit 0。
+阶段 H 最终聚焦测试为 67 passed；Python 3.11.7 下 `scripts/verify.ps1` 最新结果为 Ruff 通过、263 passed、非隔离 sdist/wheel build 通过、3 E2E passed，exit 0。
 
 真实 PDF fallback 冒烟验证是显式 opt-in，不进入默认 `scripts/verify.ps1`：
 

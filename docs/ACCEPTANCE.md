@@ -7,7 +7,7 @@
 - 当前阶段：阶段 H 已完成；阶段 I 未开始。
 - 最近完成：六页面 Dashboard、Ragas/DeepEval optional evaluator、Image Caption 独立索引文本与跨模块离线 E2E；既有 query/MCP 合同及默认离线验证不变。
 - 最新验证命令：`powershell -ExecutionPolicy Bypass -File scripts/verify.ps1`。
-- 最新验证结果：阶段 H 聚焦测试 60 passed；Python 3.11.7 下 `scripts/verify.ps1` 通过 Ruff、256 tests、非隔离 sdist/wheel build 和 3 E2E，exit 0。
+- 最新验证结果：阶段 H 聚焦测试 67 passed；Python 3.11.7 下 `scripts/verify.ps1` 通过 Ruff、263 tests、非隔离 sdist/wheel build 和 3 E2E，exit 0。
 - 当前验证注意：请确保使用项目 `.venv`（Python 3.11.7）运行验证。
 
 ## 2. 总体验收
