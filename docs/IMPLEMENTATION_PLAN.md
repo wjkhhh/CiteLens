@@ -104,6 +104,7 @@
 - [x] 将 Ragas / DeepEval 作为 optional evaluator 接入：独立 extras、懒加载、逐 case 降级和 CLI opt-in。
 - [x] 增强 Image Caption 字段、配置和返回能力：外部 extractor、独立 index text、citation/MCP 输出和旧索引兼容。
 - [x] 完成本地 `0.2` / 真实 DashScope `0.53` 阈值分离、非隔离离线 build 和 Phase H 跨模块 E2E。
+- [x] 阶段 H 聚焦测试 60 passed；最终 `scripts/verify.ps1` 为 Ruff、256 tests、sdist/wheel build、3 E2E 全部通过，exit 0。
 
 ### 阶段 I：M3 长期扩展
 
@@ -165,7 +166,7 @@ MVP 验证阶段：
 | 2026-07-22 | 阶段 H / M2 验证 | 真实 LLM smoke 通过；英文 Precision@5 用例将目标从 RRF 第 6 位提升到第 1 位。18 用例全量精排两次超过 8 分钟，中文图片定向用例超过 3 分钟，保留默认关闭和失败回退 | 部分完成 |
 | 2026-07-22 | 阶段 H / P0-P1 | LLM 精排改用独立超时；检索管线增加失败阈值、冷却熔断、Trace 字段和 RRF 直回退；接入延迟加载的可选 Cross-Encoder provider 与 `rerank` extra，默认行为不变 | 完成 |
 | 2026-07-23 | 阶段 H / P0 | Cross-Encoder 增加 `idle/warming/ready/failed` 后台预热状态机；预热期查询直接回退 RRF 且不触发熔断；新增 `scripts/warm_reranker.py`，真实缓存 MMARCO 预热返回 `ready`（约 75 秒） | 完成 |
-| 2026-08-28 | 阶段 H / M2 收口 | 完成六页面 Dashboard、Ragas/DeepEval optional evaluator、Image Caption 独立索引文本、阈值/离线 build 契约和跨模块 E2E；首个 PDF chunk 页码/caption 关联缺陷已回归修复 | 完成 |
+| 2026-08-28 | 阶段 H / M2 收口 | 完成六页面 Dashboard、Ragas/DeepEval optional evaluator、Image Caption 独立索引文本、阈值/离线 build 契约和跨模块 E2E；首个 PDF chunk 页码/caption 关联缺陷已回归修复；最终验证为 256 tests、3 E2E、build、Ruff 全通过 | 完成 |
 
 ## 6. 待确认事项
 
