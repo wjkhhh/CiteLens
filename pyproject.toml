@@ -18,6 +18,12 @@ pdf = [
 rerank = [
     "sentence-transformers>=3,<4",
 ]
+quality-ragas = [
+    "ragas>=0.4,<0.5",
+]
+quality-deepeval = [
+    "deepeval>=4,<5",
+]
 dev = [
     "build>=1.2",
     "pytest>=8",

@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import builtins
 import sys
+import tomllib
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -225,3 +227,11 @@ def test_deepeval_adapter_does_not_hide_metric_failure() -> None:
 
     with pytest.raises(RuntimeError, match="judge failed"):
         evaluator.evaluate(QualityEvaluationInput("q", "a", ("c",)))
+
+
+def test_quality_dependency_extras_are_independent_and_bounded() -> None:
+    pyproject = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
+    extras = pyproject["project"]["optional-dependencies"]
+
+    assert extras["quality-ragas"] == ["ragas>=0.4,<0.5"]
+    assert extras["quality-deepeval"] == ["deepeval>=4,<5"]

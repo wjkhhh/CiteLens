@@ -132,6 +132,22 @@ golden JSONL case 示例：
 
 评估输出包含 case 明细和平均指标，例如 `hit`、`mrr`、`no_answer_correct`、`source_coverage`。
 
+### 可选生成质量评估
+
+默认命令仍只运行离线轻量指标，不导入 Ragas/DeepEval，也不调用 LLM。生成质量评估必须单独安装并显式选择一个 provider：
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e ".[quality-ragas]"
+.\.venv\Scripts\python.exe scripts\evaluate.py --golden data\golden\minimal.jsonl --quality-provider ragas
+
+.\.venv\Scripts\python.exe -m pip install -e ".[quality-deepeval]"
+.\.venv\Scripts\python.exe scripts\evaluate.py --golden data\golden\minimal.jsonl --quality-provider deepeval
+```
+
+前置条件是 `AGENT_MINI_ENABLE_LLM_ANSWER=true`，并提供有效的 `LLM_BASE_URL`、`LLM_MODEL_ID` 与 `LLM_API_KEY`。Ragas 输出 faithfulness、response relevancy、context utilization；DeepEval 输出 faithfulness、answer relevancy、contextual relevancy。两类 provider 的分数定义不同，不应直接横向比较或合并为单一总分。
+
+`quality.status` 可能是 `ok`、`skip`、`partial_error` 或 `error`。依赖未安装、配置不完整或某 case 未生成答案时会结构化降级；原有 `case_count`、`averages`、`cases` 和轻量指标仍会输出。真实评估可能消耗较多时间和 LLM tokens，永远不进入默认 `scripts/verify.ps1`。当前 golden 没有参考答案，因此 context precision/recall 等依赖 reference 的指标继续暂缓。
+
 ## MCP Stdio Server
 
 ```powershell

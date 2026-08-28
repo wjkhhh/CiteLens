@@ -101,8 +101,8 @@
 - [x] 接入 LLM Top-M provider：独立超时、严格 JSON 校验、Trace、失败回退和进程内熔断。
 - [x] 接入可选本地 Cross-Encoder provider：延迟加载 `sentence-transformers`，默认关闭；默认模型采用约 471 MB 的多语言 MMARCO MiniLM，并通过后台预热、`warming_up` RRF 回退、Trace 契约和显式预热命令治理首次加载。
 - [x] 修复真实 PDF baseline CLI 的 `--case-index` 参数转发，并完成中英文目标用例和完整 18 用例 Cross-Encoder 验证。
-- [ ] 将 Ragas / DeepEval 作为 optional evaluator 接入。
-- [ ] 增强 Image Caption 字段、配置和返回能力。
+- [x] 将 Ragas / DeepEval 作为 optional evaluator 接入：独立 extras、懒加载、逐 case 降级和 CLI opt-in。
+- [x] 增强 Image Caption 字段、配置和返回能力：外部 extractor、独立 index text、citation/MCP 输出和旧索引兼容。
 
 ### 阶段 I：M3 长期扩展
 

@@ -142,6 +142,19 @@
 - [x] Citation structured payload 和 MCP Markdown 在存在图片说明时返回对应信息；无说明时保持旧 payload 兼容。
 - [ ] 真实视觉模型、PDF 图片抽取、OCR 和 caption 质量基线仍属于外部 provider/后续优化，不作为本阶段默认依赖。
 
+## 10.3 阶段 H 验收：可选生成质量评估
+
+- [x] 定义独立于轻量检索指标的 `BaseQualityEvaluator` 与不可变输入契约。
+- [x] Ragas 0.4 adapter 使用 collections API 的 faithfulness、response relevancy 和 context utilization。
+- [x] DeepEval 4 adapter 使用 faithfulness、answer relevancy 和 contextual relevancy，并复用项目 OpenAI-compatible LLM 边界。
+- [x] `quality-ragas` 与 `quality-deepeval` 是独立、版本有界的 optional extras。
+- [x] 默认 `scripts/evaluate.py` 输出合同不变，不导入可选 provider、不调用网络。
+- [x] `--quality-provider` 为显式 opt-in；依赖或配置不可用时保留轻量结果并返回结构化 `skip`。
+- [x] 单 case 质量失败不会中断后续 cases；汇总状态覆盖 `ok`、`skip`、`partial_error` 和 `error`。
+- [x] 离线测试使用 fake provider；已安装的 DeepEval 4.x 完成无网络构造冒烟。
+- [ ] 真实 judge 调用、成本/延迟基线和跨 provider 校准仍为 opt-in 后续验证。
+- [ ] golden 增加参考答案之前，不启用 context precision/recall 等 reference-dependent 指标。
+
 ## 11. 当前已知限制
 
 - 当前 `ChromaStore` 是本地 JSON 持久化实现，保留 ChromaStore 接口名；不是真实 `chromadb` 依赖。
