@@ -155,7 +155,7 @@ class SettingsTests(unittest.TestCase):
 def test_real_service_settings_use_calibrated_dense_threshold() -> None:
     from agent_mini.config import Settings
 
-    settings = Settings.load(ROOT / "config" / "settings.real-services.local.yaml")
+    settings = Settings.load(ROOT / "config" / "settings.real-services.example.yaml")
 
     assert settings.no_answer_min_score == 0.53
 

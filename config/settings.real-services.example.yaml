@@ -25,7 +25,8 @@ reranker:
   model: cross-encoder/mmarco-mMiniLMv2-L12-H384-v1
   max_length: 512
 no_answer:
-  min_score: 0.2
+  # 仅适用于当前 DashScope embedding、chunking 与真实 PDF 基线语料。
+  min_score: 0.53
   min_sources: 1
   citation_required: true
 qdrant:
