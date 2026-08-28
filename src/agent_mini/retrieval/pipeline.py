@@ -7,6 +7,7 @@ from dataclasses import asdict, dataclass
 from typing import TypeVar
 
 from agent_mini.core.types import Citation, RetrievalResult, TraceContext
+from agent_mini.ingestion.image_captions import normalize_image_captions
 from agent_mini.ingestion.storage.bm25 import BM25Indexer
 from agent_mini.ingestion.trace import JsonlTraceLogger
 from agent_mini.libs.embedding.base import BaseEmbedding
@@ -472,6 +473,13 @@ def _citations_from_results(results: list[RetrievalResult]) -> list[Citation]:
         source = result.metadata.get("source") or result.metadata.get("source_path")
         if not source:
             continue
+        try:
+            image_captions = [
+                caption.to_dict()
+                for caption in normalize_image_captions(result.metadata.get("image_captions"))
+            ]
+        except ValueError:
+            image_captions = []
         citations.append(
             Citation(
                 source=str(source),
@@ -479,6 +487,7 @@ def _citations_from_results(results: list[RetrievalResult]) -> list[Citation]:
                 page=result.metadata.get("page"),
                 score=result.best_score,
                 snippet=result.text[:240],
+                image_captions=image_captions,
             )
         )
     return citations

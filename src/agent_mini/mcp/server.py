@@ -201,6 +201,7 @@ def _format_markdown(response: RetrievalResponse) -> str:
                 )
                 score_text = f" score={citation.score:.4f}" if citation.score is not None else ""
                 lines.append(f"{index}. {location} chunk={citation.chunk_id}{score_text}")
+                lines.extend(_image_caption_lines(citation.image_captions, indent="   "))
         return "\n".join(lines).strip()
 
     lines = ["## Knowledge Hub Results", ""]
@@ -210,15 +211,33 @@ def _format_markdown(response: RetrievalResponse) -> str:
         location = f"{source} p.{page}" if page is not None else str(source)
         score = result.best_score
         score_text = f" score={score:.4f}" if score is not None else ""
-        lines.extend(
-            [
-                f"{index}. {location}{score_text}",
-                "",
-                result.text,
-                "",
-            ]
-        )
+        lines.extend([f"{index}. {location}{score_text}", "", result.text])
+        lines.extend(_image_caption_lines(result.metadata.get("image_captions"), indent="   "))
+        lines.append("")
     return "\n".join(lines).strip()
+
+
+def _image_caption_lines(value: object, *, indent: str) -> list[str]:
+    if not isinstance(value, list) or not value:
+        return []
+    lines = [f"{indent}Image captions:"]
+    for item in value:
+        if not isinstance(item, dict):
+            continue
+        caption = str(item.get("caption", "")).strip()
+        image_id = str(item.get("image_id", "")).strip()
+        source_ref = str(item.get("source_ref", "")).strip()
+        if not caption or not image_id or not source_ref:
+            continue
+        details = [f"image_id={image_id}", f"source_ref={source_ref}"]
+        provider = item.get("provider")
+        confidence = item.get("confidence")
+        if provider:
+            details.append(f"provider={provider}")
+        if confidence is not None:
+            details.append(f"confidence={confidence}")
+        lines.append(f"{indent}- {caption} ({', '.join(details)})")
+    return lines if len(lines) > 1 else []
 
 
 def _coerce_top_k(value: object, default: int) -> int:

@@ -93,6 +93,64 @@ def test_tools_call_returns_markdown_and_structured_citations():
     assert result["structuredContent"]["citations"][0]["chunk_id"] == "chunk-alpha"
 
 
+def test_tools_call_renders_image_captions_in_markdown_and_structured_content():
+    caption = {
+        "image_id": "img-2",
+        "page": 1,
+        "source_ref": "images/2.png",
+        "caption": "Alpha 检索流程图",
+        "provider": "manual",
+        "confidence": 0.9,
+    }
+    response = RetrievalResponse(
+        query="alpha retrieval",
+        answerable=True,
+        results=[
+            RetrievalResult(
+                chunk_id="chunk-alpha",
+                text="Alpha retrieval handbook.",
+                metadata={
+                    "source": "alpha.pdf",
+                    "page": "1",
+                    "image_captions": [caption],
+                },
+                fusion_score=0.25,
+            )
+        ],
+        citations=[
+            Citation(
+                source="alpha.pdf",
+                chunk_id="chunk-alpha",
+                page="1",
+                score=0.25,
+                image_captions=[caption],
+            )
+        ],
+    )
+    server = McpServer(lambda: FakePipeline(response))
+
+    message = server.handle_message(
+        {
+            "jsonrpc": "2.0",
+            "id": 34,
+            "method": "tools/call",
+            "params": {
+                "name": "query_knowledge_hub",
+                "arguments": {"query": "alpha retrieval"},
+            },
+        }
+    )
+
+    result = message["result"]
+    markdown = result["content"][0]["text"]
+    assert "Image captions:" in markdown
+    assert "img-2" in markdown
+    assert "images/2.png" in markdown
+    assert "Alpha 检索流程图" in markdown
+    structured = result["structuredContent"]["citations"][0]["image_captions"][0]
+    assert structured["image_id"] == "img-2"
+
+
 def test_tools_call_prefers_generated_answer_in_markdown():
     pipeline = FakePipeline(_answerable_response(answer="Use the alpha retrieval handbook."))
     server = McpServer(lambda: pipeline)

@@ -106,9 +106,13 @@ class Citation:
     page: int | str | None = None
     score: float | None = None
     snippet: str | None = None
+    image_captions: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        payload = asdict(self)
+        if not self.image_captions:
+            payload.pop("image_captions")
+        return payload
 
 
 @dataclass(frozen=True)

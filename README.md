@@ -229,6 +229,31 @@ query/MCP 合同和默认离线验证保持不变。真实 Qdrant、阿里 embed
 - DocumentManager 当前已提供库级能力和独立 CLI；MCP 管理工具尚未实现。rebuild/repair 与进程内补偿已完成，但持久化 WAL 和 forced-process-exit recovery 已完成并有回归覆盖。
 - 文本可提取 PDF 已支持 MarkItDown -> PyMuPDF fallback；OCR、复杂表格和高级版面质量仍未实现。
 
+## Image Caption 元数据与检索增强
+
+PDF Loader 现在支持通过 `image_caption_extractor` 注入外部生成或人工整理的图片说明。项目本身不捆绑视觉模型，也不会为图片说明发起网络请求；默认工厂仍使用无 extractor 的 `PdfLoader()`。每条说明采用以下 metadata 结构：
+
+```json
+{
+  "image_id": "img-2",
+  "page": 2,
+  "source_ref": "images/2.png",
+  "caption": "第二页流程图",
+  "provider": "manual",
+  "confidence": 0.9
+}
+```
+
+说明会保存在 `Document`/`Chunk` metadata 和 citation 中，MCP Markdown 在存在说明时展示 `image_id`、`source_ref` 与 caption。原始 chunk 正文始终不变。检索增强默认关闭；启用后仅 Dense embedding 和 BM25 索引使用独立的 `index_text`：
+
+```yaml
+image_captions:
+  include_in_retrieval: false
+  max_chars_per_caption: 500
+```
+
+也可设置 `AGENT_MINI_INCLUDE_IMAGE_CAPTIONS_IN_RETRIEVAL=true` 与 `AGENT_MINI_IMAGE_CAPTION_MAX_CHARS=500`。已有不含 `index_text` 或 `image_captions` 的 Chroma、BM25、Qdrant 记录仍可读取。接入真实视觉 provider 时，应在应用边界构造 `PdfLoader(image_caption_extractor=...)`，并自行负责图片提取、模型调用、缓存和合规治理。
+
 ## 文档入口
 
 - 产品/框架需求：[docs/SPEC.md](docs/SPEC.md)

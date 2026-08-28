@@ -130,6 +130,18 @@
 - [x] 首次 Cross-Encoder 查询在 `warming_up` 时立即回退 RRF，不增加失败计数、不打开熔断；Query Trace 记录 `reason=warming_up` 与 `warmup_state=warming`。
 - [x] 提供 `scripts/warm_reranker.py` 显式预热命令；缓存 MMARCO 模型的真实冒烟返回 `state=ready`，命令不创建 Qdrant、Embedding 或 LLM 客户端。
 
+## 10.2 阶段 H 验收：Image Caption
+
+- [x] 定义结构化 `ImageCaption`，覆盖 image id、page、source ref、caption、provider 和 confidence。
+- [x] `PdfLoader` 支持可注入 extractor；默认不调用视觉模型或网络服务，失败通过稳定的 `PdfLoaderError` 边界返回。
+- [x] 图片说明按页传播到 chunks，canonical Document/Chunk 正文保持不变。
+- [x] 检索增强默认关闭，可通过 YAML 或环境变量启用并限制单条 caption 长度。
+- [x] Dense 与 BM25 使用独立 `index_text`；查询结果继续返回原始 chunk 正文。
+- [x] Chroma、BM25、Qdrant 可持久化 `index_text`，并兼容没有该字段的旧记录。
+- [x] Ingestion Trace 记录 caption 启用状态、说明数量和增强 chunk 数量。
+- [x] Citation structured payload 和 MCP Markdown 在存在图片说明时返回对应信息；无说明时保持旧 payload 兼容。
+- [ ] 真实视觉模型、PDF 图片抽取、OCR 和 caption 质量基线仍属于外部 provider/后续优化，不作为本阶段默认依赖。
+
 ## 11. 当前已知限制
 
 - 当前 `ChromaStore` 是本地 JSON 持久化实现，保留 ChromaStore 接口名；不是真实 `chromadb` 依赖。

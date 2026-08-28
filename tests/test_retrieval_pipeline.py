@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 
-from agent_mini.core.types import ChunkRecord, RetrievalResult
+from agent_mini.core.types import ChunkRecord, Citation, ImageCaption, RetrievalResult
 from agent_mini.ingestion.storage.bm25 import BM25Indexer
 from agent_mini.ingestion.trace import JsonlTraceLogger
 from agent_mini.libs.embedding.hash import HashEmbedding
@@ -35,7 +35,14 @@ def test_retrieval_pipeline_fuses_dense_and_sparse_results_with_citations(tmp_pa
         ChunkRecord(
             chunk_id="chunk-alpha",
             text=texts[0],
-            metadata={"source": "guide.pdf", "page": "1", "collection": "manuals"},
+            metadata={
+                "source": "guide.pdf",
+                "page": "1",
+                "collection": "manuals",
+                "image_captions": [
+                    ImageCaption("img-1", 1, "images/1.png", "检索流程图", "manual", 0.8).to_dict()
+                ],
+            },
             embedding=vectors[0],
             embedding_model=embedding.model_name,
             embedding_dim=16,
@@ -67,7 +74,15 @@ def test_retrieval_pipeline_fuses_dense_and_sparse_results_with_citations(tmp_pa
     assert response.results[0].fusion_score is not None
     assert response.citations[0].source == "guide.pdf"
     assert response.citations[0].page == "1"
+    assert response.citations[0].image_captions[0]["image_id"] == "img-1"
+    assert response.to_dict()["citations"][0]["image_captions"][0]["caption"] == "检索流程图"
     assert response.answer is None
+
+
+def test_citation_omits_empty_image_captions_for_payload_compatibility() -> None:
+    payload = Citation(source="guide.pdf", chunk_id="chunk-1").to_dict()
+
+    assert "image_captions" not in payload
 
 
 def test_retrieval_pipeline_generates_answer_when_llm_synthesis_is_enabled(tmp_path):
