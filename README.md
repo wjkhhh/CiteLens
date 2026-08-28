@@ -29,6 +29,8 @@ agent-mini 是一个本地优先的 Python RAG MCP Server 项目。当前已完�
 .\.venv\Scripts\python.exe -m pip install -e ".[dev,pdf]"
 ```
 
+bootstrap 安装只需在创建或更新虚拟环境时执行一次；统一验证不会安装或升级依赖，也不会修改当前环境。`dev` extra 已包含本地构建所需的 `setuptools` 与 `wheel`。
+
 当前项目验证过的虚拟环境 Python 版本是 3.11.7。
 
 ## 验证
@@ -44,8 +46,10 @@ powershell -ExecutionPolicy Bypass -File scripts\verify.ps1
 - `ruff check .`
 - `ruff format --check .`
 - `pytest`
-- `python -m build`
+- `python -m build --no-isolation`
 - e2e 已加入 MCP stdio 子进程测试和阶段 F MVP 端到端闭环测试；完整验证需运行 `scripts/verify.ps1`
+
+验证使用非隔离构建是为了复用 bootstrap 已安装的固定环境，避免离线或受限网络下再次下载构建后端。需要发布前验证一个全新的隔离构建环境时，可在允许联网的环境显式运行 `python -m build`。
 
 阶段 G 指定聚焦测试为 64 passed in 10.59s。Python 3.11.7 下 scripts/verify.ps1 通过：Ruff 通过、152 passed、build 通过、2 E2E passed，exit 0。
 

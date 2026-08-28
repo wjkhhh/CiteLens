@@ -194,7 +194,7 @@ Invoke-Step "Test" {
 Invoke-Step "Build" {
     if (Test-Path "pyproject.toml") {
         if (Test-PythonModule "build") {
-            Invoke-PythonModule "build"
+            Invoke-PythonModule "build" @("--no-isolation")
         } else {
             Write-Skip "python build module not installed; build unavailable."
         }

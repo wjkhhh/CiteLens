@@ -155,9 +155,16 @@ class SettingsTests(unittest.TestCase):
 def test_real_service_settings_use_calibrated_dense_threshold() -> None:
     from agent_mini.config import Settings
 
-    settings = Settings.load(ROOT / "config" / "settings.real-services.example.yaml")
+    local_settings = Settings.load(ROOT / "config" / "settings.yaml")
+    real_service_path = ROOT / "config" / "settings.real-services.example.yaml"
+    real_service_settings = Settings.load(real_service_path)
+    real_service_example = real_service_path.read_text(encoding="utf-8")
 
-    assert settings.no_answer_min_score == 0.53
+    assert local_settings.no_answer_min_score == 0.2
+    assert real_service_settings.no_answer_min_score == 0.53
+    assert "DashScope embedding" in real_service_example
+    assert "chunking" in real_service_example
+    assert "真实 PDF 基线语料" in real_service_example
 
 
 def _set_env(values: dict[str, str]) -> dict[str, str | None]:
