@@ -279,3 +279,24 @@ def test_recursive_splitter_keeps_only_captions_for_the_chunk_page(
     page_two_chunks = [chunk for chunk in chunks if chunk.metadata["page"] == "2"]
     assert page_two_chunks
     assert page_two_chunks[0].metadata["image_captions"][0]["image_id"] == "img-2"
+
+
+def test_recursive_splitter_assigns_first_page_marker_inside_title_chunk(tmp_path: Path) -> None:
+    pdf_path = tmp_path / "guide.pdf"
+    pdf_path.write_bytes(b"fake")
+    document = PdfLoader(
+        converter=lambda _: "第一页正文",
+        image_caption_extractor=lambda _: [
+            {
+                "image_id": "img-1",
+                "page": 1,
+                "source_ref": "images/1.png",
+                "caption": "第一页架构图",
+            }
+        ],
+    ).load(pdf_path)
+
+    chunks = RecursiveSplitter().split(document)
+
+    assert chunks[0].metadata["page"] == "1"
+    assert chunks[0].metadata["image_captions"][0]["image_id"] == "img-1"

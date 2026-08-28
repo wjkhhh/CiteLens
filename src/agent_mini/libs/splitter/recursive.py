@@ -36,7 +36,11 @@ class RecursiveSplitter(BaseSplitter):
             end = min(start + self.chunk_size, len(document.text))
             chunk_text = document.text[start:end]
             metadata = dict(document.metadata)
-            page = _page_for_offset(page_markers, start) if page_markers else metadata.get("page")
+            page = (
+                _page_for_chunk(page_markers, start=start, end=end)
+                if page_markers
+                else metadata.get("page")
+            )
             metadata.update(
                 {
                     "source": document.source,
@@ -83,3 +87,14 @@ def _page_for_offset(markers: list[tuple[int, str]], offset: int) -> str | None:
             break
         page = marker_page
     return page
+
+
+def _page_for_chunk(markers: list[tuple[int, str]], *, start: int, end: int) -> str | None:
+    page = _page_for_offset(markers, start)
+    if page is not None:
+        return page
+    for marker_offset, marker_page in markers:
+        if marker_offset < end:
+            return marker_page
+        break
+    return None

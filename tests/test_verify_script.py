@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import tomllib
-
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -37,5 +35,5 @@ def test_verify_runs_e2e_by_default() -> None:
 
 def _build_step(script: str) -> str:
     start = script.index('Invoke-Step "Build"')
-    end = script.index('if (-not $SkipE2E)', start)
+    end = script.index("if (-not $SkipE2E)", start)
     return script[start:end]
