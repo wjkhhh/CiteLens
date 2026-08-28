@@ -156,6 +156,25 @@ golden JSONL case 示例：
 
 当前暴露工具：`query_knowledge_hub(query, top_k?, collection?)`。Server 从 stdin 读取一行一个 JSON-RPC 请求，并只向 stdout 写回 JSON-RPC 响应；普通调试信息不应写入 stdout。
 
+## 本地 Streamlit Dashboard
+
+Dashboard 是可选的本地单用户管理台，不包含登录、权限、多租户、HTTP API 或远程部署能力。安装并启动：
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e ".[dashboard]"
+.\.venv\Scripts\python.exe scripts\start_dashboard.py --settings config\settings.yaml --host 127.0.0.1 --port 8501
+```
+
+六个页面按固定顺序提供：系统总览、数据浏览器、Ingestion 管理、Query 追踪、Ingestion 追踪、评估面板。PDF 上传保存到 `data_dir/uploads/<collection>/`；文件名、collection、扩展名和最终解析路径都会校验，拒绝路径穿越与非 PDF 内容。删除文档、repair、事务恢复必须在页面再次确认；Ragas/DeepEval 还要求确认可能发生的网络访问和 token 消耗。
+
+页面只调用现有 Python service/pipeline，不通过 subprocess 复用 CLI。Trace reader 会隔离损坏 JSONL 行并继续显示其他记录。可在未安装 Streamlit 时安全运行：
+
+```powershell
+.\.venv\Scripts\python.exe scripts\verify_dashboard.py
+```
+
+该命令输出 `PASS` 或明确的 `SKIP`，不会打开浏览器或启动服务。Dashboard 当前适合本机开发、诊断和演示；公网暴露、认证与并发写入不在阶段 H 范围内。
+
 ## 端到端 MVP 验收
 
 阶段 F 的 e2e 测试使用测试内注入的 deterministic PDF 文本抽取器，只替代 PDF 解析边界；摄取后的 splitter、embedding、vector store、BM25、query、MCP tool、evaluate 和 trace 均走生产代码。这样可以稳定验证 MVP 工程闭环，同时不影响后续在 M1 中提升真实 PDF 解析质量、fallback 和 OCR 能力。

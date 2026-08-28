@@ -97,7 +97,7 @@
 
 ### 阶段 H：M2 Dashboard 与高级评估扩展
 
-- [ ] 实现 Streamlit Dashboard 六页面。
+- [x] 实现 Streamlit Dashboard 六页面：本地 service 层、安全上传、管理确认门、容错 trace、评估集成与离线 smoke。
 - [x] 接入 LLM Top-M provider：独立超时、严格 JSON 校验、Trace、失败回退和进程内熔断。
 - [x] 接入可选本地 Cross-Encoder provider：延迟加载 `sentence-transformers`，默认关闭；默认模型采用约 471 MB 的多语言 MMARCO MiniLM，并通过后台预热、`warming_up` RRF 回退、Trace 契约和显式预热命令治理首次加载。
 - [x] 修复真实 PDF baseline CLI 的 `--case-index` 参数转发，并完成中英文目标用例和完整 18 用例 Cross-Encoder 验证。

@@ -155,6 +155,19 @@
 - [ ] 真实 judge 调用、成本/延迟基线和跨 provider 校准仍为 opt-in 后续验证。
 - [ ] golden 增加参考答案之前，不启用 context precision/recall 等 reference-dependent 指标。
 
+## 10.4 阶段 H 验收：本地 Streamlit Dashboard
+
+- [x] `dashboard` optional extra 独立声明；默认包导入、测试和 build 不依赖 Streamlit。
+- [x] 六页固定导航覆盖系统总览、数据浏览器、Ingestion 管理、Query/Ingestion Trace 和评估面板。
+- [x] 页面只调用 `DashboardService` 与容错 trace reader，不通过 subprocess 复用 CLI。
+- [x] 总览和文档浏览复用 manifest、vector、BM25 与 DocumentManager，一致性缺口可见。
+- [x] PDF 上传限制在 `data_dir/uploads/<collection>`，拒绝路径穿越、非法 collection、非 PDF 和空内容，并使用同目录临时文件原子替换。
+- [x] 摄取、查询、删除、rebuild、reconcile/repair 和 WAL recovery 均返回结构化结果；provider 原始错误不回显。
+- [x] 删除、repair、recover 具有 UI 与 service 双重确认门；外部质量 provider 另有成本/网络确认。
+- [x] trace 单行损坏不会阻断其他记录，并只报告行号而不回显原始内容。
+- [x] launcher 在参数解析后才探测 Streamlit；`verify_dashboard.py` 可离线 PASS 或明确 SKIP。
+- [ ] Dashboard 仍是本地单用户工具，不含认证、远程部署、多租户或并发写入治理。
+
 ## 11. 当前已知限制
 
 - 当前 `ChromaStore` 是本地 JSON 持久化实现，保留 ChromaStore 接口名；不是真实 `chromadb` 依赖。

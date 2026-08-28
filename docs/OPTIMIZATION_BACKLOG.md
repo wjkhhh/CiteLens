@@ -58,10 +58,9 @@
 
 ## 5. Streamlit Dashboard
 
-- 建议内容：构建六页面 Dashboard：系统总览、数据浏览器、Ingestion 管理、Query 追踪、Ingestion 追踪、评估面板。
-- 何时修改：MVP + M1 已经能生成稳定 trace，且 CLI 调试开始低效时修改。
-- 修改位置：`docs/SPEC.md` 的可观测性与 Dashboard、`docs/ACCEPTANCE.md` 的 M2 验收、实施计划阶段 H。
-- 触发信号：需要频繁查看 chunk、metadata、trace、评估历史，或需要对外演示项目。
+- 已完成：六页本地 Dashboard、独立 service 层、JSONL 容错读取、安全 PDF 上传、文档治理确认门、轻量/可选质量评估和离线 smoke 已落地；默认安装不依赖 Streamlit。
+- 当前边界：仅支持本地单用户；页面不提供认证、HTTP API、远程部署、多租户或并发写入协调。
+- 后续工作：只有出现明确的共享部署需求后，才设计鉴权、审计、并发控制和独立服务边界，不在当前阶段顺手扩展。
 
 ## 6. Rerank provider 扩展
 
