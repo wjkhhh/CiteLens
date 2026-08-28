@@ -9,6 +9,8 @@ import pytest
 
 from agent_mini.config import Settings
 from agent_mini.libs.evaluator import BaseQualityEvaluator, QualityEvaluationInput
+from agent_mini.libs.evaluator.deepeval_quality import DeepEvalQualityEvaluator
+from agent_mini.libs.evaluator.ragas_quality import RagasQualityEvaluator
 from agent_mini.providers import ProviderConfigError, create_quality_evaluator
 
 
@@ -93,3 +95,133 @@ def test_quality_factory_converts_optional_import_failure_to_install_hint(
 
     with pytest.raises(ProviderConfigError, match=r"quality-ragas"):
         create_quality_evaluator("ragas", _valid_quality_settings())
+
+
+def test_quality_factory_wraps_adapter_construction_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from agent_mini.libs.evaluator import ragas_quality
+
+    class BrokenRagasEvaluator:
+        def __init__(self, *, settings: Settings) -> None:
+            raise ValueError("invalid judge configuration")
+
+    monkeypatch.setattr(ragas_quality, "RagasQualityEvaluator", BrokenRagasEvaluator)
+
+    with pytest.raises(ProviderConfigError, match="Could not configure quality provider 'ragas'"):
+        create_quality_evaluator("ragas", _valid_quality_settings())
+
+
+class FakeRagasResult:
+    def __init__(self, value: float, reason: str | None = None) -> None:
+        self.value = value
+        self.reason = reason
+
+
+class FakeRagasMetric:
+    def __init__(self, result: FakeRagasResult) -> None:
+        self.result = result
+        self.calls: list[dict[str, object]] = []
+
+    async def ascore(self, **kwargs):
+        self.calls.append(kwargs)
+        return self.result
+
+
+def test_ragas_adapter_scores_ordered_contexts_and_normalizes_results() -> None:
+    faithfulness = FakeRagasMetric(FakeRagasResult(0.82, "grounded"))
+    relevancy = FakeRagasMetric(FakeRagasResult(0.76))
+    utilization = FakeRagasMetric(FakeRagasResult(0.91, "useful"))
+    evaluator = RagasQualityEvaluator(
+        metrics=(
+            ("faithfulness", faithfulness),
+            ("response_relevancy", relevancy),
+            ("context_utilization", utilization),
+        )
+    )
+    value = QualityEvaluationInput("question", "answer", ("first", "second"))
+
+    result = evaluator.evaluate(value)
+
+    expected_call = {
+        "user_input": "question",
+        "response": "answer",
+        "retrieved_contexts": ["first", "second"],
+    }
+    assert faithfulness.calls == [expected_call]
+    assert relevancy.calls == [expected_call]
+    assert utilization.calls == [expected_call]
+    assert result == {
+        "ragas_faithfulness": 0.82,
+        "ragas_faithfulness_reason": "grounded",
+        "ragas_response_relevancy": 0.76,
+        "ragas_context_utilization": 0.91,
+        "ragas_context_utilization_reason": "useful",
+    }
+
+
+class FakeDeepEvalCase:
+    def __init__(self, **kwargs) -> None:
+        self.values = kwargs
+
+
+class FakeDeepEvalMetric:
+    def __init__(
+        self,
+        score: float,
+        reason: str | None = None,
+        error: Exception | None = None,
+    ) -> None:
+        self.score = score
+        self.reason = reason
+        self.error = error
+        self.cases: list[FakeDeepEvalCase] = []
+
+    def measure(self, test_case: FakeDeepEvalCase) -> None:
+        self.cases.append(test_case)
+        if self.error is not None:
+            raise self.error
+
+
+def test_deepeval_adapter_builds_one_test_case_and_measures_each_metric() -> None:
+    faithfulness = FakeDeepEvalMetric(0.8, "grounded")
+    answer_relevancy = FakeDeepEvalMetric(0.7)
+    contextual_relevancy = FakeDeepEvalMetric(0.6, "mostly relevant")
+    evaluator = DeepEvalQualityEvaluator(
+        metrics=(
+            ("faithfulness", faithfulness),
+            ("answer_relevancy", answer_relevancy),
+            ("contextual_relevancy", contextual_relevancy),
+        ),
+        test_case_factory=FakeDeepEvalCase,
+    )
+    value = QualityEvaluationInput("question", "answer", ("first", "second"))
+
+    result = evaluator.evaluate(value)
+
+    test_case = faithfulness.cases[0]
+    assert test_case is answer_relevancy.cases[0]
+    assert test_case is contextual_relevancy.cases[0]
+    assert test_case.values == {
+        "input": "question",
+        "actual_output": "answer",
+        "retrieval_context": ["first", "second"],
+    }
+    assert result == {
+        "deepeval_faithfulness": 0.8,
+        "deepeval_faithfulness_reason": "grounded",
+        "deepeval_answer_relevancy": 0.7,
+        "deepeval_contextual_relevancy": 0.6,
+        "deepeval_contextual_relevancy_reason": "mostly relevant",
+    }
+
+
+def test_deepeval_adapter_does_not_hide_metric_failure() -> None:
+    error = RuntimeError("judge failed")
+    evaluator = DeepEvalQualityEvaluator(
+        metrics=(("faithfulness", FakeDeepEvalMetric(0.0, error=error)),),
+        test_case_factory=FakeDeepEvalCase,
+    )
+
+    with pytest.raises(RuntimeError, match="judge failed"):
+        evaluator.evaluate(QualityEvaluationInput("q", "a", ("c",)))

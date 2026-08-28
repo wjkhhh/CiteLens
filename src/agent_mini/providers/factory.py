@@ -54,6 +54,8 @@ def create_quality_evaluator(provider: str, settings: Settings) -> BaseQualityEv
         raise ProviderConfigError(
             f"Quality provider '{normalized}' is unavailable; install agent-mini[{extra}]."
         ) from exc
+    except Exception as exc:
+        raise ProviderConfigError(f"Could not configure quality provider '{normalized}'.") from exc
 
 
 def _validate_quality_llm_settings(settings: Settings) -> None:
