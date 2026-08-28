@@ -45,10 +45,9 @@
 - 剩余风险：该机制已覆盖受控进程中断；机器掉电、磁盘损坏、远端 Qdrant 不可用或恢复过程中再次失败仍可能需要人工执行 `manage_documents.py recover` 或 reconcile。
 ## 3. Image Caption 检索策略
 
-- 建议内容：不要默认把图片 caption 混入正文；先独立保存为 `image_captions` 或 metadata，再通过配置决定是否拼接到检索文本，后续可做加权检索或图片专用召回。
-- 何时修改：MVP 文本 RAG 稳定后，且样例文档中图片、图表、流程图对问答质量有明显价值时修改。
-- 修改位置：`docs/SPEC.md` 的 Transform、数据模型、MCP 返回结构；`docs/ACCEPTANCE.md` 的 M2 验收。
-- 触发信号：用户需要“根据图表回答”“搜流程图”“返回图片引用”等能力。
+- 已完成：结构化 `image_captions`、页码传播、独立 `index_text`、可配置 Dense/BM25 增强、citation/MCP/Dashboard 输出和旧索引兼容均已落地；默认正文与默认检索行为不变。
+- 当前边界：项目只提供外部 extractor 注入点，不捆绑真实视觉模型、PDF 图片抽取或 OCR。
+- 后续工作：有真实图表样本和质量基线后，再选择视觉 provider，并评估加权检索、图片专用召回与失败降级。
 
 ## 4. Ragas / DeepEval 高级评估
 
@@ -64,10 +63,9 @@
 
 ## 6. Rerank provider 扩展
 
-- 建议内容：接入 Cross-Encoder 和 LLM Rerank，支持 Top-M 限制、超时、失败 fallback 和结构化排序结果。
-- 何时修改：Hybrid 检索 baseline 稳定，并且 golden test set 显示 Top-K 顺序质量不足时修改。
-- 修改位置：`docs/SPEC.md` 的检索链路和可插拔组件、`docs/ACCEPTANCE.md` 的 M2 验收。
-- 触发信号：召回能找到正确 chunk，但排序靠后，导致最终引用或回答质量不稳定。
+- 已完成：Cross-Encoder 和 LLM Rerank 已支持 Top-M、独立超时、严格输出校验、失败 fallback、熔断与结构化 Trace；默认 provider 保持 `none`。
+- 当前边界：线程预热保证查询可立即回退，但不能强制终止卡住的底层模型下载。
+- 后续工作：只有出现严格启动截止时间需求时，才改为进程隔离预热并由父进程超时终止。
 
 ## 7. 多格式文档摄取
 

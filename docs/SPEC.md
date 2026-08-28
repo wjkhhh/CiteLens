@@ -17,7 +17,7 @@
 - MVP 默认实现混合检索：Dense Embedding + Sparse BM25 + RRF 融合，可选接入 Rerank。
 - MVP 必须返回可追溯 citations，并具备低置信拒答机制。
 - MVP 必须记录最小 Query/Ingestion Trace，方便定位检索和摄取问题。
-- Dashboard、Ragas/DeepEval、多格式文档、多模态增强作为分阶段扩展，不阻塞 MVP 闭环。
+- 阶段 H 已交付 Dashboard、Ragas/DeepEval optional evaluator 与 Image Caption 检索增强；多格式文档和 Agentic RAG 保留到阶段 I。
 - 保持本地优先、易部署、可观测、可扩展的工程形态。
 
 ## 3. MVP 范围与分层交付
@@ -85,7 +85,7 @@ M2 用于增强可视化、评估和检索质量：
 - 用户在 MCP Client 中调用 `query_knowledge_hub`，系统返回相关片段、答案上下文和可追溯引用。
 - 开发者通过 CLI 脚本执行 ingest、query、evaluate，验证完整链路。
 - 开发者通过 trace 文件定位摄取和检索坏 Case。
-- 后续阶段中，开发者可通过 Dashboard 浏览已摄入文档、Chunk、图片、Trace 和评估结果。
+- 开发者可通过本地 Dashboard 浏览已摄入文档、Chunk、图片说明、Trace 和评估结果。
 
 ## 6. 功能需求
 
@@ -149,7 +149,7 @@ M2 用于增强可视化、评估和检索质量：
 - MVP 应记录 Ingestion Trace：`load`、`split`、`embed`、`upsert` 等阶段。
 - 每个阶段应记录 `elapsed_ms`、`method`、输入输出数量、候选分数、错误与 fallback 信息。
 - Trace 默认持久化为 JSON Lines：`logs/ingestion_trace.jsonl` 和 `logs/query_trace.jsonl`。
-- Dashboard 作为 M2 扩展，默认使用 Streamlit 构建，包含六个页面：
+- 阶段 H 已实现基于 Streamlit 的本地 Dashboard，包含六个页面：
   - 系统总览：展示当前组件配置和数据统计。
   - 数据浏览器：查看文档、Chunk、metadata 和图片。
   - Ingestion 管理：上传文件、触发摄取、查看进度、删除文档。
@@ -163,7 +163,7 @@ M2 用于增强可视化、评估和检索质量：
 - MVP 支持基于 golden test set 的轻量检索质量评估。
 - 评估集格式应包含 query、expected_chunk_ids、expected_sources、expected_answerable 等字段。
 - MVP 指标优先实现 hit@k、MRR、citation coverage、no-answer accuracy。
-- Ragas/DeepEval 在 M2 作为 optional extras 接入，未安装时应给出明确 ImportError 或降级提示。
+- 阶段 H 已将 Ragas/DeepEval 作为 optional extras 接入；未安装或配置不足时保留轻量结果并结构化降级。
 - 支持 CompositeEvaluator 并行执行多个 evaluator 并汇总结果。
 - 应提供 `scripts/evaluate.py` 或等价入口运行离线评估。
 - 应提供 E2E recall 回归测试，防止检索质量退化。
@@ -285,7 +285,7 @@ M2 用于增强可视化、评估和检索质量：
 - `query_knowledge_hub` 返回内容必须包含 citations 或明确 no-answer。
 - 能生成 Query Trace 与 Ingestion Trace。
 - 能运行 golden test set 轻量评估并输出 hit@k、MRR、citation coverage、no-answer accuracy。
-- Dashboard、Ragas/DeepEval、Image Caption 等扩展能力只有在进入对应阶段时才作为必验项。
+- 阶段 H 的 Dashboard、Ragas/DeepEval 与 Image Caption 已进入必验项，并由聚焦测试和跨模块离线 E2E 覆盖。
 
 ## 12. 项目阶段
 
@@ -296,8 +296,8 @@ M2 用于增强可视化、评估和检索质量：
 - 阶段 E：MCP Server 层与 Tools。
 - 阶段 F：端到端 MVP 验收。
 - 阶段 G：M1 稳定性强化。
-- 阶段 H：Dashboard 与高级评估扩展。
-- 阶段 I：M3 长期扩展。
+- 阶段 H：Dashboard 与高级评估扩展，已完成。
+- 阶段 I：M3 长期扩展，尚未开始。
 
 ## 13. 风险与待确认事项
 
@@ -306,9 +306,9 @@ M2 用于增强可视化、评估和检索质量：
 - 当前 `ChromaStore` 为 JSON 持久化实现，真实 Chroma provider 仍待后续设计；跨存储失败的进程内补偿已完成，持久化 WAL 与 forced-process-exit recovery 已完成并有回归覆盖。
 - 项目不进行商业发布，PyMuPDF 的商业许可证不是当前风险；仅当未来转为商业分发时复核适用许可。
 - Rerank 模型的默认选择、成本、延迟和本地可用性需要确认。
-- Vision caption 是否默认开启、使用哪个视觉模型、失败时如何降级需要确认。
+- Image Caption 数据链路已完成且默认关闭检索增强；真实视觉模型选择、图片抽取和质量基线仍待后续确认。
 - MCP 协议版本应跟踪当前稳定版本，并在实现时确认 SDK API。
-- Dashboard 是否进入 M2，需在 MVP + M1 完成后根据实际调试需求确认。
+- Dashboard 已作为本地单用户 M2 能力交付；认证、远程部署、多租户和并发治理仍属于阶段 I/生产化议题。
 - 评估指标阈值需要基于实际 golden test set 再确定。
 
 

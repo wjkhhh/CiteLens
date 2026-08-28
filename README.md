@@ -1,6 +1,6 @@
 # agent-mini
 
-agent-mini 是一个本地优先的 Python RAG MCP Server 项目。当前已完成阶段 A-G，并已进入阶段 H 的精排治理子阶段：工程骨架、可插拔接口层、PDF 摄取链路、本地 hybrid retrieval、query trace、轻量评估、最小 MCP Stdio Server 与 `query_knowledge_hub` tool，以及 ingest -> query -> MCP -> evaluate 的端到端 MVP 验收闭环。阶段 G 已完成 M1 稳定性强化，包含默认关闭的可选 LLM answer synthesis、文本可提取 PDF parser fallback、rebuild、重复 source-version manifest 检测、best-effort repair 和进程内补偿。
+agent-mini 是一个本地优先的 Python RAG MCP Server 项目。阶段 H（M2）已完成，阶段 I（M3）尚未开始。当前具备 PDF 摄取、hybrid retrieval、可选 LLM/Cross-Encoder 精排、MCP `query_knowledge_hub`、citations/no-answer、trace、轻量与可选生成质量评估、Image Caption 检索增强，以及六页面本地 Dashboard。阶段 G 的 PDF fallback、文档一致性治理和崩溃恢复能力继续保留。
 
 ## 当前能力
 
@@ -20,6 +20,9 @@ agent-mini 是一个本地优先的 Python RAG MCP Server 项目。当前已完�
 - Evaluation：golden JSONL + hit/MRR/no-answer/source coverage 指标
 - MCP：最小 JSON-RPC/Stdio Server，暴露 `query_knowledge_hub` tool
 - LLM answer synthesis：默认关闭，开启后仅基于已检索 chunks 生成答案
+- Image Caption：结构化保存，默认不参与检索；显式启用后只增强索引文本
+- Quality Evaluation：Ragas/DeepEval 独立 optional extras，默认不导入、不联网
+- Dashboard：六页面本地单用户管理台，Streamlit 为独立 optional extra
 
 ## 安装
 
@@ -47,7 +50,7 @@ powershell -ExecutionPolicy Bypass -File scripts\verify.ps1
 - `ruff format --check .`
 - `pytest`
 - `python -m build --no-isolation`
-- e2e 已加入 MCP stdio 子进程测试和阶段 F MVP 端到端闭环测试；完整验证需运行 `scripts/verify.ps1`
+- e2e 已覆盖 MCP stdio、阶段 F MVP 闭环和阶段 H Caption/Dashboard/Quality/Trace 跨模块闭环；完整验证需运行 `scripts/verify.ps1`
 
 验证使用非隔离构建是为了复用 bootstrap 已安装的固定环境，避免离线或受限网络下再次下载构建后端。需要发布前验证一个全新的隔离构建环境时，可在允许联网的环境显式运行 `python -m build`。
 
@@ -224,7 +227,7 @@ powershell -ExecutionPolicy Bypass -File scripts\verify_external_qdrant_embeddin
 
 该基线只在临时本地目录和本次独立 Qdrant collection 中运行；样本目录通过命令行传入，绝对路径不会写入仓库。为避免 RRF 分数尺度影响排序统计，脚本在自身的临时配置中将 `min_score` 设为 `0.0`，默认关闭 LLM answer synthesis；输出是当前检索质量快照，不将指标阈值当作通过/失败条件。DashScope 兼容 embedding 默认每批最多发送 10 条，可用 `EMBED_BATCH_SIZE` 按 provider 限制调整。
 
-命令完成后会输出逐用例诊断（期望来源、实际首位来源、命中名次、最佳分数和可回答判断），用于定位回归。基线分为 recall（固定 min_score=0.0）与 answerability（使用真实配置）两部分，避免关闭拒答时的结果被误读。P0 已将 min_score 的比较对象改为 dense 检索的最高置信度，不再比较 RRF 排名分数；DashScope + Qdrant 的初始校准值为 0.53。初始校准基线的 7 份样本、56 chunks、7 个正例和 3 个难负例的 answerability no-answer accuracy 为 1.0。该阈值依赖当前模型与语料，变更 embedding、chunking 或语料后必须重新校准。
+命令完成后会输出逐用例诊断（期望来源、实际首位来源、命中名次、最佳分数和可回答判断），用于定位回归。基线分为 recall（固定 min_score=0.0）与 answerability（使用真实配置）两部分，避免关闭拒答时的结果被误读。P0 已将 min_score 的比较对象改为 dense 检索的最高置信度，不再比较 RRF 排名分数。本地 HashEmbedding 默认值保持 `0.2`；只有真实服务示例中的 DashScope + Qdrant 使用初始校准值 `0.53`。初始校准基线的 7 份样本、56 chunks、7 个正例和 3 个难负例的 answerability no-answer accuracy 为 1.0。该阈值依赖当前模型与语料，变更 embedding、chunking 或语料后必须重新校准。
 
 BM25 现使用 CJK 双字词兜底与英文停用词过滤。已有 BM25 索引在首次读取时会根据 `tokenizer_version` 从保存的 chunk 文本自动重建词项，不需要重建向量或重新摄取。混合检索可通过 `retrieval.candidate_multiplier`、`retrieval.rrf_rank_constant`、`retrieval.dense_weight` 与 `retrieval.sparse_weight` 调整；Query Trace 的 fusion 阶段记录最终 Top-K 和完整候选池的 Dense、Sparse 与最终排名。
 

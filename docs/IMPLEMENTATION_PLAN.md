@@ -4,10 +4,10 @@
 
 ## 1. 当前阶段
 
-- 阶段名称：阶段 H：M2 精排子阶段
-- 目标：在阶段 F MVP 闭环之上，按最小路径补充真实 provider 与可选 LLM answer synthesis，同时保持默认本地验证稳定。
-- 状态：阶段 G 已完成；阶段 H 正在推进，已完成可选 LLM Top-M 与 Cross-Encoder reranker 的首请求预热治理，默认离线行为保持不变。
-- 最近完成：阶段 G 补齐 rebuild、重复 source-version manifest 检测、best-effort repair 与进程内补偿，并保持默认本地验证外部服务无关。
+- 阶段名称：阶段 H 已完成；阶段 I 未开始
+- 目标：保持阶段 H 默认离线、可选依赖和安全降级边界，阶段 I 仅在明确授权后启动。
+- 状态：M2 Dashboard、高级评估、精排治理和 Image Caption 已完成，并通过跨模块离线 E2E 收口。
+- 最近完成：修复首个 PDF chunk 页码/caption 关联边界，稳定阈值与离线构建配置，并完成 Phase H 集成验收。
 
 ## 2. 执行原则
 
@@ -103,6 +103,7 @@
 - [x] 修复真实 PDF baseline CLI 的 `--case-index` 参数转发，并完成中英文目标用例和完整 18 用例 Cross-Encoder 验证。
 - [x] 将 Ragas / DeepEval 作为 optional evaluator 接入：独立 extras、懒加载、逐 case 降级和 CLI opt-in。
 - [x] 增强 Image Caption 字段、配置和返回能力：外部 extractor、独立 index text、citation/MCP 输出和旧索引兼容。
+- [x] 完成本地 `0.2` / 真实 DashScope `0.53` 阈值分离、非隔离离线 build 和 Phase H 跨模块 E2E。
 
 ### 阶段 I：M3 长期扩展
 
@@ -122,8 +123,8 @@ MVP 验证阶段：
 
 - lint：`ruff check .` 和 `ruff format --check .`
 - test：`pytest`
-- build：`python -m build`
-- e2e：最小 ingest/query/MCP/evaluate 冒烟测试；暂未配置时输出 `SKIP`
+- build：`python -m build --no-isolation`
+- e2e：MCP stdio、阶段 F ingest/query/MCP/evaluate 和阶段 H 跨模块离线验收
 - protocol：MCP 子进程 stdout/stderr 协议测试；进入阶段 E 后补齐
 
 ## 5. 进度记录
@@ -162,17 +163,17 @@ MVP 验证阶段：
 | 2026-07-22 | 阶段 G / P1 | 扩展真实 PDF 基线至 18 用例（15 正例、3 难负例）并输出完整候选池排名；真实结果 Hit@3 0.7222 / MRR 0.5833 / no-answer accuracy 1.0，两个未命中正例均已在 Dense 候选池第 1 或第 2，确认应由 M2 Top-M reranker 解决精排而非继续调 RRF | 完成 |
 | 2026-07-22 | 阶段 H / M2 | 接入可选 LLM Top-M reranker：完整 RRF 候选池先精排再截断，严格校验 chunk_id 集合，异常时回退 RRF，并记录 rerank Trace；默认 provider 为 none | 完成 |
 | 2026-07-22 | 阶段 H / M2 验证 | 真实 LLM smoke 通过；英文 Precision@5 用例将目标从 RRF 第 6 位提升到第 1 位。18 用例全量精排两次超过 8 分钟，中文图片定向用例超过 3 分钟，保留默认关闭和失败回退 | 部分完成 |
-| 2026-07-22 | 阶段 H / P0-P1 | LLM 精排改用独立超时；检索管线增加失败阈值、冷却熔断、Trace 字段和 RRF 直回退；接入延迟加载的可选 Cross-Encoder provider 与 `rerank` extra，默认行为不变 | 完成（真实模型效果基线待验证） |
+| 2026-07-22 | 阶段 H / P0-P1 | LLM 精排改用独立超时；检索管线增加失败阈值、冷却熔断、Trace 字段和 RRF 直回退；接入延迟加载的可选 Cross-Encoder provider 与 `rerank` extra，默认行为不变 | 完成 |
 | 2026-07-23 | 阶段 H / P0 | Cross-Encoder 增加 `idle/warming/ready/failed` 后台预热状态机；预热期查询直接回退 RRF 且不触发熔断；新增 `scripts/warm_reranker.py`，真实缓存 MMARCO 预热返回 `ready`（约 75 秒） | 完成 |
+| 2026-08-28 | 阶段 H / M2 收口 | 完成六页面 Dashboard、Ragas/DeepEval optional evaluator、Image Caption 独立索引文本、阈值/离线 build 契约和跨模块 E2E；首个 PDF chunk 页码/caption 关联缺陷已回归修复 | 完成 |
 
 ## 6. 待确认事项
 
-- 默认 embedding provider 是否需要本地 Ollama fallback。
-- MarkItDown 样例 PDF 解析质量是否满足 MVP。
-- no-answer 阈值的初始默认值。
-- 是否在阶段 D 后续将本地 JSON 版 `ChromaStore` 替换为真实 Chroma 依赖，还是等到 MCP 闭环稳定后再替换。
+- 是否以及何时进入阶段 I，必须由明确的多格式、Agentic RAG 或生产部署需求触发。
+- 默认 embedding 继续使用离线 HashEmbedding；是否增加本地 Ollama fallback 留待真实使用需求确认。
+- 真实视觉 provider、参考答案指标、进程隔离模型预热和生产 Dashboard 鉴权/部署继续留在 backlog。
+- 当前本地 JSON 版 `ChromaStore` 是否替换为真实 Chroma，需先有明确的兼容性或性能收益证据。
 
 ## 7. 阶段 G 收尾记录
 
 rebuild-by-source 不承担首次摄取；source_missing 返回后不改变存储。reconcile --repair 是文档级 best-effort，未收敛漂移保留非零退出。本阶段保持 query/MCP 合同和默认离线验证不变；真实 Qdrant、阿里 embedding 与 LLM 的主动漂移、repair、二次检索和 cleanup 已验证通过。阶段 G 指定聚焦测试为 64 passed in 10.59s；Python 3.11.7 下 scripts/verify.ps1 最新通过 Ruff、152 passed、build 和 2 E2E，exit 0。持久化 WAL 与 forced-process-exit recovery 已完成并有回归覆盖，项目不商业发布，PyMuPDF 商业许可证不构成当前项目风险。
-| 2026-07-22 | 阶段 H / P0-P1 | LLM 精排改用独立超时；检索管线增加失败阈值、冷却熔断、Trace 字段和 RRF 直回退；接入延迟加载的可选 Cross-Encoder provider 与 `rerank` extra，默认行为不变 | 完成（真实模型效果基线待验证） |

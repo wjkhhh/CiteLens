@@ -1,11 +1,11 @@
 # 验收标准
 
-本文档定义项目各阶段完成时必须满足的验收条件。当前项目已完成阶段 A-G，其中阶段 G 完成 M1 存储一致性强化。M2/M3 扩展项只有进入对应阶段后才提升为必验项。
+本文档定义项目各阶段完成时必须满足的验收条件。当前项目已完成阶段 A-H；阶段 H 完成 M2 Dashboard、高级评估、精排治理和 Image Caption，阶段 I 尚未开始。
 
 ## 1. 当前验收状态
 
-- 当前阶段：阶段 H：M2 精排子阶段已开始，包括真实 provider、可选 LLM answer synthesis、PDF fallback 和存储一致性 repair/compensation。
-- 最近完成：阶段 G 已完成 rebuild、重复 source-version manifest 检测、best-effort repair 和进程内补偿；既有 query/MCP 合同及默认离线验证不变。
+- 当前阶段：阶段 H 已完成；阶段 I 未开始。
+- 最近完成：六页面 Dashboard、Ragas/DeepEval optional evaluator、Image Caption 独立索引文本与跨模块离线 E2E；既有 query/MCP 合同及默认离线验证不变。
 - 最新验证命令：`powershell -ExecutionPolicy Bypass -File scripts/verify.ps1`。
 - 最新验证结果：阶段 G 指定聚焦测试为 64 passed in 10.59s。Python 3.11.7 下 scripts/verify.ps1 通过：Ruff 通过、152 passed、build 通过、2 E2E 通过，exit 0。
 - 当前验证注意：请确保使用项目 `.venv`（Python 3.11.7）运行验证。
@@ -73,7 +73,7 @@
 - [x] Qdrant、DashScope/OpenAI-compatible embedding、DeepSeek/OpenAI-compatible LLM adapter 已实现；真实服务连通性通过 `scripts/verify_real_services.py` 单独验收。
 - [x] DashScope/OpenAI-compatible embedding + Qdrant 的 ingest/query/citations/trace/cleanup 链路已沉淀为 `scripts/verify_real_ingest_query.py` opt-in 验证；不进入默认 `scripts/verify.ps1`。
 - [x] 查询管线支持默认关闭的可选 LLM answer synthesis；开启后仅在 no-answer 未触发时基于检索 chunks 生成 `answer`。
-- [ ] 真实 Chroma、Ollama、FAISS、Ragas/DeepEval 尚未实现，进入后续阶段后另行验收。
+- [ ] 真实 Chroma、Ollama、FAISS 尚未实现，进入后续阶段后另行验收；Ragas/DeepEval optional adapter 已在阶段 H 完成。
 
 ## 8. 阶段 E 验收：MCP Server 层与 Tools
 
@@ -140,7 +140,7 @@
 - [x] Chroma、BM25、Qdrant 可持久化 `index_text`，并兼容没有该字段的旧记录。
 - [x] Ingestion Trace 记录 caption 启用状态、说明数量和增强 chunk 数量。
 - [x] Citation structured payload 和 MCP Markdown 在存在图片说明时返回对应信息；无说明时保持旧 payload 兼容。
-- [ ] 真实视觉模型、PDF 图片抽取、OCR 和 caption 质量基线仍属于外部 provider/后续优化，不作为本阶段默认依赖。
+- 延期边界：真实视觉模型、PDF 图片抽取、OCR 和 caption 质量基线属于外部 provider/后续优化，不作为阶段 H 默认依赖。
 
 ## 10.3 阶段 H 验收：可选生成质量评估
 
@@ -152,8 +152,8 @@
 - [x] `--quality-provider` 为显式 opt-in；依赖或配置不可用时保留轻量结果并返回结构化 `skip`。
 - [x] 单 case 质量失败不会中断后续 cases；汇总状态覆盖 `ok`、`skip`、`partial_error` 和 `error`。
 - [x] 离线测试使用 fake provider；已安装的 DeepEval 4.x 完成无网络构造冒烟。
-- [ ] 真实 judge 调用、成本/延迟基线和跨 provider 校准仍为 opt-in 后续验证。
-- [ ] golden 增加参考答案之前，不启用 context precision/recall 等 reference-dependent 指标。
+- 延期边界：真实 judge 调用、成本/延迟基线和跨 provider 校准仍为 opt-in 后续验证。
+- 延期边界：golden 增加参考答案之前，不启用 context precision/recall 等 reference-dependent 指标。
 
 ## 10.4 阶段 H 验收：本地 Streamlit Dashboard
 
@@ -166,7 +166,15 @@
 - [x] 删除、repair、recover 具有 UI 与 service 双重确认门；外部质量 provider 另有成本/网络确认。
 - [x] trace 单行损坏不会阻断其他记录，并只报告行号而不回显原始内容。
 - [x] launcher 在参数解析后才探测 Streamlit；`verify_dashboard.py` 可离线 PASS 或明确 SKIP。
-- [ ] Dashboard 仍是本地单用户工具，不含认证、远程部署、多租户或并发写入治理。
+- 延期边界：Dashboard 保持本地单用户，不含认证、远程部署、多租户或并发写入治理。
+
+## 10.5 阶段 H 跨模块与构建收口验收
+
+- [x] 本地 HashEmbedding 配置保持 `no_answer.min_score=0.2`，真实 DashScope 示例使用已校准的 `0.53` 并注明适用边界。
+- [x] bootstrap 安装 `setuptools`/`wheel`；统一验证使用 `python -m build --no-isolation`，不会隐式修改环境。
+- [x] 跨模块离线 E2E 证明 Dashboard 摄取可传播页绑定 caption，caption-only 查询可命中且返回原始正文、结构化 caption citation、轻量与质量指标以及有效 query/ingestion trace。
+- [x] 阶段 H 聚焦命令：`python -m pytest tests/test_image_captions.py tests/test_quality_evaluators.py tests/test_quality_evaluation.py tests/test_dashboard_trace_reader.py tests/test_dashboard_services.py tests/test_dashboard_pages.py tests/test_verify_dashboard.py tests/e2e/test_phase_h_flow.py -v`。
+- [x] 全量命令：`powershell -ExecutionPolicy Bypass -File scripts/verify.ps1`。
 
 ## 11. 当前已知限制
 
@@ -191,8 +199,8 @@ powershell -ExecutionPolicy Bypass -File scripts/verify.ps1
 - [x] `ruff check .` 通过。
 - [x] `ruff format --check .` 通过。
 - [x] `pytest` 通过。
-- [x] `python -m build` 通过。
-- [x] e2e 已覆盖 MCP stdio 和阶段 F MVP 闭环。
+- [x] `python -m build --no-isolation` 通过。
+- [x] e2e 已覆盖 MCP stdio、阶段 F MVP 闭环和阶段 H 跨模块闭环。
 
 ## 13. M1/M2/M3 扩展触发条件
 
