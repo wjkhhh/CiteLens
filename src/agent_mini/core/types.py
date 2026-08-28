@@ -16,6 +16,19 @@ def _now_iso() -> str:
 
 
 @dataclass(frozen=True)
+class ImageCaption:
+    image_id: str
+    page: int | str | None
+    source_ref: str
+    caption: str
+    provider: str | None = None
+    confidence: float | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
 class Document:
     id: str
     source: str

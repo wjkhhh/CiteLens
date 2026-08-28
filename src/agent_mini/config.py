@@ -54,6 +54,8 @@ class Settings:
     llm_model_id: str = ""
     llm_timeout: int = 60
     llm_answer_enabled: bool = False
+    image_captions_include_in_retrieval: bool = False
+    image_caption_max_chars: int = 500
 
     @classmethod
     def load(cls, path: str | os.PathLike[str] | None = None) -> Settings:
@@ -170,6 +172,19 @@ class Settings:
             llm_answer_enabled=_parse_bool(
                 _env("AGENT_MINI_ENABLE_LLM_ANSWER", _get(raw, "llm.answer_enabled", False))
             ),
+            image_captions_include_in_retrieval=_parse_bool(
+                _env(
+                    "AGENT_MINI_INCLUDE_IMAGE_CAPTIONS_IN_RETRIEVAL",
+                    _get(raw, "image_captions.include_in_retrieval", False),
+                )
+            ),
+            image_caption_max_chars=_positive_int(
+                _env(
+                    "AGENT_MINI_IMAGE_CAPTION_MAX_CHARS",
+                    _get(raw, "image_captions.max_chars_per_caption", 500),
+                ),
+                name="image_captions.max_chars_per_caption",
+            ),
         )
 
 
@@ -271,6 +286,13 @@ def _parse_bool(value: Any) -> bool:
         if lowered in {"0", "false", "no", "off"}:
             return False
     return bool(value)
+
+
+def _positive_int(value: Any, *, name: str) -> int:
+    parsed = int(value)
+    if parsed <= 0:
+        raise ValueError(f"{name} must be positive.")
+    return parsed
 
 
 def _get(data: dict[str, Any], dotted_key: str, default: Any) -> Any:

@@ -27,3 +27,7 @@ no_answer:
   min_score: 0.2
   min_sources: 1
   citation_required: true
+
+image_captions:
+  include_in_retrieval: false
+  max_chars_per_caption: 500
