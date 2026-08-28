@@ -1,17 +1,31 @@
 # 功能：验证图片说明规范化、页码关联、配置和检索文本增强边界。
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 
 import pytest
 
 from agent_mini.config import Settings
-from agent_mini.core.types import Chunk, ImageCaption
+from agent_mini.core.types import Chunk, ChunkRecord, ImageCaption
+from agent_mini.ingestion.encoding import DenseEncoder
 from agent_mini.ingestion.image_captions import (
     build_index_text,
     captions_for_chunk,
     normalize_image_captions,
 )
+from agent_mini.libs.embedding.base import BaseEmbedding
+from agent_mini.libs.vector_store.chroma import ChromaStore
+
+
+class RecordingEmbedding(BaseEmbedding):
+    def __init__(self) -> None:
+        self.texts: list[str] = []
+        self.model_name = "recording"
+
+    def embed_texts(self, texts: list[str]) -> list[list[float]]:
+        self.texts.extend(texts)
+        return [[1.0, 0.0] for _ in texts]
 
 
 def test_normalizes_captions_and_selects_matching_page() -> None:
@@ -99,3 +113,77 @@ def test_build_index_text_is_default_off_and_deterministic() -> None:
         metadata={"page": 2, "image_captions": [caption.to_dict(), caption.to_dict()]},
     )
     assert build_index_text(duplicate, enabled=True, max_chars=3).count("[Image caption]") == 1
+
+
+def test_dense_encoder_separates_original_text_from_caption_index_text() -> None:
+    embedding = RecordingEmbedding()
+    caption = ImageCaption("img-1", 2, "p2", "第二页流程图")
+    chunk = Chunk(
+        id="chunk-1",
+        document_id="doc-1",
+        chunk_index=0,
+        text="原始正文",
+        metadata={"page": 2, "image_captions": [caption.to_dict()]},
+    )
+
+    record = DenseEncoder(embedding, include_image_captions=True, max_caption_chars=20).encode(
+        [chunk]
+    )[0]
+
+    assert record.text == "原始正文"
+    assert record.index_text == "原始正文\n\n[Image caption] 第二页流程图"
+    assert embedding.texts == [record.index_text]
+
+
+def test_dense_encoder_default_keeps_legacy_index_behavior() -> None:
+    embedding = RecordingEmbedding()
+    chunk = Chunk(
+        id="chunk-1",
+        document_id="doc-1",
+        chunk_index=0,
+        text="原始正文",
+        metadata={
+            "page": 2,
+            "image_captions": [ImageCaption("img-1", 2, "p2", "流程图").to_dict()],
+        },
+    )
+
+    record = DenseEncoder(embedding).encode([chunk])[0]
+
+    assert record.index_text is None
+    assert embedding.texts == ["原始正文"]
+
+
+def test_chroma_round_trips_index_text_and_loads_legacy_records(tmp_path) -> None:
+    store = ChromaStore(tmp_path / "new")
+    record = ChunkRecord(
+        chunk_id="chunk-new",
+        text="正文",
+        index_text="正文\n\n[Image caption] 图示",
+        embedding=[1.0, 0.0],
+    )
+    store.upsert([record])
+
+    assert ChromaStore(tmp_path / "new").get_by_ids(["chunk-new"])[0] == record
+
+    legacy_path = tmp_path / "legacy" / "records.json"
+    legacy_path.parent.mkdir(parents=True)
+    legacy_path.write_text(
+        json.dumps(
+            {
+                "records": {
+                    "chunk-old": {
+                        "text": "旧正文",
+                        "metadata": {},
+                        "embedding": [1.0, 0.0],
+                    }
+                }
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    legacy = ChromaStore(legacy_path.parent).get_by_ids(["chunk-old"])[0]
+    assert legacy.text == "旧正文"
+    assert legacy.index_text is None

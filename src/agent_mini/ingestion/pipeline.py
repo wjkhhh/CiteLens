@@ -10,6 +10,7 @@ from typing import TypeVar
 from agent_mini.core.types import Document, IndexManifest, TraceContext
 from agent_mini.ingestion.encoding import DenseEncoder
 from agent_mini.ingestion.file_integrity import SQLiteFileIntegrityStore, compute_file_sha256
+from agent_mini.ingestion.image_captions import build_index_text, captions_for_chunk
 from agent_mini.ingestion.loaders.base import BaseLoader
 from agent_mini.ingestion.storage.bm25 import BM25Indexer
 from agent_mini.ingestion.trace import JsonlTraceLogger
@@ -70,10 +71,18 @@ class IngestionPipeline:
         manifest_store: IndexManifestStore | None = None,
         trace_logger: JsonlTraceLogger | None = None,
         transaction_wal: JsonlIngestionWal | None = None,
+        include_image_captions: bool = False,
+        max_caption_chars: int = 500,
     ) -> None:
         self.loader = loader
         self.splitter = splitter
-        self.encoder = DenseEncoder(embedding)
+        self.encoder = DenseEncoder(
+            embedding,
+            include_image_captions=include_image_captions,
+            max_caption_chars=max_caption_chars,
+        )
+        self.include_image_captions = include_image_captions
+        self.max_caption_chars = max_caption_chars
         self.vector_store = vector_store
         self.bm25 = bm25
         self.integrity_store = integrity_store
@@ -155,6 +164,26 @@ class IngestionPipeline:
                     "split",
                     self.splitter.__class__.__name__,
                     lambda: self.splitter.split(document),
+                )
+                caption_count = sum(len(captions_for_chunk(chunk.metadata)) for chunk in chunks)
+                enhanced_chunk_count = sum(
+                    build_index_text(
+                        chunk,
+                        enabled=self.include_image_captions,
+                        max_chars=self.max_caption_chars,
+                    )
+                    != chunk.text
+                    for chunk in chunks
+                )
+                trace.record_stage(
+                    "caption_enrichment",
+                    method="build_index_text",
+                    elapsed_ms=0.0,
+                    details={
+                        "enabled": self.include_image_captions,
+                        "caption_count": caption_count,
+                        "enhanced_chunk_count": enhanced_chunk_count,
+                    },
                 )
                 new_ids = [chunk.id for chunk in chunks]
                 if transaction is None:

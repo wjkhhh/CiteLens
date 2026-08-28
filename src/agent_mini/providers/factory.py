@@ -126,6 +126,8 @@ def create_ingestion_pipeline(settings: Settings) -> IngestionPipeline:
         manifest_store=create_manifest_store(settings),
         trace_logger=JsonlTraceLogger(settings.log_dir / "ingestion_trace.jsonl"),
         transaction_wal=create_ingestion_wal(settings),
+        include_image_captions=settings.image_captions_include_in_retrieval,
+        max_caption_chars=settings.image_caption_max_chars,
     )
 
 
@@ -169,6 +171,8 @@ def create_document_manager(settings: Settings) -> DocumentManager:
         manifest_store=manifest_store,
         trace_logger=JsonlTraceLogger(settings.log_dir / "ingestion_trace.jsonl"),
         transaction_wal=create_ingestion_wal(settings),
+        include_image_captions=settings.image_captions_include_in_retrieval,
+        max_caption_chars=settings.image_caption_max_chars,
     )
     return DocumentManager(
         vector_store=vector_store,

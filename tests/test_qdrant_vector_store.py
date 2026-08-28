@@ -30,6 +30,7 @@ def test_qdrant_vector_store_upsert_query_get_and_delete_use_rest_contract():
                         "score": 0.9,
                         "payload": {
                             "text": "Alpha text",
+                            "index_text": "Alpha text\n\n[Image caption] Diagram",
                             "metadata": {"collection": "manuals", "source": "a.pdf"},
                             "embedding_model": "dashscope:text-embedding-v3",
                             "embedding_dim": 2,
@@ -44,6 +45,7 @@ def test_qdrant_vector_store_upsert_query_get_and_delete_use_rest_contract():
                         "vector": [0.1, 0.2],
                         "payload": {
                             "text": "Alpha text",
+                            "index_text": "Alpha text\n\n[Image caption] Diagram",
                             "metadata": {"collection": "manuals", "source": "a.pdf"},
                             "embedding_model": "dashscope:text-embedding-v3",
                             "embedding_dim": 2,
@@ -66,6 +68,7 @@ def test_qdrant_vector_store_upsert_query_get_and_delete_use_rest_contract():
     record = ChunkRecord(
         chunk_id="chunk-1",
         text="Alpha text",
+        index_text="Alpha text\n\n[Image caption] Diagram",
         metadata={"collection": "manuals", "source": "a.pdf"},
         embedding=[0.1, 0.2],
         embedding_model="dashscope:text-embedding-v3",
@@ -83,6 +86,7 @@ def test_qdrant_vector_store_upsert_query_get_and_delete_use_rest_contract():
     assert fetched[0] == record
     assert http.requests[0]["method"] == "PUT"
     assert http.requests[0]["url"].endswith("/points?wait=true")
+    assert http.requests[0]["payload"]["points"][0]["payload"]["index_text"] == record.index_text
     assert http.requests[1]["payload"]["filter"]["must"][0]["key"] == "metadata.collection"
     assert http.requests[3]["method"] == "POST"
     assert http.requests[3]["url"].endswith("/points/count")

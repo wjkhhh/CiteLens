@@ -57,3 +57,25 @@ def test_bm25_rebuilds_legacy_terms_when_tokenizer_version_changes(tmp_path):
     assert indexer.query("检索系统", top_k=1)[0].chunk_id == "legacy"
     persisted = json.loads(index_path.read_text(encoding="utf-8"))
     assert persisted["tokenizer_version"] == indexer.tokenizer_version
+
+
+def test_bm25_indexes_caption_text_but_returns_original_chunk_text(tmp_path):
+    indexer = BM25Indexer(tmp_path / "bm25")
+    indexer.upsert(
+        [
+            ChunkRecord(
+                chunk_id="captioned",
+                text="原始正文",
+                index_text="原始正文\n\n[Image caption] 涡轮泵结构示意图",
+                metadata={"source": "manual.pdf"},
+            )
+        ]
+    )
+
+    results = indexer.query("涡轮泵结构", top_k=1)
+
+    assert results[0].chunk_id == "captioned"
+    assert results[0].text == "原始正文"
+    assert BM25Indexer(tmp_path / "bm25").get_by_ids(["captioned"])[0].index_text == (
+        "原始正文\n\n[Image caption] 涡轮泵结构示意图"
+    )

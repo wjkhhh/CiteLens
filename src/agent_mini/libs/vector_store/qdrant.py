@@ -214,6 +214,7 @@ def _payload_from_record(record: ChunkRecord) -> dict[str, Any]:
     return {
         "chunk_id": record.chunk_id,
         "text": record.text,
+        "index_text": record.index_text,
         "metadata": dict(record.metadata),
         "embedding_model": record.embedding_model,
         "embedding_dim": record.embedding_dim,
@@ -254,6 +255,7 @@ def _record_from_point(point: dict[str, Any]) -> ChunkRecord:
     return ChunkRecord(
         chunk_id=str(payload.get("chunk_id", point.get("id"))),
         text=str(payload.get("text", "")),
+        index_text=payload.get("index_text"),
         metadata=dict(metadata) if isinstance(metadata, dict) else {},
         embedding=point.get("vector") if isinstance(point.get("vector"), list) else None,
         embedding_model=payload.get("embedding_model"),

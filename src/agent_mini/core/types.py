@@ -62,6 +62,7 @@ class Chunk:
 class ChunkRecord:
     chunk_id: str
     text: str
+    index_text: str | None = None
     metadata: Metadata = field(default_factory=dict)
     embedding: list[float] | None = None
     embedding_model: str | None = None

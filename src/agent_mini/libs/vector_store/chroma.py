@@ -82,6 +82,7 @@ class ChromaStore(BaseVectorStore):
             chunk_id: ChunkRecord(
                 chunk_id=chunk_id,
                 text=payload["text"],
+                index_text=payload.get("index_text"),
                 metadata=payload.get("metadata", {}),
                 embedding=payload.get("embedding"),
                 embedding_model=payload.get("embedding_model"),

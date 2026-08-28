@@ -56,9 +56,11 @@ class BM25Indexer:
 
     def upsert(self, records: list[ChunkRecord]) -> int:
         for record in records:
-            terms = Counter(_tokenize(record.text))
+            index_text = record.index_text or record.text
+            terms = Counter(_tokenize(index_text))
             self._documents[record.chunk_id] = {
                 "text": record.text,
+                "index_text": record.index_text,
                 "metadata": dict(record.metadata),
                 "terms": dict(terms),
                 "length": sum(terms.values()),
@@ -102,6 +104,7 @@ class BM25Indexer:
                 ChunkRecord(
                     chunk_id=chunk_id,
                     text=str(document["text"]),
+                    index_text=document.get("index_text"),
                     metadata=dict(document.get("metadata", {})),
                     sparse_terms=dict(document.get("terms", {})),
                 )
@@ -155,7 +158,9 @@ class BM25Indexer:
         needs_migration = raw.get("tokenizer_version") != self.tokenizer_version
         if needs_migration:
             for document in documents.values():
-                terms = Counter(_tokenize(str(document.get("text", ""))))
+                terms = Counter(
+                    _tokenize(str(document.get("index_text") or document.get("text", "")))
+                )
                 document["terms"] = dict(terms)
                 document["length"] = sum(terms.values())
         return documents, needs_migration

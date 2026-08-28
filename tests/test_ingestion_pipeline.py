@@ -92,6 +92,47 @@ def test_pipeline_ingests_pdf_into_dense_and_bm25_indexes_with_trace(tmp_path):
     assert len((tmp_path / "traces.jsonl").read_text(encoding="utf-8").splitlines()) == 2
 
 
+def test_pipeline_records_caption_enrichment_and_indexes_caption_text(tmp_path):
+    pdf_path = tmp_path / "guide.pdf"
+    pdf_path.write_bytes(b"fake")
+    trace_path = tmp_path / "traces.jsonl"
+    bm25 = BM25Indexer(tmp_path / "bm25")
+    pipeline = IngestionPipeline(
+        loader=PdfLoader(
+            converter=lambda _: "原始正文",
+            image_caption_extractor=lambda _: [
+                {
+                    "image_id": "img-1",
+                    "source_ref": "images/1.png",
+                    "caption": "涡轮泵结构示意图",
+                }
+            ],
+        ),
+        splitter=RecursiveSplitter(chunk_size=1000, chunk_overlap=0),
+        embedding=HashEmbedding(dimension=8),
+        vector_store=ChromaStore(tmp_path / "chroma"),
+        bm25=bm25,
+        integrity_store=SQLiteFileIntegrityStore(tmp_path / "history.sqlite3"),
+        trace_logger=JsonlTraceLogger(trace_path),
+        include_image_captions=True,
+        max_caption_chars=100,
+    )
+
+    result = pipeline.run(pdf_path)
+
+    assert bm25.query("涡轮泵结构", top_k=1)[0].text != ""
+    stored = ChromaStore(tmp_path / "chroma").get_by_ids(result.chunk_ids or [])[0]
+    assert stored.index_text is not None
+    assert "涡轮泵结构示意图" in stored.index_text
+    trace = json.loads(trace_path.read_text(encoding="utf-8"))
+    stage = next(item for item in trace["stages"] if item["stage"] == "caption_enrichment")
+    assert stage["details"] == {
+        "enabled": True,
+        "caption_count": 1,
+        "enhanced_chunk_count": 1,
+    }
+
+
 def test_pipeline_force_reprocesses_an_unchanged_file(tmp_path):
     pdf_path = tmp_path / "guide.pdf"
     pdf_path.write_bytes(b"%PDF-1.4 fake")
