@@ -24,6 +24,9 @@ quality-ragas = [
 quality-deepeval = [
     "deepeval>=4,<5",
 ]
+dashboard = [
+    "streamlit>=1.40,<2",
+]
 dev = [
     "build>=1.2",
     "pytest>=8",
