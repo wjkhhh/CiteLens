@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from agent_mini.libs.evaluator.lightweight import LightweightEvaluator
+from agent_mini.libs.evaluator.quality import BaseQualityEvaluator, QualityEvaluationInput
 from agent_mini.retrieval.pipeline import RetrievalPipeline
 
 
@@ -35,9 +36,13 @@ def evaluate_golden(
     pipeline: RetrievalPipeline,
     cases: list[GoldenCase],
     top_k: int,
+    quality_evaluator: BaseQualityEvaluator | None = None,
 ) -> dict[str, Any]:
     evaluator = LightweightEvaluator()
     case_metrics: list[dict[str, Any]] = []
+    quality_cases: list[dict[str, Any]] = []
+    successful_quality_metrics: list[dict[str, float | str]] = []
+    quality_error_count = 0
     for case in cases:
         response = pipeline.query(case.query, top_k=top_k, collection=case.collection)
         case_metrics.append(
@@ -50,12 +55,63 @@ def evaluate_golden(
                 answered=response.answerable,
             )
         )
+        if quality_evaluator is None:
+            continue
+        if not response.answer:
+            quality_cases.append(
+                {
+                    "query": case.query,
+                    "status": "skip",
+                    "reason": "answer_not_generated",
+                }
+            )
+            continue
+        quality_input = QualityEvaluationInput(
+            query=response.query or case.query,
+            answer=response.answer,
+            contexts=tuple(result.text for result in response.results),
+        )
+        try:
+            metrics = quality_evaluator.evaluate(quality_input)
+        except Exception as exc:
+            quality_error_count += 1
+            quality_cases.append(
+                {
+                    "query": case.query,
+                    "status": "error",
+                    "error": exc.__class__.__name__,
+                }
+            )
+            continue
+        successful_quality_metrics.append(metrics)
+        quality_cases.append({"query": case.query, "status": "ok", "metrics": metrics})
 
-    return {
+    summary: dict[str, Any] = {
         "case_count": len(cases),
         "averages": _average_numeric_metrics(case_metrics),
         "cases": case_metrics,
     }
+    if quality_evaluator is not None:
+        summary["quality"] = {
+            "provider": quality_evaluator.provider_name,
+            "status": _quality_status(
+                success_count=len(successful_quality_metrics),
+                error_count=quality_error_count,
+            ),
+            "averages": _average_numeric_metrics(successful_quality_metrics),
+            "cases": quality_cases,
+        }
+    return summary
+
+
+def _quality_status(*, success_count: int, error_count: int) -> str:
+    if success_count == 0 and error_count == 0:
+        return "skip"
+    if success_count and error_count:
+        return "partial_error"
+    if error_count:
+        return "error"
+    return "ok"
 
 
 def _case_from_payload(payload: dict[str, Any], *, line_number: int) -> GoldenCase:

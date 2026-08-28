@@ -6,7 +6,11 @@ import json
 
 from agent_mini.config import Settings
 from agent_mini.evaluation import evaluate_golden, load_golden_cases
-from agent_mini.providers import create_retrieval_pipeline
+from agent_mini.providers import (
+    ProviderConfigError,
+    create_quality_evaluator,
+    create_retrieval_pipeline,
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -14,6 +18,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--golden", required=True, help="Golden JSONL file path.")
     parser.add_argument("--settings", default=None, help="Optional settings YAML path.")
     parser.add_argument("--top-k", type=int, default=None, help="Number of chunks to retrieve.")
+    parser.add_argument(
+        "--quality-provider",
+        choices=("none", "ragas", "deepeval"),
+        default="none",
+        help="Optional generated-answer quality evaluator.",
+    )
     return parser
 
 
@@ -22,11 +32,25 @@ def main(argv: list[str] | None = None) -> int:
     settings = Settings.load(args.settings)
     pipeline = create_retrieval_pipeline(settings)
     cases = load_golden_cases(args.golden)
+    quality_evaluator = None
+    quality_skip_reason = None
+    if args.quality_provider != "none":
+        try:
+            quality_evaluator = create_quality_evaluator(args.quality_provider, settings)
+        except ProviderConfigError as exc:
+            quality_skip_reason = str(exc)
     summary = evaluate_golden(
         pipeline=pipeline,
         cases=cases,
         top_k=args.top_k or settings.retrieval_top_k,
+        quality_evaluator=quality_evaluator,
     )
+    if quality_skip_reason is not None:
+        summary["quality"] = {
+            "provider": args.quality_provider,
+            "status": "skip",
+            "reason": quality_skip_reason,
+        }
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     return 0
 

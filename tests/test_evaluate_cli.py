@@ -68,6 +68,7 @@ def test_evaluate_cli_runs_against_golden_jsonl(tmp_path):
     assert payload["averages"]["hit"] == 1.0
     assert payload["averages"]["mrr"] == 1.0
     assert payload["averages"]["no_answer_correct"] == 1.0
+    assert "quality" not in payload
 
 
 def test_evaluate_cli_exposes_help():
@@ -80,3 +81,54 @@ def test_evaluate_cli_exposes_help():
 
     assert result.returncode == 0
     assert "--golden" in result.stdout
+    assert "--quality-provider" in result.stdout
+
+
+def test_evaluate_cli_unavailable_quality_provider_degrades_to_skip(tmp_path):
+    golden_path = tmp_path / "golden.jsonl"
+    golden_path.write_text(
+        json.dumps({"query": "missing topic", "expected_answerable": False}) + "\n",
+        encoding="utf-8",
+    )
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "scripts/evaluate.py",
+            "--golden",
+            str(golden_path),
+            "--quality-provider",
+            "ragas",
+        ],
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+
+    assert result.returncode == 0
+    payload = json.loads(result.stdout)
+    assert payload["case_count"] == 1
+    assert payload["quality"]["provider"] == "ragas"
+    assert payload["quality"]["status"] == "skip"
+    assert "reason" in payload["quality"]
+
+
+def test_evaluate_cli_rejects_unknown_quality_provider(tmp_path):
+    golden_path = tmp_path / "golden.jsonl"
+    golden_path.write_text("", encoding="utf-8")
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "scripts/evaluate.py",
+            "--golden",
+            str(golden_path),
+            "--quality-provider",
+            "unknown",
+        ],
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+
+    assert result.returncode != 0
