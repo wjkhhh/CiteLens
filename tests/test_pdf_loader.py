@@ -8,6 +8,7 @@ from agent_mini.ingestion.loaders.pdf_parsers import (
     PdfParserConversionError,
     PdfParserDependencyError,
 )
+from agent_mini.libs.splitter.recursive import RecursiveSplitter
 
 
 class StubParser:
@@ -195,3 +196,86 @@ def test_pdf_loader_reports_ocr_hint_when_all_text_is_unusable(tmp_path: Path) -
         PdfLoader(parsers=[StubParser("one", text=""), StubParser("two", text="---")]).load(
             pdf_path
         )
+
+
+def test_pdf_loader_attaches_normalized_image_captions(tmp_path: Path) -> None:
+    pdf_path = tmp_path / "guide.pdf"
+    pdf_path.write_bytes(b"fake")
+
+    document = PdfLoader(
+        converter=lambda _: "第一页\f第二页",
+        image_caption_extractor=lambda _: [
+            {
+                "image_id": "img-2",
+                "page": 2,
+                "source_ref": "images/2.png",
+                "caption": "第二页流程图",
+                "provider": "stub",
+                "confidence": 0.9,
+            }
+        ],
+    ).load(pdf_path)
+
+    assert document.metadata["image_captions"] == [
+        {
+            "image_id": "img-2",
+            "page": 2,
+            "source_ref": "images/2.png",
+            "caption": "第二页流程图",
+            "provider": "stub",
+            "confidence": 0.9,
+        }
+    ]
+
+
+def test_pdf_loader_uses_empty_image_captions_without_extractor(tmp_path: Path) -> None:
+    pdf_path = tmp_path / "guide.pdf"
+    pdf_path.write_bytes(b"fake")
+
+    document = PdfLoader(converter=lambda _: "正文").load(pdf_path)
+
+    assert document.metadata["image_captions"] == []
+
+
+def test_pdf_loader_normalizes_image_caption_extractor_failure(tmp_path: Path) -> None:
+    pdf_path = tmp_path / "guide.pdf"
+    pdf_path.write_bytes(b"fake")
+    original = RuntimeError("provider secret")
+
+    def failing_extractor(_: Path) -> list[object]:
+        raise original
+
+    with pytest.raises(PdfLoaderError, match="Image caption extraction failed") as exc_info:
+        PdfLoader(converter=lambda _: "正文", image_caption_extractor=failing_extractor).load(
+            pdf_path
+        )
+
+    assert exc_info.value.__cause__ is original
+    assert "provider secret" not in str(exc_info.value)
+
+
+def test_recursive_splitter_keeps_only_captions_for_the_chunk_page(
+    tmp_path: Path,
+) -> None:
+    pdf_path = tmp_path / "guide.pdf"
+    pdf_path.write_bytes(b"fake")
+    document = PdfLoader(
+        converter=lambda _: "第一页\f第二页",
+        image_caption_extractor=lambda _: [
+            {
+                "image_id": "img-2",
+                "page": 2,
+                "source_ref": "images/2.png",
+                "caption": "第二页流程图",
+            }
+        ],
+    ).load(pdf_path)
+
+    chunks = RecursiveSplitter(chunk_size=23, chunk_overlap=0).split(document)
+
+    assert all(
+        chunk.metadata["image_captions"] == [] for chunk in chunks if chunk.metadata["page"] != "2"
+    )
+    page_two_chunks = [chunk for chunk in chunks if chunk.metadata["page"] == "2"]
+    assert page_two_chunks
+    assert page_two_chunks[0].metadata["image_captions"][0]["image_id"] == "img-2"

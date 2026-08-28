@@ -6,6 +6,7 @@ from __future__ import annotations
 import re
 
 from agent_mini.core.types import Chunk, Document
+from agent_mini.ingestion.image_captions import captions_for_chunk
 from agent_mini.libs.splitter.base import BaseSplitter
 
 _PAGE_MARKER_PATTERN = re.compile(r"<!--\s*page:\s*([^>]+?)\s*-->")
@@ -46,6 +47,10 @@ class RecursiveSplitter(BaseSplitter):
                     "page": page,
                 }
             )
+            if "image_captions" in metadata:
+                metadata["image_captions"] = [
+                    caption.to_dict() for caption in captions_for_chunk(metadata)
+                ]
             chunks.append(
                 Chunk(
                     id=f"{document.id}:{len(chunks)}",

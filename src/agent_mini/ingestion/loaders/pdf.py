@@ -3,12 +3,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Literal, TypedDict
 
-from agent_mini.core.types import Document
+from agent_mini.core.types import Document, ImageCaption
 from agent_mini.ingestion.file_integrity import compute_file_sha256
+from agent_mini.ingestion.image_captions import normalize_image_captions
 from agent_mini.ingestion.loaders.base import BaseLoader
 from agent_mini.ingestion.loaders.pdf_parsers import (
     CallablePdfParser,
@@ -22,6 +23,7 @@ from agent_mini.ingestion.loaders.pdf_parsers import (
 )
 
 PdfConverter = Callable[[Path], str]
+ImageCaptionExtractor = Callable[[Path], Sequence[ImageCaption | Mapping[str, object]]]
 AttemptStatus = Literal["accepted", "dependency_missing", "parser_error", "quality_rejected"]
 
 
@@ -46,6 +48,7 @@ class PdfLoader(BaseLoader):
         *,
         parsers: Sequence[PdfParser] | None = None,
         quality_policy: PdfTextQualityPolicy | None = None,
+        image_caption_extractor: ImageCaptionExtractor | None = None,
     ) -> None:
         if converter is not None and parsers is not None:
             raise ValueError("converter and parsers cannot be provided together.")
@@ -59,6 +62,7 @@ class PdfLoader(BaseLoader):
             raise ValueError("At least one PDF parser is required.")
         self._parsers = tuple(resolved_parsers)
         self._quality_policy = quality_policy or PdfTextQualityPolicy()
+        self._image_caption_extractor = image_caption_extractor
 
     def load(self, path: str | Path, *, collection: str = "default") -> Document:
         pdf_path = Path(path)
@@ -71,6 +75,7 @@ class PdfLoader(BaseLoader):
         pages = _split_pages(raw_text)
         markdown = _to_canonical_markdown(title=pdf_path.stem, pages=pages)
         file_hash = compute_file_sha256(pdf_path)
+        image_captions = self._extract_image_captions(pdf_path)
 
         return Document(
             id=file_hash,
@@ -82,6 +87,7 @@ class PdfLoader(BaseLoader):
                 "title": pdf_path.stem,
                 "page_count": len(pages),
                 "images": [],
+                "image_captions": [caption.to_dict() for caption in image_captions],
                 "parser": parser_name,
                 "fallback_used": fallback_used,
                 "parser_attempts": attempts,
@@ -91,6 +97,14 @@ class PdfLoader(BaseLoader):
             content_hash=file_hash,
             parser_version=self.parser_version,
         )
+
+    def _extract_image_captions(self, path: Path) -> tuple[ImageCaption, ...]:
+        if self._image_caption_extractor is None:
+            return ()
+        try:
+            return normalize_image_captions(self._image_caption_extractor(path))
+        except Exception as exc:
+            raise PdfLoaderError("Image caption extraction failed.") from exc
 
     def _convert(
         self, path: Path
