@@ -15,6 +15,8 @@ from agent_mini.ingestion.document_manager import (
     ReconcileReport,
     RepairReport,
 )
+from agent_mini.libs.evaluator.quality import BaseQualityEvaluator, QualityEvaluationInput
+from agent_mini.providers import ProviderConfigError
 from agent_mini.retrieval.pipeline import RetrievalResponse
 
 
@@ -153,6 +155,7 @@ class FakeRetrievalPipeline:
         return RetrievalResponse(
             query=text,
             answerable=True,
+            answer="generated answer",
             results=[
                 RetrievalResult(
                     chunk_id="chunk-1",
@@ -190,7 +193,12 @@ class FakeActionManager(FakeManager):
         return [{"transaction_id": "tx-1"}]
 
 
-def _action_service(tmp_path, *, retrieval_error: Exception | None = None) -> DashboardService:
+def _action_service(
+    tmp_path,
+    *,
+    retrieval_error: Exception | None = None,
+    quality_factory=None,
+) -> DashboardService:
     manifest_store = FakeManifestStore([])
     records = FakeRecordStore([])
     manager = FakeActionManager()
@@ -201,6 +209,8 @@ def _action_service(tmp_path, *, retrieval_error: Exception | None = None) -> Da
         document_manager=lambda _: manager,
         ingestion_pipeline=lambda _: FakeIngestionPipeline(),
         retrieval_pipeline=lambda _: FakeRetrievalPipeline(retrieval_error),
+        quality_evaluator=quality_factory
+        or (lambda provider, settings: FakeDashboardQualityEvaluator()),
     )
     return DashboardService(replace(Settings(), data_dir=tmp_path / "data"), factories=factories)
 
@@ -266,3 +276,69 @@ def test_dashboard_actions_hide_raw_provider_error_messages(tmp_path) -> None:
     assert result.status == "error"
     assert result.message == "RuntimeError"
     assert "secret" not in str(result.to_dict())
+
+
+class FakeDashboardQualityEvaluator(BaseQualityEvaluator):
+    @property
+    def provider_name(self) -> str:
+        return "fake"
+
+    def evaluate(self, value: QualityEvaluationInput) -> dict[str, float | str]:
+        return {"fake_faithfulness": 0.8}
+
+
+def _golden_path(tmp_path) -> Path:
+    path = tmp_path / "golden.jsonl"
+    path.write_text('{"query":"question","expected_answerable":true}\n', encoding="utf-8")
+    return path
+
+
+def test_dashboard_lightweight_evaluation_does_not_require_confirmation(tmp_path) -> None:
+    result = _action_service(tmp_path).run_evaluation(_golden_path(tmp_path), top_k=2)
+
+    assert result.status == "ok"
+    assert result.payload["case_count"] == 1
+    assert "quality" not in result.payload
+
+
+def test_dashboard_external_quality_requires_explicit_confirmation(tmp_path) -> None:
+    result = _action_service(tmp_path).run_evaluation(
+        _golden_path(tmp_path), top_k=2, quality_provider="ragas"
+    )
+
+    assert result.status == "skip"
+    assert result.message == "confirmation_required"
+
+
+def test_dashboard_unavailable_quality_provider_preserves_light_results(tmp_path) -> None:
+    def unavailable(provider, settings):
+        raise ProviderConfigError("install extra")
+
+    result = _action_service(tmp_path, quality_factory=unavailable).run_evaluation(
+        _golden_path(tmp_path),
+        top_k=2,
+        quality_provider="ragas",
+        confirmed_external=True,
+    )
+
+    assert result.status == "ok"
+    assert result.payload["case_count"] == 1
+    assert result.payload["quality"] == {
+        "provider": "ragas",
+        "status": "skip",
+        "reason": "install extra",
+    }
+
+
+def test_dashboard_quality_evaluation_preserves_light_and_quality_metrics(tmp_path) -> None:
+    result = _action_service(tmp_path).run_evaluation(
+        _golden_path(tmp_path),
+        top_k=2,
+        quality_provider="ragas",
+        confirmed_external=True,
+    )
+
+    assert result.status == "ok"
+    assert result.payload["averages"]["result_count"] == 1.0
+    assert result.payload["quality"]["provider"] == "fake"
+    assert result.payload["quality"]["averages"]["fake_faithfulness"] == 0.8

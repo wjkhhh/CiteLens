@@ -10,16 +10,20 @@ from typing import Any
 from agent_mini.config import Settings
 from agent_mini.core.types import ChunkRecord, IndexManifest
 from agent_mini.dashboard.models import OperationResult
+from agent_mini.evaluation import evaluate_golden, load_golden_cases
+from agent_mini.providers import ProviderConfigError
 from agent_mini.providers.factory import (
     create_bm25,
     create_document_manager,
     create_ingestion_pipeline,
     create_manifest_store,
+    create_quality_evaluator,
     create_retrieval_pipeline,
     create_vector_store,
 )
 
 Factory = Callable[[Settings], Any]
+QualityFactory = Callable[[str, Settings], Any]
 
 
 @dataclass(frozen=True)
@@ -30,6 +34,7 @@ class DashboardFactories:
     document_manager: Factory = create_document_manager
     ingestion_pipeline: Factory = create_ingestion_pipeline
     retrieval_pipeline: Factory = create_retrieval_pipeline
+    quality_evaluator: QualityFactory = create_quality_evaluator
 
 
 class DashboardService:
@@ -250,6 +255,53 @@ class DashboardService:
             message="recovery_complete",
             payload={"recovered_count": len(recovered)},
         )
+
+    def run_evaluation(
+        self,
+        golden_path: str | Path,
+        *,
+        top_k: int,
+        quality_provider: str = "none",
+        confirmed_external: bool = False,
+    ) -> OperationResult:
+        path = Path(golden_path).resolve()
+        if path.suffix.lower() != ".jsonl" or not path.is_file():
+            return OperationResult(status="skip", message="golden_jsonl_not_found")
+        if top_k <= 0:
+            return OperationResult(status="skip", message="top_k_must_be_positive")
+        normalized_provider = quality_provider.strip().lower()
+        if normalized_provider not in {"none", "ragas", "deepeval"}:
+            return OperationResult(status="skip", message="unsupported_quality_provider")
+        if normalized_provider != "none" and not confirmed_external:
+            return OperationResult(status="skip", message="confirmation_required")
+
+        quality_evaluator = None
+        quality_skip_reason = None
+        if normalized_provider != "none":
+            try:
+                quality_evaluator = self.factories.quality_evaluator(
+                    normalized_provider, self.settings
+                )
+            except ProviderConfigError as exc:
+                quality_skip_reason = str(exc)
+            except Exception as exc:
+                quality_skip_reason = exc.__class__.__name__
+        try:
+            summary = evaluate_golden(
+                pipeline=self.factories.retrieval_pipeline(self.settings),
+                cases=load_golden_cases(path),
+                top_k=top_k,
+                quality_evaluator=quality_evaluator,
+            )
+        except Exception as exc:
+            return _safe_error(exc)
+        if quality_skip_reason is not None:
+            summary["quality"] = {
+                "provider": normalized_provider,
+                "status": "skip",
+                "reason": quality_skip_reason,
+            }
+        return OperationResult(status="ok", message="evaluation_complete", payload=summary)
 
 
 def _display_chunk(
