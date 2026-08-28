@@ -42,27 +42,39 @@ class RagasQualityEvaluator(BaseQualityEvaluator):
         return result
 
     async def _score_all(self, value: QualityEvaluationInput) -> list[tuple[str, object]]:
-        arguments = {
+        common_arguments = {
             "user_input": value.query,
             "response": value.answer,
-            "retrieved_contexts": list(value.contexts),
         }
         results: list[tuple[str, object]] = []
         for name, metric in self._metrics:
+            arguments = dict(common_arguments)
+            if name != "response_relevancy":
+                arguments["retrieved_contexts"] = list(value.contexts)
             results.append((name, await metric.ascore(**arguments)))
         return results
 
 
 def _create_metrics(settings: Settings) -> tuple[MetricEntry, ...]:
     from openai import AsyncOpenAI
+    from ragas.embeddings.base import embedding_factory
     from ragas.llms import llm_factory
     from ragas.metrics.collections import AnswerRelevancy, ContextUtilization, Faithfulness
 
-    client = AsyncOpenAI(api_key=settings.llm_api_key, base_url=settings.llm_base_url)
-    judge = llm_factory(settings.llm_model_id, client=client)
+    judge_client = AsyncOpenAI(api_key=settings.llm_api_key, base_url=settings.llm_base_url)
+    judge = llm_factory(settings.llm_model_id, client=judge_client)
+    embedding_client = AsyncOpenAI(
+        api_key=settings.embedding_api_key,
+        base_url=settings.embedding_base_url,
+    )
+    embeddings = embedding_factory(
+        "openai",
+        settings.embedding_model,
+        client=embedding_client,
+    )
     return (
         ("faithfulness", Faithfulness(llm=judge)),
-        ("response_relevancy", AnswerRelevancy(llm=judge)),
+        ("response_relevancy", AnswerRelevancy(llm=judge, embeddings=embeddings)),
         ("context_utilization", ContextUtilization(llm=judge)),
     )
 

@@ -131,8 +131,11 @@ class DashboardService:
         )
 
     def save_upload(self, filename: str, content: bytes, collection: str) -> Path:
-        if not re.fullmatch(r"[A-Za-z0-9._-]+", collection):
-            raise ValueError("collection must use only letters, numbers, dot, dash or underscore.")
+        if not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?", collection):
+            raise ValueError(
+                "collection must start and end with a letter or number and may contain dot, "
+                "dash or underscore."
+            )
         source_name = Path(filename)
         if source_name.name != filename or source_name.is_absolute():
             raise ValueError("filename must be a local basename.")

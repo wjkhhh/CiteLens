@@ -6,6 +6,7 @@ import sys
 import tomllib
 from dataclasses import replace
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
@@ -34,6 +35,10 @@ def _valid_quality_settings() -> Settings:
         llm_base_url="https://example.test/v1",
         llm_model_id="judge-model",
         llm_api_key="secret",
+        embedding_provider="dashscope",
+        embedding_base_url="https://embedding.example.test/v1",
+        embedding_model="embedding-model",
+        embedding_api_key="embedding-secret",
     )
 
 
@@ -79,6 +84,23 @@ def test_quality_factory_rejects_unknown_provider() -> None:
     ],
 )
 def test_quality_factory_validates_required_llm_settings(settings: Settings, message: str) -> None:
+    with pytest.raises(ProviderConfigError, match=message):
+        create_quality_evaluator("ragas", settings)
+
+
+@pytest.mark.parametrize(
+    ("settings", "message"),
+    [
+        (replace(_valid_quality_settings(), embedding_provider="hash"), "embedding provider"),
+        (replace(_valid_quality_settings(), embedding_api_key=""), "embedding API key"),
+        (replace(_valid_quality_settings(), embedding_base_url=""), "embedding base URL"),
+        (replace(_valid_quality_settings(), embedding_model=""), "embedding model"),
+    ],
+)
+def test_ragas_factory_validates_required_embedding_settings(
+    settings: Settings,
+    message: str,
+) -> None:
     with pytest.raises(ProviderConfigError, match=message):
         create_quality_evaluator("ragas", settings)
 
@@ -145,14 +167,14 @@ def test_ragas_adapter_scores_ordered_contexts_and_normalizes_results() -> None:
 
     result = evaluator.evaluate(value)
 
-    expected_call = {
+    context_metric_call = {
         "user_input": "question",
         "response": "answer",
         "retrieved_contexts": ["first", "second"],
     }
-    assert faithfulness.calls == [expected_call]
-    assert relevancy.calls == [expected_call]
-    assert utilization.calls == [expected_call]
+    assert faithfulness.calls == [context_metric_call]
+    assert relevancy.calls == [{"user_input": "question", "response": "answer"}]
+    assert utilization.calls == [context_metric_call]
     assert result == {
         "ragas_faithfulness": 0.82,
         "ragas_faithfulness_reason": "grounded",
@@ -160,6 +182,71 @@ def test_ragas_adapter_scores_ordered_contexts_and_normalizes_results() -> None:
         "ragas_context_utilization": 0.91,
         "ragas_context_utilization_reason": "useful",
     }
+
+
+def test_ragas_metric_factory_supplies_openai_compatible_embeddings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from agent_mini.libs.evaluator import ragas_quality
+
+    captured: dict[str, object] = {"clients": []}
+
+    class FakeAsyncOpenAI:
+        def __init__(self, *, api_key: str, base_url: str) -> None:
+            captured["clients"].append((api_key, base_url))
+
+    def fake_llm_factory(model: str, *, client: object) -> object:
+        captured["llm"] = (model, client)
+        return "judge"
+
+    def fake_embedding_factory(
+        provider: str,
+        model: str,
+        *,
+        client: object,
+    ) -> object:
+        captured["embedding"] = (provider, model, client)
+        return "embeddings"
+
+    class FakeLlmMetric:
+        def __init__(self, *, llm: object) -> None:
+            assert llm == "judge"
+
+    class FakeAnswerRelevancy:
+        def __init__(self, *, llm: object, embeddings: object) -> None:
+            assert llm == "judge"
+            assert embeddings == "embeddings"
+
+    modules = {
+        "openai": ModuleType("openai"),
+        "ragas": ModuleType("ragas"),
+        "ragas.llms": ModuleType("ragas.llms"),
+        "ragas.embeddings": ModuleType("ragas.embeddings"),
+        "ragas.embeddings.base": ModuleType("ragas.embeddings.base"),
+        "ragas.metrics": ModuleType("ragas.metrics"),
+        "ragas.metrics.collections": ModuleType("ragas.metrics.collections"),
+    }
+    modules["openai"].AsyncOpenAI = FakeAsyncOpenAI
+    modules["ragas.llms"].llm_factory = fake_llm_factory
+    modules["ragas.embeddings.base"].embedding_factory = fake_embedding_factory
+    modules["ragas.metrics.collections"].Faithfulness = FakeLlmMetric
+    modules["ragas.metrics.collections"].AnswerRelevancy = FakeAnswerRelevancy
+    modules["ragas.metrics.collections"].ContextUtilization = FakeLlmMetric
+    for name, module in modules.items():
+        monkeypatch.setitem(sys.modules, name, module)
+
+    metrics = ragas_quality._create_metrics(_valid_quality_settings())
+
+    assert [name for name, _metric in metrics] == [
+        "faithfulness",
+        "response_relevancy",
+        "context_utilization",
+    ]
+    assert captured["clients"] == [
+        ("secret", "https://example.test/v1"),
+        ("embedding-secret", "https://embedding.example.test/v1"),
+    ]
+    assert captured["embedding"][0:2] == ("openai", "embedding-model")
 
 
 class FakeDeepEvalCase:

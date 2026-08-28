@@ -40,6 +40,8 @@ def create_quality_evaluator(provider: str, settings: Settings) -> BaseQualityEv
     if normalized not in {"ragas", "deepeval"}:
         raise ProviderConfigError(f"Unsupported quality provider: {provider}")
     _validate_quality_llm_settings(settings)
+    if normalized == "ragas":
+        _validate_quality_embedding_settings(settings)
 
     try:
         if normalized == "ragas":
@@ -75,6 +77,24 @@ def _validate_quality_llm_settings(settings: Settings) -> None:
         raise ProviderConfigError("Quality evaluation requires an LLM base URL.")
     if not settings.llm_model_id:
         raise ProviderConfigError("Quality evaluation requires an LLM model.")
+
+
+def _validate_quality_embedding_settings(settings: Settings) -> None:
+    if settings.embedding_provider.lower() not in {
+        "dashscope",
+        "openai_compatible",
+        "openai-compatible",
+    }:
+        raise ProviderConfigError(
+            f"Ragas quality evaluation requires an OpenAI-compatible embedding provider, "
+            f"not: {settings.embedding_provider}"
+        )
+    if not settings.embedding_api_key:
+        raise ProviderConfigError("Ragas quality evaluation requires an embedding API key.")
+    if not settings.embedding_base_url:
+        raise ProviderConfigError("Ragas quality evaluation requires an embedding base URL.")
+    if not settings.embedding_model:
+        raise ProviderConfigError("Ragas quality evaluation requires an embedding model.")
 
 
 def create_embedding(settings: Settings) -> BaseEmbedding:

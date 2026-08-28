@@ -163,7 +163,7 @@ M2 用于增强可视化、评估和检索质量：
 - MVP 支持基于 golden test set 的轻量检索质量评估。
 - 评估集格式应包含 query、expected_chunk_ids、expected_sources、expected_answerable 等字段。
 - MVP 指标优先实现 hit@k、MRR、citation coverage、no-answer accuracy。
-- 阶段 H 已将 Ragas/DeepEval 作为 optional extras 接入；未安装或配置不足时保留轻量结果并结构化降级。
+- 阶段 H 已将 Ragas/DeepEval 作为 optional extras 接入；Ragas response relevancy 使用显式 OpenAI-compatible embedding 配置；未安装或配置不足时保留轻量结果并结构化降级。
 - 支持 CompositeEvaluator 并行执行多个 evaluator 并汇总结果。
 - 应提供 `scripts/evaluate.py` 或等价入口运行离线评估。
 - 应提供 E2E recall 回归测试，防止检索质量退化。

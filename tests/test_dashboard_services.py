@@ -223,6 +223,8 @@ def _action_service(
         ("guide.txt", "manuals", b"text"),
         ("guide.pdf", "", b"pdf"),
         ("guide.pdf", "../manuals", b"pdf"),
+        ("guide.pdf", ".", b"pdf"),
+        ("guide.pdf", "..", b"pdf"),
         ("guide.pdf", "manuals", b""),
     ],
 )

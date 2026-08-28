@@ -51,7 +51,7 @@
 
 ## 4. Ragas / DeepEval 高级评估
 
-- 已完成：Ragas 0.4 与 DeepEval 4 已作为独立 optional extras 接入；默认轻量评估无 optional import 和网络调用，CLI 显式选择 provider，依赖/配置/单 case 失败均结构化降级。
+- 已完成：Ragas 0.4 与 DeepEval 4 已作为独立 optional extras 接入；Ragas response relevancy 显式使用项目 OpenAI-compatible embedding 配置；默认轻量评估无 optional import 和网络调用，CLI 显式选择 provider，依赖/配置/单 case 失败均结构化降级。
 - 当前边界：现有 golden 没有参考答案，只评估 reference-free 的 faithfulness、answer/response relevancy 和 context utilization/relevancy；provider 原生分数不合并、不直接横向比较。
 - 后续工作：补充带人工参考答案的 golden schema 后，再评估 context precision/recall；另行记录真实 judge 的成本、延迟、稳定性和跨 provider 校准基线。
 

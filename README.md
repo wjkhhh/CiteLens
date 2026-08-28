@@ -153,7 +153,7 @@ golden JSONL case 示例：
 .\.venv\Scripts\python.exe scripts\evaluate.py --golden data\golden\minimal.jsonl --quality-provider deepeval
 ```
 
-前置条件是 `AGENT_MINI_ENABLE_LLM_ANSWER=true`，并提供有效的 `LLM_BASE_URL`、`LLM_MODEL_ID` 与 `LLM_API_KEY`。Ragas 输出 faithfulness、response relevancy、context utilization；DeepEval 输出 faithfulness、answer relevancy、contextual relevancy。两类 provider 的分数定义不同，不应直接横向比较或合并为单一总分。
+前置条件是 `AGENT_MINI_ENABLE_LLM_ANSWER=true`，并提供有效的 `LLM_BASE_URL`、`LLM_MODEL_ID` 与 `LLM_API_KEY`。Ragas 的 response relevancy 还需要 OpenAI-compatible embedding，因此必须同时配置 `AGENT_MINI_EMBEDDING_PROVIDER=dashscope`（或 `openai_compatible`）、`EMBED_BASE_URL`、`EMBED_MODEL_NAME` 与 `EMBED_API_KEY`。Ragas 输出 faithfulness、response relevancy、context utilization；DeepEval 输出 faithfulness、answer relevancy、contextual relevancy。两类 provider 的分数定义不同，不应直接横向比较或合并为单一总分。
 
 `quality.status` 可能是 `ok`、`skip`、`partial_error` 或 `error`。依赖未安装、配置不完整或某 case 未生成答案时会结构化降级；原有 `case_count`、`averages`、`cases` 和轻量指标仍会输出。真实评估可能消耗较多时间和 LLM tokens，永远不进入默认 `scripts/verify.ps1`。当前 golden 没有参考答案，因此 context precision/recall 等依赖 reference 的指标继续暂缓。
 
