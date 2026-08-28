@@ -13,6 +13,7 @@ from agent_mini.ingestion.wal import JsonlIngestionWal
 from agent_mini.libs.embedding.base import BaseEmbedding
 from agent_mini.libs.embedding.hash import HashEmbedding
 from agent_mini.libs.embedding.openai_compatible import OpenAICompatibleEmbedding
+from agent_mini.libs.evaluator.quality import BaseQualityEvaluator
 from agent_mini.libs.llm.base import BaseLLM
 from agent_mini.libs.llm.openai_compatible import OpenAICompatibleLLM
 from agent_mini.libs.reranker import (
@@ -30,6 +31,48 @@ from agent_mini.retrieval.pipeline import RetrievalPipeline
 
 class ProviderConfigError(ValueError):
     """Raised when a configured provider is not available."""
+
+
+def create_quality_evaluator(provider: str, settings: Settings) -> BaseQualityEvaluator | None:
+    normalized = provider.strip().lower()
+    if normalized == "none":
+        return None
+    if normalized not in {"ragas", "deepeval"}:
+        raise ProviderConfigError(f"Unsupported quality provider: {provider}")
+    _validate_quality_llm_settings(settings)
+
+    try:
+        if normalized == "ragas":
+            from agent_mini.libs.evaluator.ragas_quality import RagasQualityEvaluator
+
+            return RagasQualityEvaluator(settings=settings)
+        from agent_mini.libs.evaluator.deepeval_quality import DeepEvalQualityEvaluator
+
+        return DeepEvalQualityEvaluator(settings=settings)
+    except ImportError as exc:
+        extra = "quality-ragas" if normalized == "ragas" else "quality-deepeval"
+        raise ProviderConfigError(
+            f"Quality provider '{normalized}' is unavailable; install agent-mini[{extra}]."
+        ) from exc
+
+
+def _validate_quality_llm_settings(settings: Settings) -> None:
+    if not settings.llm_answer_enabled:
+        raise ProviderConfigError("Quality evaluation requires answer generation to be enabled.")
+    if settings.llm_provider.lower() not in {
+        "deepseek",
+        "openai_compatible",
+        "openai-compatible",
+    }:
+        raise ProviderConfigError(
+            f"Unsupported quality evaluation LLM provider: {settings.llm_provider}"
+        )
+    if not settings.llm_api_key:
+        raise ProviderConfigError("Quality evaluation requires an LLM API key.")
+    if not settings.llm_base_url:
+        raise ProviderConfigError("Quality evaluation requires an LLM base URL.")
+    if not settings.llm_model_id:
+        raise ProviderConfigError("Quality evaluation requires an LLM model.")
 
 
 def create_embedding(settings: Settings) -> BaseEmbedding:
