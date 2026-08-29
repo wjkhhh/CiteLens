@@ -67,6 +67,15 @@ def _verify_configured_services(
     if vision_state == "configured":
         if not _verify_vision(settings, vision_diagnostic):
             failures += 1
+    elif vision_state == "unsupported":
+        _print_status(
+            "FAIL",
+            "Vision",
+            vision_diagnostic,
+            elapsed_ms=0.0,
+            reason="unsupported_provider",
+        )
+        failures += 1
     elif vision_state == "incomplete":
         _print_status(
             "FAIL",
@@ -105,11 +114,11 @@ def _embedding_configuration_state(settings: Settings) -> str:
 
 def _vision_configuration_state(settings: Settings) -> str:
     provider = settings.vision_provider.strip().lower()
-    if (
-        not settings.vision_enabled
-        or provider not in _VOLCENGINE_COMPATIBLE_PROVIDERS
-        or not settings.vision_api_key.strip()
-    ):
+    if not settings.vision_enabled:
+        return "skip"
+    if provider not in _VOLCENGINE_COMPATIBLE_PROVIDERS:
+        return "unsupported"
+    if not settings.vision_api_key.strip():
         return "skip"
     if not settings.vision_base_url.strip() or not settings.vision_model_id.strip():
         return "incomplete"

@@ -6,11 +6,14 @@ import os
 import re
 import subprocess
 import sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Thread
 
 import pytest
 
 from agent_mini.config import Settings
+from agent_mini.external_config import ALLOWED_EXTERNAL_ENV_KEYS
 
 SCRIPT_PATH = Path("scripts/verify_volcengine_services.py")
 ROOT = Path(__file__).resolve().parents[1]
@@ -135,6 +138,38 @@ def test_verifier_skips_disabled_or_keyless_services_without_constructing_adapte
     assert output.count("SKIP:") == 2
     assert "PASS:" not in output
     assert "FAIL:" not in output
+
+
+@pytest.mark.parametrize("provider", ["", "none", "unsupported"])
+def test_verifier_fails_enabled_unsupported_vision_without_constructing_adapter(
+    provider,
+    monkeypatch,
+    capsys,
+) -> None:
+    module = _load_script_module()
+
+    def unexpected_factory(_settings):
+        raise AssertionError("unsupported vision must not construct network adapters")
+
+    monkeypatch.setattr(module, "create_embedding", unexpected_factory)
+    monkeypatch.setattr(module, "create_vision_captioner", unexpected_factory)
+    settings = Settings(
+        vision_enabled=True,
+        vision_provider=provider,
+        vision_base_url="https://ark.cn-beijing.volces.com/api/v3",
+        vision_model_id="vision-endpoint",
+        vision_api_key="vision-secret",
+    )
+
+    exit_code = module.verify_volcengine_services(settings)
+
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert captured.out.count("SKIP:") == 1
+    assert "FAIL: Vision" in captured.out
+    assert "reason=unsupported_provider" in captured.out
+    assert "vision-secret" not in captured.out
+    assert captured.err == ""
 
 
 def test_verifier_redacts_explicit_provider_failure_and_returns_nonzero(
@@ -357,7 +392,24 @@ def test_verifier_loads_adjacent_diagnostic_despite_ambient_scripts_package(
     assert captured.err == ""
 
 
-def test_powershell_wrapper_discards_ambient_pythonpath(tmp_path) -> None:
+def test_powershell_wrapper_default_test_process_ignores_complete_ambient_volcengine_config(
+    tmp_path,
+) -> None:
+    network_requests: list[str] = []
+
+    class NetworkGuardHandler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:  # noqa: N802 - stdlib handler contract
+            network_requests.append(self.path)
+            self.send_response(503)
+            self.end_headers()
+
+        def log_message(self, _format, *_args) -> None:
+            return None
+
+    guard = ThreadingHTTPServer(("127.0.0.1", 0), NetworkGuardHandler)
+    guard_thread = Thread(target=guard.serve_forever, daemon=True)
+    guard_thread.start()
+
     ambient = tmp_path / "ambient"
     ambient.mkdir()
     (ambient / "sitecustomize.py").write_text(
@@ -367,29 +419,53 @@ def test_powershell_wrapper_discards_ambient_pythonpath(tmp_path) -> None:
     env_file = tmp_path / "offline.env"
     env_file.write_text("# intentionally empty\n", encoding="utf-8")
     environment = os.environ.copy()
-    environment["PYTHONPATH"] = str(ambient)
-
-    result = subprocess.run(
-        [
-            "powershell",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-File",
-            str(ROOT / "scripts" / "verify_volcengine_services.ps1"),
-            "-Settings",
-            str(ROOT / "config" / "settings.yaml"),
-            "-EnvFile",
-            str(env_file),
-        ],
-        cwd=ROOT,
-        env=environment,
-        capture_output=True,
-        check=False,
-        text=True,
-        timeout=30,
+    guard_url = f"http://127.0.0.1:{guard.server_port}/v1"
+    environment.update(
+        {
+            "AGENT_MINI_EMBEDDING_PROVIDER": "volcengine",
+            "EMBED_API_KEY": "ambient-embedding-secret",
+            "EMBED_BASE_URL": guard_url,
+            "EMBED_MODEL_NAME": "ambient-embedding-model",
+            "AGENT_MINI_ENABLE_VISION": "true",
+            "AGENT_MINI_VISION_PROVIDER": "volcengine",
+            "VISION_API_KEY": "ambient-vision-secret",
+            "VISION_BASE_URL": guard_url,
+            "VISION_MODEL_ID": "ambient-vision-model",
+            "PYTHONPATH": str(ambient),
+        }
     )
+    for key in ALLOWED_EXTERNAL_ENV_KEYS:
+        environment.pop(key, None)
+    environment["AGENT_MINI_EMBEDDING_PROVIDER"] = "hash"
+    environment["AGENT_MINI_ENABLE_VISION"] = "false"
+
+    try:
+        result = subprocess.run(
+            [
+                "powershell",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                str(ROOT / "scripts" / "verify_volcengine_services.ps1"),
+                "-Settings",
+                str(ROOT / "config" / "settings.yaml"),
+                "-EnvFile",
+                str(env_file),
+            ],
+            cwd=ROOT,
+            env=environment,
+            capture_output=True,
+            check=False,
+            text=True,
+            timeout=30,
+        )
+    finally:
+        guard.shutdown()
+        guard.server_close()
+        guard_thread.join(timeout=5)
 
     assert result.returncode == 0
     assert result.stdout.count("SKIP:") == 2
+    assert network_requests == []
     assert "AMBIENT_PYTHONPATH_EXECUTED" not in result.stdout
     assert "AMBIENT_PYTHONPATH_EXECUTED" not in result.stderr

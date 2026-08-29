@@ -106,8 +106,8 @@ def validate_external_url(value: str, *, field_name: str) -> str:
         parsed = urlsplit(value)
         host = parsed.hostname
         _ = parsed.port
-    except ValueError as exc:
-        raise ValueError(f"{field_name} must be a valid HTTP(S) URL.") from exc
+    except ValueError:
+        raise ValueError(f"{field_name} must be a valid HTTP(S) URL.") from None
     if parsed.scheme not in {"http", "https"} or not host:
         raise ValueError(f"{field_name} must be a valid HTTP(S) URL.")
     if parsed.username is not None or parsed.password is not None:

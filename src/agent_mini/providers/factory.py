@@ -103,23 +103,37 @@ def _validate_quality_embedding_settings(settings: Settings) -> None:
 
 
 def create_embedding(settings: Settings) -> BaseEmbedding:
-    provider = settings.embedding_provider.lower()
+    provider = settings.embedding_provider.strip().lower()
     if provider == "hash":
         return HashEmbedding(dimension=settings.embedding_dimension)
-    if provider in {"dashscope", "volcengine", "openai_compatible", "openai-compatible"}:
+    if provider == "dashscope":
         model = settings.embedding_model or "text-embedding-v3"
         base_url = (
             settings.embedding_base_url or "https://dashscope.aliyuncs.com/compatible-mode/v1"
         )
-        return OpenAICompatibleEmbedding(
-            api_key=settings.embedding_api_key,
-            base_url=base_url,
-            model=model,
-            dimension=settings.embedding_dimension,
-            batch_size=settings.embedding_batch_size,
-            timeout=settings.embedding_timeout,
-        )
-    raise ProviderConfigError(f"Unsupported embedding provider: {settings.embedding_provider}")
+    elif provider in {"volcengine", "openai_compatible", "openai-compatible"}:
+        for value, field_name in (
+            (settings.embedding_api_key, "embedding.api_key"),
+            (settings.embedding_base_url, "embedding.base_url"),
+            (settings.embedding_model, "embedding.model"),
+        ):
+            if not value.strip():
+                raise ProviderConfigError(
+                    f"{field_name} is required for embedding provider {provider!r}."
+                )
+        model = settings.embedding_model
+        base_url = settings.embedding_base_url
+    else:
+        raise ProviderConfigError(f"Unsupported embedding provider: {settings.embedding_provider}")
+
+    return OpenAICompatibleEmbedding(
+        api_key=settings.embedding_api_key,
+        base_url=base_url,
+        model=model,
+        dimension=settings.embedding_dimension,
+        batch_size=settings.embedding_batch_size,
+        timeout=settings.embedding_timeout,
+    )
 
 
 def create_vision_captioner(settings: Settings) -> BaseVisionCaptioner | None:

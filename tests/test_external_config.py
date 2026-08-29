@@ -1,5 +1,6 @@
 # 功能：验证外部配置密钥拒绝和 env 白名单加载。
 import os
+import traceback
 
 import pytest
 
@@ -49,3 +50,17 @@ def test_validate_external_url_allows_https_and_loopback_http(value):
 def test_validate_external_url_rejects_unsafe_provider_urls(value):
     with pytest.raises(ValueError, match="provider URL"):
         validate_external_url(value, field_name="provider URL")
+
+
+def test_validate_external_url_suppresses_raw_parser_cause():
+    value = "https://provider.example:SENTINEL_PORT_SECRET/v1?token=SENTINEL_QUERY_SECRET"
+
+    with pytest.raises(ValueError, match="provider URL") as caught:
+        validate_external_url(value, field_name="provider URL")
+
+    rendered = "".join(traceback.format_exception(caught.value))
+    assert caught.value.__cause__ is None
+    assert caught.value.__suppress_context__ is True
+    assert "SENTINEL_PORT_SECRET" not in rendered
+    assert "SENTINEL_QUERY_SECRET" not in rendered
+    assert "token=" not in rendered

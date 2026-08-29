@@ -283,6 +283,64 @@ def test_provider_factory_accepts_volcengine_embedding_alias(tmp_path):
     assert embedding.model == "embedding-endpoint"
 
 
+@pytest.mark.parametrize(
+    "provider",
+    ["volcengine", "openai_compatible", "openai-compatible"],
+)
+@pytest.mark.parametrize(
+    ("missing_field", "field_name"),
+    [
+        ("embedding_api_key", "embedding.api_key"),
+        ("embedding_base_url", "embedding.base_url"),
+        ("embedding_model", "embedding.model"),
+    ],
+)
+def test_non_dashscope_embedding_requires_explicit_fields_before_adapter_construction(
+    tmp_path,
+    monkeypatch,
+    provider,
+    missing_field,
+    field_name,
+):
+    values = {
+        "data_dir": tmp_path,
+        "embedding_provider": provider,
+        "embedding_api_key": "embedding-key",
+        "embedding_base_url": "https://ark.cn-beijing.volces.com/api/v3",
+        "embedding_model": "embedding-endpoint",
+        missing_field: "",
+    }
+
+    def unexpected_adapter_construction(**_kwargs):
+        raise AssertionError("invalid configuration must not construct the HTTP adapter")
+
+    monkeypatch.setattr(
+        "agent_mini.providers.factory.OpenAICompatibleEmbedding",
+        unexpected_adapter_construction,
+    )
+
+    with pytest.raises(ProviderConfigError) as caught:
+        create_embedding(Settings(**values))
+
+    assert field_name in str(caught.value)
+
+
+def test_dashscope_embedding_retains_default_url_and_model(tmp_path):
+    embedding = create_embedding(
+        Settings(
+            data_dir=tmp_path,
+            embedding_provider="dashscope",
+            embedding_api_key="embedding-key",
+            embedding_base_url="",
+            embedding_model="",
+        )
+    )
+
+    assert isinstance(embedding, OpenAICompatibleEmbedding)
+    assert embedding.base_url == "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    assert embedding.model == "text-embedding-v3"
+
+
 def test_ingestion_pipeline_uses_pdf_loader_factory(tmp_path, monkeypatch):
     expected_loader = PdfLoader(converter=lambda _: "factory loader")
     monkeypatch.setattr(

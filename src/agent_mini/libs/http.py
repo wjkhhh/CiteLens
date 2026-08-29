@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from http.client import InvalidURL
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
@@ -37,15 +38,18 @@ class JsonHttpClient:
         payload: dict[str, Any] | None = None,
         timeout: int = 30,
     ) -> dict[str, Any]:
+        host = _safe_host(url)
         body = None
         request_headers = {"Accept": "application/json", **(headers or {})}
-        if payload is not None:
-            body = json.dumps(payload).encode("utf-8")
-            request_headers["Content-Type"] = "application/json"
-
-        host = _safe_host(url)
-        request = Request(url, data=body, headers=request_headers, method=method.upper())
         try:
+            if payload is not None:
+                body = json.dumps(payload).encode("utf-8")
+                request_headers["Content-Type"] = "application/json"
+        except (TypeError, ValueError, OverflowError):
+            raise JsonHttpError(reason="invalid_json", host=host) from None
+
+        try:
+            request = Request(url, data=body, headers=request_headers, method=method.upper())
             with urlopen(request, timeout=timeout) as response:  # noqa: S310 - configured URLs only
                 response_bytes = response.read()
         except HTTPError as exc:
@@ -55,6 +59,8 @@ class JsonHttpClient:
         except URLError as exc:
             reason = "timeout" if isinstance(exc.reason, TimeoutError) else "url_error"
             raise JsonHttpError(reason=reason, host=host) from None
+        except (InvalidURL, ValueError, OSError):
+            raise JsonHttpError(reason="url_error", host=host) from None
 
         try:
             response_body = response_bytes.decode("utf-8")

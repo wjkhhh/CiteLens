@@ -62,10 +62,15 @@ def build_safe_diagnostic(settings: Settings) -> dict[str, object]:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    if args.env_file:
-        load_external_env_file(Path(args.env_file))
-    settings = Settings.load(args.settings)
-    print(json.dumps(build_safe_diagnostic(settings), ensure_ascii=False, indent=2))
+    try:
+        if args.env_file:
+            load_external_env_file(Path(args.env_file))
+        settings = Settings.load(args.settings)
+        diagnostic = build_safe_diagnostic(settings)
+    except Exception:
+        print("FAIL: Configuration reason=invalid_configuration")
+        return 1
+    print(json.dumps(diagnostic, ensure_ascii=False, indent=2))
     return 0
 
 

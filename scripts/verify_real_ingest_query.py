@@ -99,9 +99,13 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    if args.env_file:
-        load_external_env_file(Path(args.env_file))
-    settings = Settings.load(args.settings)
+    try:
+        if args.env_file:
+            load_external_env_file(Path(args.env_file))
+        settings = Settings.load(args.settings)
+    except Exception:
+        print("FAIL: Configuration reason=invalid_configuration")
+        return 1
 
     skip_reason = _skip_reason(settings)
     if skip_reason:
@@ -340,10 +344,10 @@ def _skip(name: str, reason: str) -> None:
 
 
 def _fail(name: str, exc: Exception) -> None:
-    print(f"FAIL: {name} - {exc.__class__.__name__}: {exc}")
+    print(f"FAIL: {name} - reason=provider_error")
     for note in getattr(exc, "__notes__", []):
         if note.startswith("Validation cleanup failed: "):
-            print(f"FAIL: Cleanup - {note}")
+            print("FAIL: Cleanup - reason=cleanup_error")
 
 
 if __name__ == "__main__":

@@ -118,12 +118,16 @@ def verify_real_pdf_ingest_query(
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    if importlib.util.find_spec("pymupdf") is None:
-        print("SKIP: Real PDF ingest/query requires pymupdf; install agent-mini[pdf].")
-        return 0
-    if args.env_file:
-        load_external_env_file(Path(args.env_file))
-    settings = Settings.load(args.settings)
+    try:
+        if importlib.util.find_spec("pymupdf") is None:
+            print("SKIP: Real PDF ingest/query requires pymupdf; install agent-mini[pdf].")
+            return 0
+        if args.env_file:
+            load_external_env_file(Path(args.env_file))
+        settings = Settings.load(args.settings)
+    except Exception:
+        print("FAIL: Configuration reason=invalid_configuration")
+        return 1
     if settings.embedding_provider.lower() not in _REAL_EMBEDDING_PROVIDERS:
         print(
             f"SKIP: Real PDF ingest/query - embedding provider is {settings.embedding_provider!r}"
@@ -135,7 +139,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         result = verify_real_pdf_ingest_query(settings, collection=args.collection)
     except Exception as exc:
-        print(f"FAIL: Real PDF ingest/query - {type(exc).__name__}: {exc}")
+        _fail("Real PDF ingest/query", exc)
         return 1
     print(
         "PASS: Real PDF ingest/query - "
@@ -143,6 +147,10 @@ def main(argv: list[str] | None = None) -> int:
         f"citations={result.citation_count} cleanup=completed"
     )
     return 0
+
+
+def _fail(name: str, _exc: Exception) -> None:
+    print(f"FAIL: {name} - reason=provider_error")
 
 
 if __name__ == "__main__":

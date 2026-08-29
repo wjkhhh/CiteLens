@@ -28,9 +28,13 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    if args.env_file:
-        load_external_env_file(Path(args.env_file))
-    settings = Settings.load(args.settings)
+    try:
+        if args.env_file:
+            load_external_env_file(Path(args.env_file))
+        settings = Settings.load(args.settings)
+    except Exception:
+        print("FAIL: Configuration reason=invalid_configuration")
+        return 1
 
     failures = 0
     vector: list[float] | None = None
@@ -119,8 +123,8 @@ def _skip(name: str, reason: str) -> None:
     print(f"SKIP: {name} - {reason}")
 
 
-def _fail(name: str, exc: Exception) -> None:
-    print(f"FAIL: {name} - {exc.__class__.__name__}: {exc}")
+def _fail(name: str, _exc: Exception) -> None:
+    print(f"FAIL: {name} - reason=provider_error")
 
 
 if __name__ == "__main__":
