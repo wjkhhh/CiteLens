@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from agent_mini.external_config import reject_plaintext_secrets
+
 DEFAULT_SETTINGS_PATH = Path("config/settings.yaml")
 
 
@@ -61,6 +63,7 @@ class Settings:
     def load(cls, path: str | os.PathLike[str] | None = None) -> Settings:
         settings_path = _resolve_settings_path(path)
         raw = _load_settings_file(settings_path) if settings_path and settings_path.exists() else {}
+        reject_plaintext_secrets(raw)
 
         data_dir = Path(_env("AGENT_MINI_DATA_DIR", _get(raw, "paths.data_dir", "data")))
         log_dir = Path(_env("AGENT_MINI_LOG_DIR", _get(raw, "paths.log_dir", "logs")))

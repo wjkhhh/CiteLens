@@ -20,6 +20,24 @@ $ErrorActionPreference = "Stop"
 function Import-ExternalEnvironment {
     param([string]$Path)
 
+    $allowedKeys = @(
+        "AGENT_MINI_DATA_DIR", "AGENT_MINI_EMBEDDING_PROVIDER", "AGENT_MINI_ENABLE_LLM_ANSWER",
+        "AGENT_MINI_ENABLE_VISION", "AGENT_MINI_IMAGE_CAPTION_MAX_CHARS",
+        "AGENT_MINI_INCLUDE_IMAGE_CAPTIONS_IN_RETRIEVAL", "AGENT_MINI_LLM_PROVIDER",
+        "AGENT_MINI_LOG_DIR", "AGENT_MINI_RERANKER_COOLDOWN_SECONDS",
+        "AGENT_MINI_RERANKER_FAILURE_THRESHOLD", "AGENT_MINI_RERANKER_MAX_LENGTH",
+        "AGENT_MINI_RERANKER_MODEL", "AGENT_MINI_RERANKER_PROVIDER",
+        "AGENT_MINI_RERANKER_TIMEOUT_SECONDS", "AGENT_MINI_RERANKER_TOP_M",
+        "AGENT_MINI_SETTINGS", "AGENT_MINI_SPARSE_STORE_PROVIDER",
+        "AGENT_MINI_VECTOR_STORE_PROVIDER", "AGENT_MINI_VISION_PROVIDER", "EMBED_API_KEY",
+        "EMBED_BASE_URL", "EMBED_BATCH_SIZE", "EMBED_MODEL_NAME", "EMBED_MODEL_TYPE",
+        "EMBED_TIMEOUT", "EMBEDDING_DIMENSION", "LLM_API_KEY", "LLM_BASE_URL",
+        "LLM_MODEL_ID", "LLM_PROVIDER", "LLM_TIMEOUT", "QDRANT_API_KEY",
+        "QDRANT_COLLECTION", "QDRANT_DISTANCE", "QDRANT_TIMEOUT", "QDRANT_URL",
+        "QDRANT_VECTOR_SIZE", "VISION_API_KEY", "VISION_BASE_URL", "VISION_MAX_IMAGE_BYTES",
+        "VISION_MAX_IMAGES_PER_PDF", "VISION_MIN_HEIGHT", "VISION_MIN_WIDTH", "VISION_MODEL_ID",
+        "VISION_TIMEOUT"
+    )
     foreach ($line in Get-Content -LiteralPath $Path) {
         $trimmed = $line.Trim()
         if (-not $trimmed -or $trimmed.StartsWith("#")) {
@@ -31,7 +49,7 @@ function Import-ExternalEnvironment {
         }
         $key = $parts[0].Trim()
         $value = $parts[1].Trim().Trim('"').Trim("'")
-        if ($key -eq "QDRANT_COLLECTION") {
+        if ($key -notin $allowedKeys) {
             continue
         }
         [Environment]::SetEnvironmentVariable($key, $value, "Process")

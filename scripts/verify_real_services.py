@@ -2,11 +2,11 @@
 from __future__ import annotations
 
 import argparse
-import os
 from pathlib import Path
 
 from agent_mini.config import Settings
 from agent_mini.core.types import ChunkRecord
+from agent_mini.external_config import load_external_env_file
 from agent_mini.providers import create_embedding, create_llm, create_vector_store
 
 SMOKE_COLLECTION = "agent-mini-smoke"
@@ -29,7 +29,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.env_file:
-        _load_env_file(Path(args.env_file))
+        load_external_env_file(Path(args.env_file))
     settings = Settings.load(args.settings)
 
     failures = 0
@@ -109,19 +109,6 @@ def _verify_llm(settings: Settings) -> bool:
         return False
     _pass("LLM", f"returned {len(output.strip())} characters")
     return True
-
-
-def _load_env_file(path: Path) -> None:
-    if not path.exists():
-        raise FileNotFoundError(path)
-    for line in path.read_text(encoding="utf-8").splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#") or "=" not in stripped:
-            continue
-        key, value = stripped.split("=", 1)
-        key = key.strip()
-        value = value.strip().strip('"').strip("'")
-        os.environ[key] = value
 
 
 def _pass(name: str, detail: str) -> None:

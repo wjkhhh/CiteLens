@@ -3,12 +3,12 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
-import os
 from dataclasses import dataclass, replace
 from pathlib import Path
 from uuid import uuid4
 
 from agent_mini.config import Settings
+from agent_mini.external_config import load_external_env_file
 from agent_mini.ingestion.file_integrity import SQLiteFileIntegrityStore
 from agent_mini.ingestion.loaders.pdf import PdfLoader
 from agent_mini.ingestion.manifest import JsonIndexManifestStore
@@ -116,21 +116,13 @@ def verify_real_pdf_ingest_query(
                 )
 
 
-def _load_env_file(path: Path) -> None:
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if "=" not in line or line.lstrip().startswith("#"):
-            continue
-        key, value = line.split("=", 1)
-        os.environ[key.strip()] = value.strip().strip('"').strip("'")
-
-
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if importlib.util.find_spec("pymupdf") is None:
         print("SKIP: Real PDF ingest/query requires pymupdf; install agent-mini[pdf].")
         return 0
     if args.env_file:
-        _load_env_file(Path(args.env_file))
+        load_external_env_file(Path(args.env_file))
     settings = Settings.load(args.settings)
     if settings.embedding_provider.lower() not in _REAL_EMBEDDING_PROVIDERS:
         print(

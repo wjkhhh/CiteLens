@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import argparse
-import os
 import sys
 import tempfile
 from dataclasses import dataclass, replace
@@ -11,6 +10,7 @@ from uuid import uuid4
 
 from agent_mini.config import Settings
 from agent_mini.core.types import Document
+from agent_mini.external_config import load_external_env_file
 from agent_mini.ingestion.document_manager import DocumentManager, ReconcileReport
 from agent_mini.ingestion.file_integrity import SQLiteFileIntegrityStore
 from agent_mini.ingestion.loaders.base import BaseLoader
@@ -100,7 +100,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.env_file:
-        _load_env_file(Path(args.env_file))
+        load_external_env_file(Path(args.env_file))
     settings = Settings.load(args.settings)
 
     skip_reason = _skip_reason(settings)
@@ -329,17 +329,6 @@ def _skip_reason(settings: Settings) -> str | None:
     if settings.vector_store_provider.lower() != "qdrant":
         return f"vector store provider is {settings.vector_store_provider!r}"
     return None
-
-
-def _load_env_file(path: Path) -> None:
-    if not path.exists():
-        raise FileNotFoundError(path)
-    for line in path.read_text(encoding="utf-8").splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#") or "=" not in stripped:
-            continue
-        key, value = stripped.split("=", 1)
-        os.environ[key.strip()] = value.strip().strip('"').strip("'")
 
 
 def _pass(name: str, detail: str) -> None:

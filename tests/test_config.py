@@ -151,6 +151,19 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(settings.llm_model_id, "deepseek-v4-pro")
         self.assertFalse(settings.llm_answer_enabled)
 
+    def test_settings_reject_plaintext_api_keys_even_when_empty(self) -> None:
+        from agent_mini.config import Settings
+
+        for section in ("embedding", "vision", "llm", "qdrant"):
+            for api_key in ("leaked", ""):
+                with self.subTest(section=section, api_key=api_key):
+                    with tempfile.TemporaryDirectory() as tmpdir:
+                        path = Path(tmpdir) / "settings.yaml"
+                        path.write_text(f"{section}:\n  api_key: {api_key}\n", encoding="utf-8")
+
+                        with self.assertRaisesRegex(ValueError, f"{section}\\.api_key"):
+                            Settings.load(path)
+
 
 def test_real_service_settings_use_calibrated_dense_threshold() -> None:
     from agent_mini.config import Settings
