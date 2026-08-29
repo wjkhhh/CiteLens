@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from agent_mini.external_config import validate_external_url
 from agent_mini.libs.embedding.base import BaseEmbedding
 from agent_mini.libs.http import JsonHttpClient
 
@@ -30,7 +31,7 @@ class OpenAICompatibleEmbedding(BaseEmbedding):
         if batch_size <= 0:
             raise ValueError("Embedding batch_size must be positive.")
         self.api_key = api_key
-        self.base_url = base_url.rstrip("/")
+        self.base_url = validate_external_url(base_url, field_name="Embedding base_url").rstrip("/")
         self.model = model
         self.model_name = f"openai-compatible:{model}"
         self.dimension = dimension

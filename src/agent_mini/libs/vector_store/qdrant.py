@@ -5,6 +5,7 @@ from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
 from agent_mini.core.types import ChunkRecord, RetrievalResult
+from agent_mini.external_config import validate_external_url
 from agent_mini.libs.http import JsonHttpClient, JsonHttpError
 from agent_mini.libs.vector_store.base import BaseVectorStore
 
@@ -29,7 +30,7 @@ class QdrantVectorStore(BaseVectorStore):
             raise ValueError("Qdrant collection is required.")
         if vector_size <= 0:
             raise ValueError("Qdrant vector_size must be positive.")
-        self.url = url.rstrip("/")
+        self.url = validate_external_url(url, field_name="Qdrant url").rstrip("/")
         self.collection = collection
         self.vector_size = vector_size
         self.distance = _normalize_distance(distance)

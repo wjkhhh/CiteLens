@@ -7,6 +7,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 ALLOWED_EXTERNAL_ENV_KEYS: frozenset[str] = frozenset(
     {
@@ -95,6 +96,27 @@ def reject_plaintext_secrets(raw: dict[str, Any]) -> None:
     for path in SENSITIVE_YAML_PATHS:
         if _contains_path(raw, path):
             raise ValueError(f"Plaintext secret is not allowed in settings: {path}")
+
+
+def validate_external_url(value: str, *, field_name: str) -> str:
+    """Allow remote HTTPS and loopback HTTP; reject credentials and fragments."""
+    if not isinstance(value, str) or not value:
+        raise ValueError(f"{field_name} must be a non-empty HTTP(S) URL.")
+    try:
+        parsed = urlsplit(value)
+        host = parsed.hostname
+        _ = parsed.port
+    except ValueError as exc:
+        raise ValueError(f"{field_name} must be a valid HTTP(S) URL.") from exc
+    if parsed.scheme not in {"http", "https"} or not host:
+        raise ValueError(f"{field_name} must be a valid HTTP(S) URL.")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError(f"{field_name} must not include credentials.")
+    if parsed.fragment or "#" in value:
+        raise ValueError(f"{field_name} must not include a fragment.")
+    if parsed.scheme == "http" and host.lower() not in {"localhost", "127.0.0.1", "::1"}:
+        raise ValueError(f"{field_name} must use HTTPS unless it targets loopback.")
+    return value
 
 
 def _contains_path(raw: dict[str, Any], dotted_path: str) -> bool:

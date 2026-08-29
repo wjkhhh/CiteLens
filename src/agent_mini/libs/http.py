@@ -4,11 +4,25 @@ from __future__ import annotations
 import json
 from typing import Any
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 
 class JsonHttpError(RuntimeError):
-    """Raised when a JSON HTTP request fails."""
+    """Raised with a safe, standardized summary of a JSON HTTP request failure."""
+
+    def __init__(
+        self,
+        *,
+        reason: str,
+        host: str,
+        status_code: int | None = None,
+    ) -> None:
+        self.reason = reason
+        self.host = host
+        self.status_code = status_code
+        status = f"HTTP {status_code} " if status_code is not None else ""
+        super().__init__(f"{status}{host}: {reason}")
 
 
 class JsonHttpClient:
@@ -29,19 +43,36 @@ class JsonHttpClient:
             body = json.dumps(payload).encode("utf-8")
             request_headers["Content-Type"] = "application/json"
 
+        host = _safe_host(url)
         request = Request(url, data=body, headers=request_headers, method=method.upper())
         try:
             with urlopen(request, timeout=timeout) as response:  # noqa: S310 - configured URLs only
-                response_body = response.read().decode("utf-8")
+                response_bytes = response.read()
         except HTTPError as exc:
-            detail = exc.read().decode("utf-8", errors="replace")
-            raise JsonHttpError(f"HTTP {exc.code} from {url}: {detail}") from exc
+            raise JsonHttpError(reason="http_error", host=host, status_code=exc.code) from None
+        except TimeoutError:
+            raise JsonHttpError(reason="timeout", host=host) from None
         except URLError as exc:
-            raise JsonHttpError(f"Failed to reach {url}: {exc.reason}") from exc
+            reason = "timeout" if isinstance(exc.reason, TimeoutError) else "url_error"
+            raise JsonHttpError(reason=reason, host=host) from None
 
+        try:
+            response_body = response_bytes.decode("utf-8")
+        except UnicodeDecodeError:
+            raise JsonHttpError(reason="invalid_json", host=host) from None
         if not response_body:
-            return {}
-        data = json.loads(response_body)
+            raise JsonHttpError(reason="empty_response", host=host)
+        try:
+            data = json.loads(response_body)
+        except json.JSONDecodeError:
+            raise JsonHttpError(reason="invalid_json", host=host) from None
         if not isinstance(data, dict):
-            raise JsonHttpError(f"Expected JSON object from {url}.")
+            raise JsonHttpError(reason="non_object_response", host=host)
         return data
+
+
+def _safe_host(url: str) -> str:
+    try:
+        return urlsplit(url).hostname or "unknown"
+    except ValueError:
+        return "unknown"

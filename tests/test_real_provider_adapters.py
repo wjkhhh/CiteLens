@@ -1,6 +1,8 @@
 # 功能：验证真实服务 provider adapter 的 HTTP 请求与响应解析契约。
 from __future__ import annotations
 
+import pytest
+
 from agent_mini.libs.embedding.openai_compatible import OpenAICompatibleEmbedding
 from agent_mini.libs.llm.openai_compatible import OpenAICompatibleLLM
 
@@ -91,3 +93,18 @@ def test_openai_compatible_embedding_batches_requests_and_preserves_order():
         ["alpha", "beta"],
         ["gamma"],
     ]
+
+
+@pytest.mark.parametrize(
+    ("provider", "base_url"),
+    [
+        ("embedding", "http://provider.example/v1"),
+        ("llm", "https://api-secret@provider.example/v1"),
+    ],
+)
+def test_openai_compatible_adapters_reject_unsafe_base_urls(provider, base_url):
+    with pytest.raises(ValueError):
+        if provider == "embedding":
+            OpenAICompatibleEmbedding(api_key="secret", base_url=base_url, model="test")
+        else:
+            OpenAICompatibleLLM(api_key="secret", base_url=base_url, model="test")

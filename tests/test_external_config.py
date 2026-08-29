@@ -1,7 +1,9 @@
 # 功能：验证外部配置密钥拒绝和 env 白名单加载。
 import os
 
-from agent_mini.external_config import load_external_env_file
+import pytest
+
+from agent_mini.external_config import load_external_env_file, validate_external_url
 
 
 def test_external_env_loader_ignores_unknown_keys(tmp_path, monkeypatch):
@@ -19,3 +21,31 @@ def test_external_env_loader_ignores_unknown_keys(tmp_path, monkeypatch):
     assert report.ignored_keys == ("UNRELATED_SECRET",)
     assert os.environ["EMBED_API_KEY"] == "embed-secret"
     assert "UNRELATED_SECRET" not in os.environ
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "https://provider.example/v1",
+        "http://localhost:8080/v1",
+        "http://127.0.0.1:6333",
+        "http://[::1]:6333",
+    ],
+)
+def test_validate_external_url_allows_https_and_loopback_http(value):
+    assert validate_external_url(value, field_name="provider URL") == value
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "http://provider.example/v1",
+        "file:///tmp/provider",
+        "https:///v1",
+        "https://provider.example/v1#fragment",
+        "https://api-secret@provider.example/v1",
+    ],
+)
+def test_validate_external_url_rejects_unsafe_provider_urls(value):
+    with pytest.raises(ValueError, match="provider URL"):
+        validate_external_url(value, field_name="provider URL")

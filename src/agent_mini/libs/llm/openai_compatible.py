@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from agent_mini.external_config import validate_external_url
 from agent_mini.libs.http import JsonHttpClient
 from agent_mini.libs.llm.base import BaseLLM
 
@@ -26,7 +27,7 @@ class OpenAICompatibleLLM(BaseLLM):
         if not model:
             raise ValueError("LLM model is required.")
         self.api_key = api_key
-        self.base_url = base_url.rstrip("/")
+        self.base_url = validate_external_url(base_url, field_name="LLM base_url").rstrip("/")
         self.model = model
         self.model_name = f"openai-compatible:{model}"
         self.timeout = timeout

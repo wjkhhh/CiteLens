@@ -126,3 +126,12 @@ def test_qdrant_can_delete_exact_chunk_ids_without_trusting_payload(payload):
     assert exact_delete["method"] == "POST"
     assert exact_delete["url"].endswith("/points/delete?wait=true")
     assert exact_delete["payload"] == {"points": [actual_point_id]}
+
+
+def test_qdrant_vector_store_rejects_remote_http_url():
+    with pytest.raises(ValueError):
+        QdrantVectorStore(
+            url="http://qdrant.example:6333",
+            collection="external_vectors",
+            vector_size=2,
+        )
