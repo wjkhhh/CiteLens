@@ -39,13 +39,7 @@ $resolvedEnvFile = (Resolve-Path -LiteralPath $EnvFile -ErrorAction Stop).Path
 $python = Find-ProjectPython -RepoRoot $repoRoot
 $sourceRoot = Join-Path $repoRoot "src"
 $previousPythonPath = $env:PYTHONPATH
-$pathSeparator = [System.IO.Path]::PathSeparator
-$env:PYTHONPATH = if ($previousPythonPath) {
-    "$sourceRoot$pathSeparator$previousPythonPath"
-}
-else {
-    $sourceRoot
-}
+$env:PYTHONPATH = $sourceRoot
 
 $exitCode = 1
 Push-Location $repoRoot

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import struct
 import time
 import zlib
@@ -12,15 +13,11 @@ from agent_mini.config import Settings
 from agent_mini.external_config import load_external_env_file
 from agent_mini.providers import create_embedding, create_vision_captioner
 
-try:
-    from scripts.check_external_config import build_safe_diagnostic
-except ModuleNotFoundError:  # Direct execution places the scripts directory on sys.path.
-    from check_external_config import build_safe_diagnostic
-
 _VOLCENGINE_COMPATIBLE_PROVIDERS = frozenset(
     {"volcengine", "openai_compatible", "openai-compatible"}
 )
 _EMBEDDING_SMOKE_TEXT = "agent-mini volcengine embedding smoke"
+build_safe_diagnostic = None
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -34,20 +31,51 @@ def build_parser() -> argparse.ArgumentParser:
 
 def verify_volcengine_services(settings: Settings) -> int:
     """Call only fully configured external services and return a process-style exit code."""
-    diagnostic = build_safe_diagnostic(settings)
-    failures = 0
+    started = time.perf_counter()
+    try:
+        diagnostic = _diagnostic_builder()(settings)
+        return _verify_configured_services(settings, diagnostic)
+    except Exception:
+        _print_configuration_failure(elapsed_ms=(time.perf_counter() - started) * 1000)
+        return 1
 
+
+def _verify_configured_services(
+    settings: Settings,
+    diagnostic: Mapping[str, object],
+) -> int:
+    failures = 0
     embedding_diagnostic = _section(diagnostic, "embedding")
-    if _embedding_is_configured(settings):
+    embedding_state = _embedding_configuration_state(settings)
+    if embedding_state == "configured":
         if not _verify_embedding(settings, embedding_diagnostic):
             failures += 1
+    elif embedding_state == "incomplete":
+        _print_status(
+            "FAIL",
+            "Embedding",
+            embedding_diagnostic,
+            elapsed_ms=0.0,
+            reason="incomplete_configuration",
+        )
+        failures += 1
     else:
         _print_status("SKIP", "Embedding", embedding_diagnostic, elapsed_ms=0.0)
 
     vision_diagnostic = _section(diagnostic, "vision")
-    if _vision_is_configured(settings):
+    vision_state = _vision_configuration_state(settings)
+    if vision_state == "configured":
         if not _verify_vision(settings, vision_diagnostic):
             failures += 1
+    elif vision_state == "incomplete":
+        _print_status(
+            "FAIL",
+            "Vision",
+            vision_diagnostic,
+            elapsed_ms=0.0,
+            reason="incomplete_configuration",
+        )
+        failures += 1
     else:
         _print_status("SKIP", "Vision", vision_diagnostic, elapsed_ms=0.0)
 
@@ -60,30 +88,32 @@ def main(argv: list[str] | None = None) -> int:
     try:
         load_external_env_file(Path(args.env_file))
         settings = Settings.load(args.settings)
+        return verify_volcengine_services(settings)
     except Exception:
-        elapsed_ms = (time.perf_counter() - started) * 1000
-        print(f"FAIL: Configuration elapsed_ms={elapsed_ms:.3f}")
+        _print_configuration_failure(elapsed_ms=(time.perf_counter() - started) * 1000)
         return 1
-    return verify_volcengine_services(settings)
 
 
-def _embedding_is_configured(settings: Settings) -> bool:
-    return bool(
-        settings.embedding_provider.strip().lower() in _VOLCENGINE_COMPATIBLE_PROVIDERS
-        and settings.embedding_base_url.strip()
-        and settings.embedding_model.strip()
-        and settings.embedding_api_key.strip()
-    )
+def _embedding_configuration_state(settings: Settings) -> str:
+    provider = settings.embedding_provider.strip().lower()
+    if provider not in _VOLCENGINE_COMPATIBLE_PROVIDERS or not settings.embedding_api_key.strip():
+        return "skip"
+    if not settings.embedding_base_url.strip() or not settings.embedding_model.strip():
+        return "incomplete"
+    return "configured"
 
 
-def _vision_is_configured(settings: Settings) -> bool:
-    return bool(
-        settings.vision_enabled
-        and settings.vision_provider.strip().lower() in _VOLCENGINE_COMPATIBLE_PROVIDERS
-        and settings.vision_base_url.strip()
-        and settings.vision_model_id.strip()
-        and settings.vision_api_key.strip()
-    )
+def _vision_configuration_state(settings: Settings) -> str:
+    provider = settings.vision_provider.strip().lower()
+    if (
+        not settings.vision_enabled
+        or provider not in _VOLCENGINE_COMPATIBLE_PROVIDERS
+        or not settings.vision_api_key.strip()
+    ):
+        return "skip"
+    if not settings.vision_base_url.strip() or not settings.vision_model_id.strip():
+        return "incomplete"
+    return "configured"
 
 
 def _verify_embedding(settings: Settings, diagnostic: Mapping[str, object]) -> bool:
@@ -151,6 +181,7 @@ def _print_status(
     elapsed_ms: float,
     metric_name: str | None = None,
     metric_value: int | None = None,
+    reason: str | None = None,
 ) -> None:
     parts = [
         f"{status}: {service}",
@@ -160,8 +191,31 @@ def _print_status(
     ]
     if metric_name is not None and metric_value is not None:
         parts.append(f"{metric_name}={metric_value}")
+    if reason is not None:
+        parts.append(f"reason={reason}")
     parts.append(f"elapsed_ms={elapsed_ms:.3f}")
     print(" ".join(parts))
+
+
+def _print_configuration_failure(*, elapsed_ms: float) -> None:
+    print(f"FAIL: Configuration reason=invalid_configuration elapsed_ms={elapsed_ms:.3f}")
+
+
+def _diagnostic_builder():
+    global build_safe_diagnostic
+    if build_safe_diagnostic is not None:
+        return build_safe_diagnostic
+    module_path = Path(__file__).resolve().with_name("check_external_config.py")
+    spec = importlib.util.spec_from_file_location(
+        "_agent_mini_adjacent_check_external_config",
+        module_path,
+    )
+    if spec is None or spec.loader is None:
+        raise RuntimeError("Adjacent diagnostic module is unavailable.")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    build_safe_diagnostic = module.build_safe_diagnostic
+    return build_safe_diagnostic
 
 
 def _section(value: Mapping[str, object], name: str) -> Mapping[str, object]:
