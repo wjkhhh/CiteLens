@@ -83,6 +83,7 @@ class LibInterfaceTests(unittest.TestCase):
         from agent_mini.libs.llm import BaseLLM
         from agent_mini.libs.splitter import BaseSplitter
         from agent_mini.libs.vector_store import BaseVectorStore
+        from agent_mini.libs.vision import BaseVisionCaptioner
 
         self.assertIn("generate", BaseLLM.__abstractmethods__)
         self.assertIn("embed_texts", BaseEmbedding.__abstractmethods__)
@@ -91,6 +92,7 @@ class LibInterfaceTests(unittest.TestCase):
         self.assertIn("query", BaseVectorStore.__abstractmethods__)
         self.assertIn("delete_by_ids", BaseVectorStore.__abstractmethods__)
         self.assertIn("delete_by_metadata", BaseVectorStore.__abstractmethods__)
+        self.assertIn("caption_image", BaseVisionCaptioner.__abstractmethods__)
 
     def test_recursive_splitter_creates_positioned_chunks(self) -> None:
         from agent_mini.core.types import Document
