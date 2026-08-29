@@ -7,6 +7,10 @@ import pytest
 
 from agent_mini.core.types import ChunkRecord, Document, IndexManifest
 from agent_mini.ingestion.file_integrity import SQLiteFileIntegrityStore, compute_file_sha256
+from agent_mini.ingestion.image_caption_service import (
+    ImageCaptionExtractionReport,
+    ImageCaptionExtractionResult,
+)
 from agent_mini.ingestion.loaders.base import BaseLoader
 from agent_mini.ingestion.loaders.pdf import PdfLoader
 from agent_mini.ingestion.manifest import JsonIndexManifestStore
@@ -17,6 +21,25 @@ from agent_mini.ingestion.transaction import IngestionTransactionError
 from agent_mini.libs.embedding.hash import HashEmbedding
 from agent_mini.libs.splitter.recursive import RecursiveSplitter
 from agent_mini.libs.vector_store.chroma import ChromaStore
+
+
+class _FailedCaptionService:
+    provider_secret_response = "provider-secret-response"
+
+    def __call__(self, _path):
+        return ImageCaptionExtractionResult(
+            captions=(),
+            report=ImageCaptionExtractionReport(
+                enabled=True,
+                discovered=1,
+                eligible=1,
+                unique_requests=1,
+                succeeded=0,
+                failed=1,
+                skipped=0,
+                reasons={"provider_error": 1},
+            ),
+        )
 
 
 def test_pipeline_ingests_pdf_into_dense_and_bm25_indexes_with_trace(tmp_path):
@@ -131,6 +154,40 @@ def test_pipeline_records_caption_enrichment_and_indexes_caption_text(tmp_path):
         "caption_count": 1,
         "enhanced_chunk_count": 1,
     }
+
+
+def test_ingestion_trace_load_stage_contains_safe_caption_report(tmp_path):
+    pdf_path = tmp_path / "guide.pdf"
+    pdf_path.write_bytes(b"fake")
+    trace_path = tmp_path / "traces.jsonl"
+    pipeline = IngestionPipeline(
+        loader=PdfLoader(
+            converter=lambda _: "原始正文",
+            image_caption_extractor=_FailedCaptionService(),
+        ),
+        splitter=RecursiveSplitter(chunk_size=1000, chunk_overlap=0),
+        embedding=HashEmbedding(dimension=8),
+        vector_store=ChromaStore(tmp_path / "chroma"),
+        bm25=BM25Indexer(tmp_path / "bm25"),
+        integrity_store=SQLiteFileIntegrityStore(tmp_path / "history.sqlite3"),
+        trace_logger=JsonlTraceLogger(trace_path),
+    )
+
+    pipeline.run(pdf_path)
+
+    trace = json.loads(trace_path.read_text(encoding="utf-8"))
+    load_stage = next(item for item in trace["stages"] if item["stage"] == "load")
+    assert load_stage["details"]["image_caption_report"] == {
+        "enabled": True,
+        "discovered": 1,
+        "eligible": 1,
+        "unique_requests": 1,
+        "succeeded": 0,
+        "failed": 1,
+        "skipped": 0,
+        "reasons": {"provider_error": 1},
+    }
+    assert "provider-secret-response" not in str(trace)
 
 
 def test_pipeline_force_reprocesses_an_unchanged_file(tmp_path):

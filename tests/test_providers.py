@@ -5,7 +5,10 @@ import pytest
 
 from agent_mini.config import Settings
 from agent_mini.ingestion.document_manager import DocumentManager
+from agent_mini.ingestion.image_caption_service import PdfImageCaptionService
+from agent_mini.ingestion.loaders.pdf import PdfLoader
 from agent_mini.ingestion.manifest import JsonIndexManifestStore
+from agent_mini.ingestion.pdf_images import PyMuPdfImageExtractor
 from agent_mini.ingestion.storage.bm25 import BM25Indexer
 from agent_mini.libs.embedding.hash import HashEmbedding
 from agent_mini.libs.embedding.openai_compatible import OpenAICompatibleEmbedding
@@ -13,16 +16,21 @@ from agent_mini.libs.llm.openai_compatible import OpenAICompatibleLLM
 from agent_mini.libs.reranker import LLMListwiseReranker, NoneReranker
 from agent_mini.libs.vector_store.chroma import ChromaStore
 from agent_mini.libs.vector_store.qdrant import QdrantVectorStore
+from agent_mini.libs.vision.openai_compatible import OpenAICompatibleVisionCaptioner
 from agent_mini.providers import (
     ProviderConfigError,
     create_bm25,
     create_document_manager,
     create_embedding,
+    create_image_caption_service,
+    create_ingestion_pipeline,
     create_llm,
     create_manifest_store,
+    create_pdf_loader,
     create_reranker,
     create_retrieval_pipeline,
     create_vector_store,
+    create_vision_captioner,
 )
 
 
@@ -149,3 +157,112 @@ def test_provider_factory_creates_default_and_llm_rerankers(tmp_path):
 
     assert isinstance(default_reranker, NoneReranker)
     assert isinstance(llm_reranker, LLMListwiseReranker)
+
+
+def test_provider_factory_returns_plain_pdf_loader_when_vision_is_disabled(tmp_path, monkeypatch):
+    def reject_service_construction(_settings):
+        raise AssertionError("disabled vision must not construct a caption service")
+
+    monkeypatch.setattr(
+        "agent_mini.providers.factory.create_image_caption_service",
+        reject_service_construction,
+    )
+
+    loader = create_pdf_loader(Settings(data_dir=tmp_path))
+
+    assert isinstance(loader, PdfLoader)
+    assert loader.image_caption_extractor is None
+
+
+@pytest.mark.parametrize(
+    "provider",
+    ["volcengine", "openai_compatible", "openai-compatible"],
+)
+def test_provider_factory_injects_vision_service_for_supported_aliases(tmp_path, provider):
+    settings = Settings(
+        data_dir=tmp_path,
+        vision_enabled=True,
+        vision_provider=provider,
+        vision_base_url="https://ark.cn-beijing.volces.com/api/v3",
+        vision_model_id="vision-endpoint",
+        vision_api_key="vision-key",
+        vision_timeout=37,
+        vision_max_images_per_pdf=23,
+        vision_min_width=72,
+        vision_min_height=80,
+        vision_max_image_bytes=5_000_000,
+        image_caption_max_chars=321,
+    )
+
+    captioner = create_vision_captioner(settings)
+    service = create_image_caption_service(settings)
+    loader = create_pdf_loader(settings)
+
+    assert isinstance(captioner, OpenAICompatibleVisionCaptioner)
+    assert captioner.base_url == "https://ark.cn-beijing.volces.com/api/v3"
+    assert captioner.model == "vision-endpoint"
+    assert captioner.timeout == 37
+    assert captioner.max_caption_chars == 321
+    assert isinstance(service, PdfImageCaptionService)
+    assert isinstance(service.extractor, PyMuPdfImageExtractor)
+    assert isinstance(service.captioner, OpenAICompatibleVisionCaptioner)
+    assert service.max_images_per_pdf == 23
+    assert service.min_width == 72
+    assert service.min_height == 80
+    assert service.max_image_bytes == 5_000_000
+    assert isinstance(loader.image_caption_extractor, PdfImageCaptionService)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "field_name"),
+    [
+        ({"vision_provider": "unsupported"}, "vision.provider"),
+        ({"vision_provider": ""}, "vision.provider"),
+        ({"vision_base_url": ""}, "vision.base_url"),
+        ({"vision_model_id": ""}, "vision.model"),
+        ({"vision_api_key": ""}, "vision.api_key"),
+    ],
+)
+def test_provider_factory_rejects_invalid_enabled_vision_configuration(
+    tmp_path, overrides, field_name
+):
+    values = {
+        "data_dir": tmp_path,
+        "vision_enabled": True,
+        "vision_provider": "volcengine",
+        "vision_base_url": "https://ark.cn-beijing.volces.com/api/v3",
+        "vision_model_id": "vision-endpoint",
+        "vision_api_key": "vision-key",
+        **overrides,
+    }
+
+    with pytest.raises(ProviderConfigError, match=field_name):
+        create_vision_captioner(Settings(**values))
+
+
+def test_provider_factory_accepts_volcengine_embedding_alias(tmp_path):
+    embedding = create_embedding(
+        Settings(
+            data_dir=tmp_path,
+            embedding_provider="volcengine",
+            embedding_base_url="https://ark.cn-beijing.volces.com/api/v3",
+            embedding_model="embedding-endpoint",
+            embedding_api_key="embedding-key",
+        )
+    )
+
+    assert isinstance(embedding, OpenAICompatibleEmbedding)
+    assert embedding.base_url == "https://ark.cn-beijing.volces.com/api/v3"
+    assert embedding.model == "embedding-endpoint"
+
+
+def test_ingestion_pipeline_uses_pdf_loader_factory(tmp_path, monkeypatch):
+    expected_loader = PdfLoader(converter=lambda _: "factory loader")
+    monkeypatch.setattr(
+        "agent_mini.providers.factory.create_pdf_loader",
+        lambda _settings: expected_loader,
+    )
+
+    pipeline = create_ingestion_pipeline(Settings(data_dir=tmp_path))
+
+    assert pipeline.loader is expected_loader

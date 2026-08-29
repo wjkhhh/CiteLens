@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TypeVar
@@ -387,7 +387,61 @@ def _summarize(value: object) -> dict[str, object]:
         for key in ("parser", "fallback_used", "pdf_quality"):
             if key in value.metadata:
                 details[key] = value.metadata[key]
+        caption_report = _normalize_image_caption_report(value.metadata.get("image_caption_report"))
+        if caption_report is not None:
+            details["image_caption_report"] = caption_report
         return details
     if isinstance(value, int):
         return {"count": value}
     return {}
+
+
+_IMAGE_CAPTION_REPORT_COUNTERS = (
+    "discovered",
+    "eligible",
+    "unique_requests",
+    "succeeded",
+    "failed",
+    "skipped",
+)
+_IMAGE_CAPTION_REASON_CODES = frozenset(
+    {
+        "extractor_error",
+        "http_error",
+        "invalid_response",
+        "limit_reached",
+        "network_error",
+        "provider_error",
+        "timeout",
+        "too_large",
+        "too_small",
+        "unsupported_format",
+    }
+)
+
+
+def _normalize_image_caption_report(value: object) -> dict[str, object] | None:
+    if not isinstance(value, Mapping) or not isinstance(value.get("enabled"), bool):
+        return None
+
+    report: dict[str, object] = {"enabled": value["enabled"]}
+    for key in _IMAGE_CAPTION_REPORT_COUNTERS:
+        counter = value.get(key)
+        if not isinstance(counter, int) or isinstance(counter, bool) or counter < 0:
+            return None
+        report[key] = counter
+
+    reasons = value.get("reasons")
+    if not isinstance(reasons, Mapping):
+        return None
+    normalized_reasons: dict[str, int] = {}
+    for reason, count in reasons.items():
+        if (
+            reason in _IMAGE_CAPTION_REASON_CODES
+            and isinstance(count, int)
+            and not isinstance(count, bool)
+            and count >= 0
+        ):
+            normalized_reasons[str(reason)] = count
+    report["reasons"] = normalized_reasons
+    return report

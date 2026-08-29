@@ -6,13 +6,16 @@ from agent_mini.providers.factory import (
     create_bm25,
     create_document_manager,
     create_embedding,
+    create_image_caption_service,
     create_ingestion_pipeline,
     create_llm,
     create_manifest_store,
+    create_pdf_loader,
     create_quality_evaluator,
     create_reranker,
     create_retrieval_pipeline,
     create_vector_store,
+    create_vision_captioner,
 )
 
 __all__ = [
@@ -20,11 +23,14 @@ __all__ = [
     "create_bm25",
     "create_document_manager",
     "create_embedding",
+    "create_image_caption_service",
     "create_ingestion_pipeline",
     "create_llm",
     "create_manifest_store",
+    "create_pdf_loader",
     "create_quality_evaluator",
     "create_reranker",
     "create_retrieval_pipeline",
     "create_vector_store",
+    "create_vision_captioner",
 ]

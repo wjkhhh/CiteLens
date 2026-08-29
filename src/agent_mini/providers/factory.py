@@ -4,8 +4,10 @@ from __future__ import annotations
 from agent_mini.config import Settings
 from agent_mini.ingestion.document_manager import DocumentManager
 from agent_mini.ingestion.file_integrity import SQLiteFileIntegrityStore
+from agent_mini.ingestion.image_caption_service import PdfImageCaptionService
 from agent_mini.ingestion.loaders.pdf import PdfLoader
 from agent_mini.ingestion.manifest import JsonIndexManifestStore
+from agent_mini.ingestion.pdf_images import PyMuPdfImageExtractor
 from agent_mini.ingestion.pipeline import IngestionPipeline
 from agent_mini.ingestion.storage.bm25 import BM25Indexer
 from agent_mini.ingestion.trace import JsonlTraceLogger
@@ -26,6 +28,8 @@ from agent_mini.libs.splitter.recursive import RecursiveSplitter
 from agent_mini.libs.vector_store.base import BaseVectorStore
 from agent_mini.libs.vector_store.chroma import ChromaStore
 from agent_mini.libs.vector_store.qdrant import QdrantVectorStore
+from agent_mini.libs.vision.base import BaseVisionCaptioner
+from agent_mini.libs.vision.openai_compatible import OpenAICompatibleVisionCaptioner
 from agent_mini.retrieval.pipeline import RetrievalPipeline
 
 
@@ -101,7 +105,7 @@ def create_embedding(settings: Settings) -> BaseEmbedding:
     provider = settings.embedding_provider.lower()
     if provider == "hash":
         return HashEmbedding(dimension=settings.embedding_dimension)
-    if provider in {"dashscope", "openai_compatible", "openai-compatible"}:
+    if provider in {"dashscope", "volcengine", "openai_compatible", "openai-compatible"}:
         model = settings.embedding_model or "text-embedding-v3"
         base_url = (
             settings.embedding_base_url or "https://dashscope.aliyuncs.com/compatible-mode/v1"
@@ -115,6 +119,54 @@ def create_embedding(settings: Settings) -> BaseEmbedding:
             timeout=settings.embedding_timeout,
         )
     raise ProviderConfigError(f"Unsupported embedding provider: {settings.embedding_provider}")
+
+
+def create_vision_captioner(settings: Settings) -> BaseVisionCaptioner | None:
+    if not settings.vision_enabled:
+        return None
+
+    provider = settings.vision_provider.strip().lower()
+    if not provider:
+        raise ProviderConfigError("vision.provider is required when vision is enabled.")
+    if provider not in {"volcengine", "openai_compatible", "openai-compatible"}:
+        raise ProviderConfigError(f"Unsupported vision.provider: {settings.vision_provider}")
+    if not settings.vision_base_url.strip():
+        raise ProviderConfigError("vision.base_url is required when vision is enabled.")
+    if not settings.vision_model_id.strip():
+        raise ProviderConfigError("vision.model is required when vision is enabled.")
+    if not settings.vision_api_key.strip():
+        raise ProviderConfigError("vision.api_key is required when vision is enabled.")
+
+    return OpenAICompatibleVisionCaptioner(
+        api_key=settings.vision_api_key,
+        base_url=settings.vision_base_url,
+        model=settings.vision_model_id,
+        timeout=settings.vision_timeout,
+        max_caption_chars=settings.image_caption_max_chars,
+    )
+
+
+def create_image_caption_service(settings: Settings) -> PdfImageCaptionService | None:
+    captioner = create_vision_captioner(settings)
+    if captioner is None:
+        return None
+    return PdfImageCaptionService(
+        extractor=PyMuPdfImageExtractor(),
+        captioner=captioner,
+        max_images_per_pdf=settings.vision_max_images_per_pdf,
+        min_width=settings.vision_min_width,
+        min_height=settings.vision_min_height,
+        max_image_bytes=settings.vision_max_image_bytes,
+    )
+
+
+def create_pdf_loader(settings: Settings) -> PdfLoader:
+    if not settings.vision_enabled:
+        return PdfLoader()
+    service = create_image_caption_service(settings)
+    if service is None:
+        raise ProviderConfigError("Vision caption service could not be configured.")
+    return PdfLoader(image_caption_extractor=service)
 
 
 def create_vector_store(settings: Settings) -> BaseVectorStore:
@@ -182,7 +234,7 @@ def create_reranker(settings: Settings) -> BaseReranker:
 
 def create_ingestion_pipeline(settings: Settings) -> IngestionPipeline:
     return IngestionPipeline(
-        loader=PdfLoader(),
+        loader=create_pdf_loader(settings),
         splitter=RecursiveSplitter(),
         embedding=create_embedding(settings),
         vector_store=create_vector_store(settings),
@@ -227,7 +279,7 @@ def create_document_manager(settings: Settings) -> DocumentManager:
     integrity_store = SQLiteFileIntegrityStore(settings.data_dir / "ingestion_history.sqlite3")
     manifest_store = create_manifest_store(settings)
     ingestion_pipeline = IngestionPipeline(
-        loader=PdfLoader(),
+        loader=create_pdf_loader(settings),
         splitter=RecursiveSplitter(),
         embedding=create_embedding(settings),
         vector_store=vector_store,

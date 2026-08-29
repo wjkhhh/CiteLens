@@ -12,6 +12,7 @@ from agent_mini.ingestion.file_integrity import compute_file_sha256
 from agent_mini.ingestion.image_caption_service import (
     ImageCaptionExtractionReport,
     ImageCaptionExtractionResult,
+    PdfImageCaptionService,
 )
 from agent_mini.ingestion.image_captions import normalize_image_captions
 from agent_mini.ingestion.loaders.base import BaseLoader
@@ -27,10 +28,13 @@ from agent_mini.ingestion.loaders.pdf_parsers import (
 )
 
 PdfConverter = Callable[[Path], str]
-ImageCaptionExtractor = Callable[
-    [Path],
-    ImageCaptionExtractionResult | Sequence[ImageCaption | Mapping[str, object]],
-]
+ImageCaptionExtractor = (
+    Callable[
+        [Path],
+        ImageCaptionExtractionResult | Sequence[ImageCaption | Mapping[str, object]],
+    ]
+    | PdfImageCaptionService
+)
 AttemptStatus = Literal["accepted", "dependency_missing", "parser_error", "quality_rejected"]
 
 
@@ -70,6 +74,10 @@ class PdfLoader(BaseLoader):
         self._parsers = tuple(resolved_parsers)
         self._quality_policy = quality_policy or PdfTextQualityPolicy()
         self._image_caption_extractor = image_caption_extractor
+
+    @property
+    def image_caption_extractor(self) -> ImageCaptionExtractor | None:
+        return self._image_caption_extractor
 
     def load(self, path: str | Path, *, collection: str = "default") -> Document:
         pdf_path = Path(path)
@@ -114,7 +122,10 @@ class PdfLoader(BaseLoader):
         if self._image_caption_extractor is None:
             return (), None
         try:
-            extracted = self._image_caption_extractor(path)
+            if isinstance(self._image_caption_extractor, PdfImageCaptionService):
+                extracted = self._image_caption_extractor.extract(path)
+            else:
+                extracted = self._image_caption_extractor(path)
             if isinstance(extracted, ImageCaptionExtractionResult):
                 return normalize_image_captions(extracted.captions), extracted.report
             return normalize_image_captions(extracted), None

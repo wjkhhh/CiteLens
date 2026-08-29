@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from agent_mini.config import Settings
 from agent_mini.core.types import ChunkRecord, Document, IndexManifest, RetrievalResult
 from agent_mini.ingestion.document_manager import DocumentManager, DocumentManagerError
 from agent_mini.ingestion.file_integrity import SQLiteFileIntegrityStore
@@ -18,6 +19,7 @@ from agent_mini.libs.embedding.hash import HashEmbedding
 from agent_mini.libs.splitter.recursive import RecursiveSplitter
 from agent_mini.libs.vector_store.base import BaseVectorStore
 from agent_mini.libs.vector_store.chroma import ChromaStore
+from agent_mini.providers import create_document_manager
 
 
 def _record(chunk_id: str, source: str = "guide.pdf") -> ChunkRecord:
@@ -481,3 +483,15 @@ def test_document_manager_repair_rebuilds_all_drifted_sources_best_effort(tmp_pa
     ]
     assert [result.status for result in report.results] == ["rebuilt", "failed"]
     assert report.after.missing_vector_ids == {"doc-b": ["b-missing"]}
+
+
+def test_document_manager_factory_uses_pdf_loader_factory(tmp_path, monkeypatch):
+    expected_loader = PdfLoader(converter=lambda _: "factory loader")
+    monkeypatch.setattr(
+        "agent_mini.providers.factory.create_pdf_loader",
+        lambda _settings: expected_loader,
+    )
+
+    manager = create_document_manager(Settings(data_dir=tmp_path))
+
+    assert manager.ingestion_pipeline.loader is expected_loader
