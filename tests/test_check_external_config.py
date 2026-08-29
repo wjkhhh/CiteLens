@@ -55,9 +55,29 @@ def test_build_safe_diagnostic_redacts_query_and_credentials():
         "host": "ark.cn-beijing.volces.com",
     }
     assert diagnostic["embedding"]["api_key_configured"] is True
+    assert set(diagnostic["vector_store"]) == {
+        "provider",
+        "url",
+        "dimension",
+        "timeout",
+        "api_key_configured",
+    }
     assert diagnostic["vector_store"]["url"] == {"scheme": "https", "host": "qdrant.example"}
+    assert set(diagnostic["llm"]) == {
+        "provider",
+        "url",
+        "model",
+        "timeout",
+        "api_key_configured",
+    }
+    assert set(diagnostic["vision"]) == {
+        "provider",
+        "url",
+        "model",
+        "api_key_configured",
+        "limits",
+    }
     assert diagnostic["vision"]["provider"] == "volcengine"
-    assert diagnostic["vision"]["enabled"] is True
     assert diagnostic["vision"]["url"] == {
         "scheme": "https",
         "host": "ark.cn-beijing.volces.com",
@@ -111,6 +131,9 @@ def test_cli_outputs_safe_diagnostic_json(tmp_path, monkeypatch):
     assert result.returncode == 0
     diagnostic = json.loads(result.stdout)
     assert diagnostic["vision"]["api_key_configured"] is True
+    assert "enabled" not in diagnostic["vision"]
+    assert "answer_enabled" not in diagnostic["llm"]
+    assert "collection" not in diagnostic["vector_store"]
     assert diagnostic["vision"]["url"] == {
         "scheme": "https",
         "host": "ark.cn-beijing.volces.com",

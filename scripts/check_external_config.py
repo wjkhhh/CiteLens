@@ -33,7 +33,6 @@ def build_safe_diagnostic(settings: Settings) -> dict[str, object]:
         "vector_store": {
             "provider": settings.vector_store_provider,
             "url": _safe_url_parts(settings.qdrant_url),
-            "collection": settings.qdrant_collection,
             "dimension": settings.qdrant_vector_size,
             "timeout": settings.qdrant_timeout,
             "api_key_configured": bool(settings.qdrant_api_key),
@@ -44,10 +43,8 @@ def build_safe_diagnostic(settings: Settings) -> dict[str, object]:
             "model": settings.llm_model_id,
             "timeout": settings.llm_timeout,
             "api_key_configured": bool(settings.llm_api_key),
-            "answer_enabled": settings.llm_answer_enabled,
         },
         "vision": {
-            "enabled": settings.vision_enabled,
             "provider": settings.vision_provider,
             "url": _safe_url_parts(settings.vision_base_url),
             "model": settings.vision_model_id,
