@@ -99,3 +99,10 @@
 - 阶段 H / P1 实机验证：已安装 `sentence-transformers` 和 CPU PyTorch。原 2.27 GB `BAAI/bge-reranker-v2-m3` 首次加载超出预算，已改用约 471 MB 的多语言 `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1`；首次下载和两候选加载约 102 秒，缓存后完整 18 用例验证约 45 秒，显式缓存预热约 75 秒。真实正例 Hit@3/MRR/source coverage 为 `0.7778/0.7778/0.9333`，独立 no-answer accuracy 为 `1.0`。
 
 - 剩余 P1 风险：后台 daemon 线程不能强制取消卡住的模型下载。仅在需要严格启动截止时间时，升级为独立进程预热并由父进程在超时后终止；当前本地优先场景保留线程预热与 RRF 回退，避免增加默认复杂度。
+
+## 11. 外部视觉 provider 的生产化与质量基线（阶段 H 后续）
+
+- 已完成：火山方舟 OpenAI-compatible Embedding/Vision 可显式配置；默认仍是 HashEmbedding 与视觉关闭。配置通过受忽略的 YAML/.env 模板分离，YAML 四类 secret 路径被拒绝，`.env` 只加载 allowlist，远程 HTTPS/loopback HTTP 和脱敏诊断已回归覆盖。内存图片提取使用 SHA256 去重，默认限制为 20 图片/PDF、64×64 px、4 MiB、60 s，视觉失败降级为文本摄取。
+- 当前边界：离线 fake-provider 测试和 E2E 已覆盖 `index_text`、citation、MCP、Dashboard、Trace；本仓库没有已执行的火山 live 成功记录。`scripts/verify_volcengine_services.ps1` 仅在用户提供本机受忽略 settings/env 后才可发送 live 请求，缺凭据为 `SKIP`，显式不完整/失败为 `FAIL`。
+- 后续工作：为真实图表建立 caption 质量、准确性、成本和延迟基线；接入 OCR 处理扫描件；评估批量并发、重试和缓存；使用 Secret Manager 代替本机 `.env`；为生产部署增加细粒度出站网络策略、审计和密钥轮换。
+- 触发条件：出现真实火山凭据、受控样本集和可量化质量/成本目标，或项目需要远程部署、多人访问或合规审计时；届时另行设计部署、认证、多租户与并发治理，不提前进入阶段 I。

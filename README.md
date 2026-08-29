@@ -20,7 +20,7 @@ agent-mini 是一个本地优先的 Python RAG MCP Server 项目。阶段 H（M2
 - Evaluation：golden JSONL + hit/MRR/no-answer/source coverage 指标
 - MCP：最小 JSON-RPC/Stdio Server，暴露 `query_knowledge_hub` tool
 - LLM answer synthesis：默认关闭，开启后仅基于已检索 chunks 生成答案
-- Image Caption：结构化保存，默认不参与检索；显式启用后只增强索引文本
+- Image Caption：结构化保存，默认不参与检索；显式启用后只增强索引文本，可选接入 OpenAI-compatible 火山视觉 Caption
 - Quality Evaluation：Ragas/DeepEval 独立 optional extras，默认不导入、不联网
 - Dashboard：六页面本地单用户管理台，Streamlit 为独立 optional extra
 
@@ -56,7 +56,7 @@ powershell -ExecutionPolicy Bypass -File scripts\verify.ps1
 
 阶段 G 指定聚焦测试为 64 passed in 10.59s。Python 3.11.7 下 scripts/verify.ps1 通过：Ruff 通过、152 passed、build 通过、2 E2E passed，exit 0。
 
-阶段 H 最终聚焦测试为 67 passed；Python 3.11.7 下 `scripts/verify.ps1` 最新结果为 Ruff 通过、263 passed、非隔离 sdist/wheel build 通过、3 E2E passed，exit 0。
+阶段 H 外部 provider hardening 聚焦回归为 154 passed（13 subtests）；完整离线验证结果见 `docs/ACCEPTANCE.md`。真实火山服务从未由默认验证调用。
 
 真实 PDF fallback 冒烟验证是显式 opt-in，不进入默认 `scripts/verify.ps1`：
 
@@ -209,7 +209,42 @@ Dashboard 是可选的本地单用户管理台，不包含登录、权限、多�
 - LLM_BASE_URL / LLM_MODEL_ID / LLM_API_KEY
 - AGENT_MINI_ENABLE_LLM_ANSWER=true：显式开启查询/MCP 的可选 LLM answer synthesis
 
+### 火山方舟 Embedding 与视觉 Caption（显式 opt-in）
+
+默认仍是本地 `HashEmbedding`、`providers.vision=none`、`vision.enabled=false`，正常 ingest/query/MCP/Dashboard 与 `scripts/verify.ps1` 均不联网。火山方舟通过 OpenAI-compatible adapter 接入：Embedding 和 Vision 都可使用 `volcengine`、`openai_compatible` 或 `openai-compatible` alias；仅当启用 Vision 且完整配置后才创建视觉客户端。
+
+安全地创建本机配置（两个目标文件都被 `.gitignore` 忽略）：
+
+```powershell
+Copy-Item config\settings.volcengine.example.yaml config\settings.volcengine.local.yaml
+Copy-Item .env.volcengine.example .env
+```
+
+YAML 仅填写非机密值：`providers.embedding`、`providers.embedding_dimension`、`providers.vector_store`、`providers.sparse_store`、`providers.vision`；`embedding.base_url/model/batch_size/timeout`；`vision.enabled/base_url/model/timeout/max_images_per_pdf/min_width/min_height/max_image_bytes`；`image_captions.include_in_retrieval/max_chars_per_caption`；可选 `qdrant.url/collection/vector_size/distance/timeout`。将模板中的 endpoint/model 替换为实际火山 endpoint 或 model ID。四类 YAML 路径 `embedding.api_key`、`vision.api_key`、`llm.api_key`、`qdrant.api_key` 即使为空也会被拒绝。
+
+`.env`（根目录，受忽略）只保存 `EMBED_API_KEY` 与 `VISION_API_KEY`。受控环境也可覆盖：`AGENT_MINI_EMBEDDING_PROVIDER`、`EMBED_MODEL_TYPE`、`EMBED_MODEL_NAME`、`EMBED_BASE_URL`、`EMBED_BATCH_SIZE`、`EMBED_TIMEOUT`、`EMBEDDING_DIMENSION`、`AGENT_MINI_ENABLE_VISION`、`AGENT_MINI_VISION_PROVIDER`、`VISION_BASE_URL`、`VISION_MODEL_ID`、`VISION_TIMEOUT`、`VISION_MAX_IMAGES_PER_PDF`、`VISION_MIN_WIDTH`、`VISION_MIN_HEIGHT`、`VISION_MAX_IMAGE_BYTES`、`AGENT_MINI_INCLUDE_IMAGE_CAPTIONS_IN_RETRIEVAL`、`AGENT_MINI_IMAGE_CAPTION_MAX_CHARS`，以及 Qdrant 的 `AGENT_MINI_VECTOR_STORE_PROVIDER`、`QDRANT_URL`、`QDRANT_API_KEY`、`QDRANT_COLLECTION`、`QDRANT_VECTOR_SIZE`、`QDRANT_DISTANCE`、`QDRANT_TIMEOUT`。验证器只加载项目 allowlist 中的键，忽略其余 `.env` 键，且只输出“已配置”布尔值，不输出值。
+
+`providers.embedding_dimension`（或 `EMBEDDING_DIMENSION`）必须等于 embedding 实际返回维度；使用 Qdrant 时还必须与 `qdrant.vector_size` / `QDRANT_VECTOR_SIZE` 完全一致。更换 embedding 模型、endpoint 或维度后，旧向量不可混用，必须清空并重新摄取/重建对应 collection 的索引，再重新校准检索阈值。
+
+视觉默认限制为每个 PDF 20 个图片引用、最小 64×64 px、单图最大 4 MiB、请求超时 60 秒。图片字节只在内存中提取，不写入图片文件；同一 SHA256 图片只向 provider 请求一次，但每个页引用仍保留。视觉提取或 provider 调用失败会记录脱敏的原因计数和 trace，并保留原有 PDF 文本继续摄取；caption 若启用检索，只进入独立 `index_text`，不会改写正文。
+
+外部 URL 仅接受远程 HTTPS 或 loopback HTTP，拒绝 URL 凭据和 fragment；HTTP/provider 错误会脱敏响应体、密钥和 URL query。先检查安全配置（不发起 live 调用）：
+
+```powershell
+.\.venv\Scripts\python.exe scripts\check_external_config.py --settings config\settings.volcengine.local.yaml
+```
+
+只有在本机已填写真实模型/endpoint 和凭据后，才显式运行 live smoke：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\verify_volcengine_services.ps1 `
+  -Settings config\settings.volcengine.local.yaml `
+  -EnvFile .env
+```
+
+该 wrapper 才会发送一次 embedding 和一次内存 PNG caption 请求。未配置或默认关闭的目标输出 `SKIP`（退出码 0）；显式但不完整的配置或真实调用失败输出 `FAIL`（退出码非 0）。离线 fake-provider 测试证明请求、脱敏和链路合同，不是火山服务连通成功的证据。
 ### 外部真实服务验证
+
 
 真实 embedding 与 Qdrant 验证为显式 opt-in，不进入默认 scripts/verify.ps1，避免无网络或服务未启动时破坏本地 MVP 验证。先创建不含密钥的本地配置，再由隔离入口加载外部 .env：
 
@@ -275,7 +310,7 @@ query/MCP 合同和默认离线验证保持不变。真实 Qdrant、阿里 embed
 
 ## Image Caption 元数据与检索增强
 
-PDF Loader 现在支持通过 `image_caption_extractor` 注入外部生成或人工整理的图片说明。项目本身不捆绑视觉模型，也不会为图片说明发起网络请求；默认工厂仍使用无 extractor 的 `PdfLoader()`。每条说明采用以下 metadata 结构：
+PDF Loader 支持通过 `image_caption_extractor` 注入外部生成或人工整理的图片说明。默认工厂仍使用无 extractor 的 `PdfLoader()`，因此不会为图片说明发起网络请求；显式启用上述火山兼容视觉配置后，工厂才创建内存图片提取和 Caption 服务。每条说明采用以下 metadata 结构：
 
 ```json
 {
@@ -313,3 +348,7 @@ image_captions:
 ### 小型 Cross-Encoder 实测
 
 真实 DashScope + Qdrant 验证使用 `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1`。英文 Precision@5 表格问题和中文图片说明问题均从 RRF 第 6 位提升到重排第 1 位，二者 `Hit@3/MRR` 都从 `0/0` 变为 `1/1`。`scripts/verify_fixture_pdf_baseline.py` 的 `--case-index` 已修复为真正过滤指定用例，便于后续定向质量诊断。
+
+## 阶段 H external-provider hardening 验证记录
+
+2026-08-29 的聚焦离线回归通过 Ruff check/format 和 154 个测试（13 subtests）。完整 `scripts/verify.ps1` 在项目 Python 3.11.7 下通过：依赖安装因无 lockfile 明确 `SKIP`，Ruff 检查 140 个文件通过，pytest 为 355 passed，非隔离 sdist/wheel build 成功，4 个离线 E2E 通过。该记录不包含任何火山 live 调用；真实服务仍须由用户按上面的显式 wrapper 命令验收。

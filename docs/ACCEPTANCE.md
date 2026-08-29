@@ -216,3 +216,18 @@ powershell -ExecutionPolicy Bypass -File scripts/verify.ps1
 - [x] query/MCP 合同和默认离线验证保持不变；真实 Qdrant、阿里 embedding 与 LLM 的主动漂移、repair、二次检索和 cleanup 已通过 opt-in 验证。
 - [x] 阶段 G 指定聚焦测试为 64 passed in 10.59s；Python 3.11.7 下 scripts/verify.ps1 通过 Ruff、152 passed、build、2 E2E，exit 0。
 - [x] 项目不进行商业发布，PyMuPDF 的商业许可证不是当前项目风险。
+
+## 15. 阶段 H / M2：External-provider hardening 验收
+
+- [x] 默认仍使用本地 `HashEmbedding`，`providers.vision=none` 且 `vision.enabled=false`；默认 ingest/query/MCP/Dashboard/`scripts/verify.ps1` 不调用网络。
+- [x] 火山 Embedding 与 Vision 使用 `volcengine`、`openai_compatible`、`openai-compatible` alias，受忽略 YAML/.env 模板分离非机密配置和真实密钥；YAML 拒绝四类明文 secret，`.env` allowlist、HTTPS/loopback HTTP 和错误脱敏均受测试约束。
+- [x] embedding 实际维度、`providers.embedding_dimension` 与 Qdrant `vector_size` 必须一致；模型、endpoint 或维度变更后要求重建索引并重新校准。
+- [x] 视觉默认限制为 20 个图片引用/PDF、64×64 px、4 MiB、60 s；图片仅在内存处理、SHA256 去重，失败不阻断文本摄取。caption 经 `index_text`、citation、MCP、Dashboard、Trace 流转，原始正文不变。
+- [x] `scripts/check_external_config.py` 只输出安全诊断；`scripts/verify_volcengine_services.ps1` 必须显式提供本机 settings/env。缺凭据/关闭服务为 `SKIP`，显式不完整/失败为非零 `FAIL`；离线 fake-provider 测试不是 live 连通声明。
+- [x] 2026-08-29 聚焦证据：Ruff check/format 通过；指定 external config、HTTP security、config、vision、PDF image/caption、provider、ingestion、DocumentManager、verifier 与 vision E2E 共 154 passed、13 subtests passed，未联网。
+
+当前剩余风险：当前离线环境未配置火山凭据并运行 wrapper，因此没有 live 成功结果；OCR、Secret Manager、真实 caption 质量基线、批量并发/缓存、出站网络策略、部署/认证/多租户仍在 backlog，未进入阶段 I。
+## 16. 2026-08-29 最终离线验证证据
+
+- [x] `scripts/verify.ps1` 在共享项目 `.venv`（Python 3.11.7）下运行：无 lockfile 的依赖安装为预期 `SKIP`；Ruff check/format 通过（140 files）；完整 pytest 为 355 passed；非隔离 sdist/wheel build 通过；4 个离线 E2E 通过。
+- [x] `git diff --check` 无空白错误；离线文档与验证证据检查通过。

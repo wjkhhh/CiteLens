@@ -178,3 +178,13 @@ MVP 验证阶段：
 ## 7. 阶段 G 收尾记录
 
 rebuild-by-source 不承担首次摄取；source_missing 返回后不改变存储。reconcile --repair 是文档级 best-effort，未收敛漂移保留非零退出。本阶段保持 query/MCP 合同和默认离线验证不变；真实 Qdrant、阿里 embedding 与 LLM 的主动漂移、repair、二次检索和 cleanup 已验证通过。阶段 G 指定聚焦测试为 64 passed in 10.59s；Python 3.11.7 下 scripts/verify.ps1 最新通过 Ruff、152 passed、build 和 2 E2E，exit 0。持久化 WAL 与 forced-process-exit recovery 已完成并有回归覆盖，项目不商业发布，PyMuPDF 商业许可证不构成当前项目风险。
+
+## 8. 阶段 H / M2 external-provider hardening 完成记录
+
+- [x] 完成火山 OpenAI-compatible Embedding/Vision 的安全配置：默认 HashEmbedding/vision disabled，受忽略模板、环境 allowlist、YAML 四类 secret 拒绝、HTTPS/loopback HTTP、错误脱敏，以及 embedding/Qdrant 维度契约和模型变更后的索引重建要求。
+- [x] 完成内存 PDF 图片 Caption：20 图片/PDF、64×64 px、4 MiB、60 s 默认限制，SHA256 去重与文本摄取降级；caption 经 index_text/citation/MCP/Dashboard/Trace 流转。
+- [x] 完成安全诊断和显式 live wrapper；2026-08-29 聚焦离线回归为 154 passed、13 subtests passed。live Volcengine 未调用，完整离线验证见第 9 节验证记录。
+- 延期：OCR、Secret Manager、caption 质量基线、批量并发/缓存、出站网络策略以及部署/多租户；这些不触发阶段 I。
+## 9. 2026-08-29 最终验证记录
+
+`scripts/verify.ps1` 使用共享项目 Python 3.11.7 完成：依赖安装无 lockfile 因而 `SKIP`，Ruff、355 个 pytest、非隔离 sdist/wheel build 与 4 个离线 E2E 均通过。验证没有发送火山 live 请求；外部服务仅保留显式 opt-in 边界。

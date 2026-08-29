@@ -317,3 +317,11 @@ M2 用于增强可视化、评估和检索质量：
 阶段 G 已完成 rebuild、重复 source-version manifest 检测、repair 和进程内补偿。rebuild-by-source 只重建已有 manifest 的 source，不会隐式执行首次摄取；无 manifest 返回 not_indexed，source 缺失返回 source_missing，两种状态均为零存储变更。reconcile --repair 按文档逐个执行 best-effort 修复，漂移仍存在或修复未完成时返回非零；补偿精确删除新 ID 并恢复旧向量、BM25、SQLite history 和 manifest 快照，trace 不在回滚边界。
 
 既有 query/MCP 合同和默认离线验证保持不变。真实 Qdrant、阿里 embedding 与 LLM 环境下的主动漂移、repair、二次检索和 cleanup 已通过 opt-in 验证。持久化 WAL 和 forced-process-exit recovery 已作为 M1 稳定性能力完成。
+
+## 15. 阶段 H / M2 External-provider hardening
+
+默认运行使用本地 `HashEmbedding`，`providers.vision=none`、`vision.enabled=false`，因此 ingest/query/MCP/Dashboard 和 `scripts/verify.ps1` 均不联网。火山方舟的 Embedding 与 Vision 都通过 `volcengine`、`openai_compatible`、`openai-compatible` 的 OpenAI-compatible alias 接入。模板配置须从 `config/settings.volcengine.example.yaml` 和 `.env.volcengine.example` 复制到受忽略的本地 `config/*.local.yaml` / `.env` 文件：YAML 可配置 `providers.embedding/embedding_dimension/vector_store/sparse_store/vision`、`embedding.base_url/model/batch_size/timeout`、`vision.enabled/base_url/model/timeout/max_images_per_pdf/min_width/min_height/max_image_bytes`、`image_captions.include_in_retrieval/max_chars_per_caption` 和可选 `qdrant.url/collection/vector_size/distance/timeout`；环境覆盖可使用 `AGENT_MINI_EMBEDDING_PROVIDER`、`EMBED_MODEL_TYPE/NAME/BASE_URL/API_KEY/BATCH_SIZE/TIMEOUT`、`EMBEDDING_DIMENSION`、`AGENT_MINI_VECTOR_STORE_PROVIDER`、`QDRANT_URL/API_KEY/COLLECTION/VECTOR_SIZE/DISTANCE/TIMEOUT`、`AGENT_MINI_ENABLE_VISION`、`AGENT_MINI_VISION_PROVIDER`、`VISION_BASE_URL/MODEL_ID/API_KEY/TIMEOUT/MAX_IMAGES_PER_PDF/MIN_WIDTH/MIN_HEIGHT/MAX_IMAGE_BYTES` 与 caption 开关/长度环境变量。
+
+YAML 中禁止 `embedding.api_key`、`vision.api_key`、`llm.api_key`、`qdrant.api_key` 四类键；外部 `.env` 只加载 allowlist，远程 URL 必须为 HTTPS（loopback HTTP 例外），且不得包含凭据或 fragment。安全诊断和错误输出必须脱敏密钥、URL query、响应体及 provider 原始异常。embedding 实际维度、`providers.embedding_dimension` 与 Qdrant `vector_size` 必须完全匹配；更换模型、endpoint 或维度后必须重新摄取/重建 collection 索引并重新校准阈值。
+
+视觉只在内存中提取图片，默认每 PDF 20 个图片引用、最小 64×64 px、单图最大 4 MiB、请求超时 60 秒；SHA256 去重请求但保留页引用。失败只记录安全原因并保留文本摄取。caption 可进入独立 `index_text`，并经 citation、MCP、Dashboard 和 Trace 返回。live 验收必须先运行安全诊断，再由用户显式运行 `scripts/verify_volcengine_services.ps1 -Settings <local.yaml> -EnvFile <local.env>`；缺凭据/关闭服务是 `SKIP`，显式不完整或调用失败是 `FAIL`。离线 fake-provider 测试不构成 live 成功。OCR、Secret Manager、caption 质量基线、批量并发/缓存、出站网络策略及部署/多租户仍延期，且不因此启动阶段 I。
