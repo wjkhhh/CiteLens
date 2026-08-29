@@ -240,6 +240,33 @@ def test_provider_factory_rejects_invalid_enabled_vision_configuration(
         create_vision_captioner(Settings(**values))
 
 
+@pytest.mark.parametrize(
+    "base_url",
+    [
+        "ftp://user:provider-secret@example.com/v1",
+        "https://user:provider-secret@example.com/v1",
+        "http://example.com/v1",
+    ],
+)
+def test_provider_factory_wraps_invalid_vision_base_url_without_leaking_credentials(
+    tmp_path, base_url
+):
+    settings = Settings(
+        data_dir=tmp_path,
+        vision_enabled=True,
+        vision_provider="volcengine",
+        vision_base_url=base_url,
+        vision_model_id="vision-endpoint",
+        vision_api_key="vision-key",
+    )
+
+    with pytest.raises(ProviderConfigError) as caught:
+        create_vision_captioner(settings)
+
+    assert "vision.base_url" in str(caught.value)
+    assert "provider-secret" not in str(caught.value)
+
+
 def test_provider_factory_accepts_volcengine_embedding_alias(tmp_path):
     embedding = create_embedding(
         Settings(

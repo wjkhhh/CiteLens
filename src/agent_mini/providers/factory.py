@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from agent_mini.config import Settings
+from agent_mini.external_config import validate_external_url
 from agent_mini.ingestion.document_manager import DocumentManager
 from agent_mini.ingestion.file_integrity import SQLiteFileIntegrityStore
 from agent_mini.ingestion.image_caption_service import PdfImageCaptionService
@@ -136,10 +137,14 @@ def create_vision_captioner(settings: Settings) -> BaseVisionCaptioner | None:
         raise ProviderConfigError("vision.model is required when vision is enabled.")
     if not settings.vision_api_key.strip():
         raise ProviderConfigError("vision.api_key is required when vision is enabled.")
+    try:
+        base_url = validate_external_url(settings.vision_base_url, field_name="vision.base_url")
+    except ValueError as exc:
+        raise ProviderConfigError("Invalid vision.base_url configuration.") from exc
 
     return OpenAICompatibleVisionCaptioner(
         api_key=settings.vision_api_key,
-        base_url=settings.vision_base_url,
+        base_url=base_url,
         model=settings.vision_model_id,
         timeout=settings.vision_timeout,
         max_caption_chars=settings.image_caption_max_chars,

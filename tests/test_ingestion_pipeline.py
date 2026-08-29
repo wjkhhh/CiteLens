@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator, Mapping
 
 import pytest
 
@@ -40,6 +41,118 @@ class _FailedCaptionService:
                 reasons={"provider_error": 1},
             ),
         )
+
+
+class _ChangingEnabledReport(Mapping[str, object]):
+    def __init__(self) -> None:
+        self._enabled_reads = 0
+        self._values = _safe_caption_report()
+
+    def __getitem__(self, key: str) -> object:
+        if key == "enabled":
+            self._enabled_reads += 1
+            if self._enabled_reads > 1:
+                return "provider-secret-response"
+        return self._values[key]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._values)
+
+    def __len__(self) -> int:
+        return len(self._values)
+
+
+class _RaisingGetReport(Mapping[str, object]):
+    def __getitem__(self, key: str) -> object:
+        return _safe_caption_report()[key]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(_safe_caption_report())
+
+    def __len__(self) -> int:
+        return len(_safe_caption_report())
+
+    def get(self, key: str, default: object = None) -> object:
+        raise RuntimeError("provider-secret-response")
+
+
+class _RaisingItemsReasons(Mapping[str, object]):
+    def __getitem__(self, key: str) -> object:
+        return {"provider_error": 1}[key]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(("provider_error",))
+
+    def __len__(self) -> int:
+        return 1
+
+    def items(self):
+        raise RuntimeError("provider-secret-response")
+
+
+class _CaptionReportLoader(BaseLoader):
+    def __init__(self, report: Mapping[str, object]) -> None:
+        self.report = report
+
+    def load(self, path, *, collection="default"):
+        return Document(
+            id="document-id",
+            source=str(path),
+            text="原始正文",
+            metadata={"image_caption_report": self.report},
+            collection=collection,
+        )
+
+
+class _MemoryRecordStore:
+    def __init__(self) -> None:
+        self.records: dict[str, ChunkRecord] = {}
+
+    def upsert(self, records: list[ChunkRecord]) -> int:
+        self.records.update({record.chunk_id: record for record in records})
+        return len(records)
+
+    def get_by_ids(self, ids: list[str]) -> list[ChunkRecord]:
+        return [self.records[record_id] for record_id in ids if record_id in self.records]
+
+    def delete_by_ids(self, ids: list[str]) -> int:
+        deleted = 0
+        for record_id in ids:
+            if self.records.pop(record_id, None) is not None:
+                deleted += 1
+        return deleted
+
+
+def _safe_caption_report(**overrides: object) -> dict[str, object]:
+    return {
+        "enabled": True,
+        "discovered": 1,
+        "eligible": 1,
+        "unique_requests": 1,
+        "succeeded": 0,
+        "failed": 1,
+        "skipped": 0,
+        "reasons": {"provider_error": 1},
+        **overrides,
+    }
+
+
+def _ingest_with_caption_report(tmp_path, report: Mapping[str, object]) -> dict[str, object]:
+    pdf_path = tmp_path / "guide.pdf"
+    pdf_path.write_bytes(b"fake")
+    trace_path = tmp_path / "traces.jsonl"
+    pipeline = IngestionPipeline(
+        loader=_CaptionReportLoader(report),
+        splitter=RecursiveSplitter(chunk_size=1000, chunk_overlap=0),
+        embedding=HashEmbedding(dimension=8),
+        vector_store=_MemoryRecordStore(),
+        bm25=_MemoryRecordStore(),
+        integrity_store=SQLiteFileIntegrityStore(tmp_path / "history.sqlite3"),
+        trace_logger=JsonlTraceLogger(trace_path),
+    )
+    result = pipeline.run(pdf_path)
+    assert result.document is not None
+    return json.loads(trace_path.read_text(encoding="utf-8"))
 
 
 def test_pipeline_ingests_pdf_into_dense_and_bm25_indexes_with_trace(tmp_path):
@@ -188,6 +301,52 @@ def test_ingestion_trace_load_stage_contains_safe_caption_report(tmp_path):
         "reasons": {"provider_error": 1},
     }
     assert "provider-secret-response" not in str(trace)
+
+
+def test_ingestion_trace_snapshots_stateful_caption_report_once(tmp_path):
+    trace = _ingest_with_caption_report(tmp_path, _ChangingEnabledReport())
+
+    load_stage = next(item for item in trace["stages"] if item["stage"] == "load")
+    assert load_stage["details"]["image_caption_report"]["enabled"] is True
+    assert "provider-secret-response" not in str(trace)
+
+
+@pytest.mark.parametrize(
+    "report",
+    [
+        pytest.param(_RaisingGetReport(), id="get-raises"),
+        pytest.param(
+            _safe_caption_report(reasons=_RaisingItemsReasons()),
+            id="items-raises",
+        ),
+    ],
+)
+def test_ingestion_trace_drops_exceptional_caption_report_without_failing_ingestion(
+    tmp_path, report
+):
+    trace = _ingest_with_caption_report(tmp_path, report)
+
+    load_stage = next(item for item in trace["stages"] if item["stage"] == "load")
+    assert "image_caption_report" not in load_stage["details"]
+    assert "provider-secret-response" not in str(trace)
+
+
+def test_ingestion_trace_drops_unknown_sensitive_caption_report_fields(tmp_path):
+    trace = _ingest_with_caption_report(
+        tmp_path,
+        _safe_caption_report(
+            raw_response=b"provider-secret-response",
+            prompt="provider-secret-prompt",
+            reasons={
+                "provider_error": 1,
+                "provider-secret-response": 1,
+            },
+        ),
+    )
+
+    load_stage = next(item for item in trace["stages"] if item["stage"] == "load")
+    assert load_stage["details"]["image_caption_report"] == _safe_caption_report()
+    assert "provider-secret" not in str(trace)
 
 
 def test_pipeline_force_reprocesses_an_unchanged_file(tmp_path):

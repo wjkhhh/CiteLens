@@ -421,27 +421,34 @@ _IMAGE_CAPTION_REASON_CODES = frozenset(
 
 
 def _normalize_image_caption_report(value: object) -> dict[str, object] | None:
-    if not isinstance(value, Mapping) or not isinstance(value.get("enabled"), bool):
-        return None
-
-    report: dict[str, object] = {"enabled": value["enabled"]}
-    for key in _IMAGE_CAPTION_REPORT_COUNTERS:
-        counter = value.get(key)
-        if not isinstance(counter, int) or isinstance(counter, bool) or counter < 0:
+    try:
+        if not isinstance(value, Mapping):
             return None
-        report[key] = counter
+        enabled = value.get("enabled")
+        counters = {key: value.get(key) for key in _IMAGE_CAPTION_REPORT_COUNTERS}
+        reasons = value.get("reasons")
+        if not isinstance(reasons, Mapping):
+            return None
+        reason_items = tuple(reasons.items())
 
-    reasons = value.get("reasons")
-    if not isinstance(reasons, Mapping):
+        if type(enabled) is not bool:
+            return None
+        if any(type(counter) is not int or counter < 0 for counter in counters.values()):
+            return None
+
+        normalized_reasons: dict[str, int] = {}
+        for reason, count in reason_items:
+            if (
+                type(reason) is str
+                and reason in _IMAGE_CAPTION_REASON_CODES
+                and type(count) is int
+                and count >= 0
+            ):
+                normalized_reasons[reason] = count
+        return {
+            "enabled": enabled,
+            **counters,
+            "reasons": normalized_reasons,
+        }
+    except Exception:
         return None
-    normalized_reasons: dict[str, int] = {}
-    for reason, count in reasons.items():
-        if (
-            reason in _IMAGE_CAPTION_REASON_CODES
-            and isinstance(count, int)
-            and not isinstance(count, bool)
-            and count >= 0
-        ):
-            normalized_reasons[str(reason)] = count
-    report["reasons"] = normalized_reasons
-    return report
