@@ -1,0 +1,39 @@
+# 功能：提供火山方舟 OpenAI-compatible Embedding 与视觉配置模板，不包含真实密钥。
+project:
+  name: agent-mini-volcengine
+
+providers:
+  embedding: openai_compatible
+  # 示例维度必须替换为所选 embedding 模型实际返回维度；使用 Qdrant 时需与 qdrant.vector_size 完全一致。
+  embedding_dimension: 2048
+  vector_store: local_chroma
+  sparse_store: bm25
+  vision: openai_compatible
+
+embedding:
+  base_url: https://ark.cn-beijing.volces.com/api/v3
+  model: replace-with-embedding-model-or-endpoint-id
+  batch_size: 10
+  timeout: 30
+
+vision:
+  enabled: true
+  base_url: https://ark.cn-beijing.volces.com/api/v3
+  model: replace-with-vision-model-or-endpoint-id
+  timeout: 60
+  max_images_per_pdf: 20
+  min_width: 64
+  min_height: 64
+  max_image_bytes: 4194304
+
+image_captions:
+  include_in_retrieval: true
+  max_chars_per_caption: 500
+
+# 如切换为 Qdrant，请取消下列配置并确保 vector_size 等于 providers.embedding_dimension。
+# qdrant:
+#   url: https://replace-with-qdrant-host
+#   collection: agent-mini-volcengine
+#   vector_size: 2048
+#   distance: cosine
+#   timeout: 30

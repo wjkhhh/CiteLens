@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from agent_mini.external_config import reject_plaintext_secrets
+from agent_mini.external_config import reject_plaintext_secrets, validate_external_url
 
 DEFAULT_SETTINGS_PATH = Path("config/settings.yaml")
 
@@ -56,6 +56,16 @@ class Settings:
     llm_model_id: str = ""
     llm_timeout: int = 60
     llm_answer_enabled: bool = False
+    vision_enabled: bool = False
+    vision_provider: str = "none"
+    vision_base_url: str = ""
+    vision_model_id: str = ""
+    vision_api_key: str = ""
+    vision_timeout: int = 60
+    vision_max_images_per_pdf: int = 20
+    vision_min_width: int = 64
+    vision_min_height: int = 64
+    vision_max_image_bytes: int = 4194304
     image_captions_include_in_retrieval: bool = False
     image_caption_max_chars: int = 500
 
@@ -91,6 +101,7 @@ class Settings:
                 _env("LLM_PROVIDER", _get(raw, "providers.llm", default_llm_provider)),
             )
         )
+        vision_base_url = str(_env("VISION_BASE_URL", _get(raw, "vision.base_url", "")))
 
         return cls(
             project_name=str(_get(raw, "project.name", "agent-mini")),
@@ -174,6 +185,39 @@ class Settings:
             llm_timeout=int(_env("LLM_TIMEOUT", _get(raw, "llm.timeout", 60))),
             llm_answer_enabled=_parse_bool(
                 _env("AGENT_MINI_ENABLE_LLM_ANSWER", _get(raw, "llm.answer_enabled", False))
+            ),
+            vision_enabled=_parse_bool(
+                _env("AGENT_MINI_ENABLE_VISION", _get(raw, "vision.enabled", False))
+            ),
+            vision_provider=str(
+                _env("AGENT_MINI_VISION_PROVIDER", _get(raw, "providers.vision", "none"))
+            ),
+            vision_base_url=(
+                validate_external_url(vision_base_url, field_name="vision.base_url")
+                if vision_base_url
+                else ""
+            ),
+            vision_model_id=str(_env("VISION_MODEL_ID", _get(raw, "vision.model", ""))),
+            vision_api_key=str(_env("VISION_API_KEY", _get(raw, "vision.api_key", ""))),
+            vision_timeout=_positive_int(
+                _env("VISION_TIMEOUT", _get(raw, "vision.timeout", 60)),
+                name="vision.timeout",
+            ),
+            vision_max_images_per_pdf=_positive_int(
+                _env("VISION_MAX_IMAGES_PER_PDF", _get(raw, "vision.max_images_per_pdf", 20)),
+                name="vision.max_images_per_pdf",
+            ),
+            vision_min_width=_positive_int(
+                _env("VISION_MIN_WIDTH", _get(raw, "vision.min_width", 64)),
+                name="vision.min_width",
+            ),
+            vision_min_height=_positive_int(
+                _env("VISION_MIN_HEIGHT", _get(raw, "vision.min_height", 64)),
+                name="vision.min_height",
+            ),
+            vision_max_image_bytes=_positive_int(
+                _env("VISION_MAX_IMAGE_BYTES", _get(raw, "vision.max_image_bytes", 4194304)),
+                name="vision.max_image_bytes",
             ),
             image_captions_include_in_retrieval=_parse_bool(
                 _env(

@@ -8,6 +8,14 @@ paths:
 collections:
   default: default
 
+providers:
+  embedding: hash
+  vector_store: local_chroma
+  sparse_store: bm25
+  reranker: none
+  llm: none
+  vision: none
+
 retrieval:
   top_k: 5
   candidate_multiplier: 3
@@ -31,3 +39,13 @@ no_answer:
 image_captions:
   include_in_retrieval: false
   max_chars_per_caption: 500
+
+vision:
+  enabled: false
+  base_url: ""
+  model: ""
+  timeout: 60
+  max_images_per_pdf: 20
+  min_width: 64
+  min_height: 64
+  max_image_bytes: 4194304

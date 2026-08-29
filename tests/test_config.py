@@ -117,6 +117,124 @@ class SettingsTests(unittest.TestCase):
 
         self.assertTrue(settings.llm_answer_enabled)
 
+    def test_default_settings_keep_vision_disabled(self) -> None:
+        from agent_mini.config import Settings
+
+        settings = Settings.load(path="missing-settings.yaml")
+
+        self.assertFalse(settings.vision_enabled)
+        self.assertEqual(settings.vision_provider, "none")
+        self.assertEqual(settings.vision_base_url, "")
+        self.assertEqual(settings.vision_model_id, "")
+        self.assertEqual(settings.vision_api_key, "")
+        self.assertEqual(settings.vision_timeout, 60)
+        self.assertEqual(settings.vision_max_images_per_pdf, 20)
+        self.assertEqual(settings.vision_min_width, 64)
+        self.assertEqual(settings.vision_min_height, 64)
+        self.assertEqual(settings.vision_max_image_bytes, 4194304)
+
+    def test_volcengine_vision_settings_load_from_yaml_and_env(self) -> None:
+        from agent_mini.config import Settings
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "settings.yaml"
+            path.write_text(
+                "providers:\n  vision: volcengine\n"
+                "vision:\n  enabled: true\n"
+                "  base_url: https://ark.cn-beijing.volces.com/api/v3\n"
+                "  model: vision-endpoint\n"
+                "  timeout: 60\n"
+                "  max_images_per_pdf: 20\n"
+                "  min_width: 64\n"
+                "  min_height: 64\n"
+                "  max_image_bytes: 4194304\n",
+                encoding="utf-8",
+            )
+            old_env = _set_env({"VISION_API_KEY": "vision-secret"})
+            try:
+                settings = Settings.load(path)
+            finally:
+                _restore_env(old_env)
+
+        self.assertTrue(settings.vision_enabled)
+        self.assertEqual(settings.vision_provider, "volcengine")
+        self.assertEqual(settings.vision_base_url, "https://ark.cn-beijing.volces.com/api/v3")
+        self.assertEqual(settings.vision_model_id, "vision-endpoint")
+        self.assertEqual(settings.vision_api_key, "vision-secret")
+        self.assertEqual(settings.vision_timeout, 60)
+        self.assertEqual(settings.vision_max_images_per_pdf, 20)
+        self.assertEqual(settings.vision_min_width, 64)
+        self.assertEqual(settings.vision_min_height, 64)
+        self.assertEqual(settings.vision_max_image_bytes, 4194304)
+
+    def test_vision_settings_environment_overrides_yaml(self) -> None:
+        from agent_mini.config import Settings
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "settings.yaml"
+            path.write_text(
+                "providers:\n  vision: none\n"
+                "vision:\n  enabled: false\n"
+                "  base_url: https://yaml.example/v1\n"
+                "  model: yaml-model\n"
+                "  timeout: 10\n"
+                "  max_images_per_pdf: 5\n"
+                "  min_width: 32\n"
+                "  min_height: 32\n"
+                "  max_image_bytes: 1024\n",
+                encoding="utf-8",
+            )
+            old_env = _set_env(
+                {
+                    "AGENT_MINI_ENABLE_VISION": "true",
+                    "AGENT_MINI_VISION_PROVIDER": "openai_compatible",
+                    "VISION_BASE_URL": "https://env.example/v1",
+                    "VISION_MODEL_ID": "env-model",
+                    "VISION_API_KEY": "env-secret",
+                    "VISION_TIMEOUT": "45",
+                    "VISION_MAX_IMAGES_PER_PDF": "12",
+                    "VISION_MIN_WIDTH": "80",
+                    "VISION_MIN_HEIGHT": "96",
+                    "VISION_MAX_IMAGE_BYTES": "2097152",
+                }
+            )
+            try:
+                settings = Settings.load(path)
+            finally:
+                _restore_env(old_env)
+
+        self.assertTrue(settings.vision_enabled)
+        self.assertEqual(settings.vision_provider, "openai_compatible")
+        self.assertEqual(settings.vision_base_url, "https://env.example/v1")
+        self.assertEqual(settings.vision_model_id, "env-model")
+        self.assertEqual(settings.vision_api_key, "env-secret")
+        self.assertEqual(settings.vision_timeout, 45)
+        self.assertEqual(settings.vision_max_images_per_pdf, 12)
+        self.assertEqual(settings.vision_min_width, 80)
+        self.assertEqual(settings.vision_min_height, 96)
+        self.assertEqual(settings.vision_max_image_bytes, 2097152)
+
+    def test_vision_limits_must_be_positive(self) -> None:
+        from agent_mini.config import Settings
+
+        for field in (
+            "timeout",
+            "max_images_per_pdf",
+            "min_width",
+            "min_height",
+            "max_image_bytes",
+        ):
+            with self.subTest(field=field):
+                with tempfile.TemporaryDirectory() as tmpdir:
+                    path = Path(tmpdir) / "settings.yaml"
+                    path.write_text(
+                        f"vision:\n  enabled: true\n  {field}: 0\n",
+                        encoding="utf-8",
+                    )
+
+                    with self.assertRaisesRegex(ValueError, f"vision\\.{field}"):
+                        Settings.load(path)
+
     def test_external_env_aliases_map_to_real_service_settings(self) -> None:
         from agent_mini.config import Settings
 
