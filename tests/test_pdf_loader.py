@@ -3,6 +3,11 @@ from pathlib import Path
 
 import pytest
 
+from agent_mini.core.types import ImageCaption
+from agent_mini.ingestion.image_caption_service import (
+    ImageCaptionExtractionReport,
+    ImageCaptionExtractionResult,
+)
 from agent_mini.ingestion.loaders import PdfLoader, PdfLoaderError
 from agent_mini.ingestion.loaders.pdf_parsers import (
     PdfParserConversionError,
@@ -237,7 +242,7 @@ def test_pdf_loader_uses_empty_image_captions_without_extractor(tmp_path: Path) 
     assert document.metadata["image_captions"] == []
 
 
-def test_pdf_loader_normalizes_image_caption_extractor_failure(tmp_path: Path) -> None:
+def test_pdf_loader_keeps_text_when_legacy_image_caption_extractor_fails(tmp_path: Path) -> None:
     pdf_path = tmp_path / "guide.pdf"
     pdf_path.write_bytes(b"fake")
     original = RuntimeError("provider secret")
@@ -245,13 +250,60 @@ def test_pdf_loader_normalizes_image_caption_extractor_failure(tmp_path: Path) -
     def failing_extractor(_: Path) -> list[object]:
         raise original
 
-    with pytest.raises(PdfLoaderError, match="Image caption extraction failed") as exc_info:
-        PdfLoader(converter=lambda _: "正文", image_caption_extractor=failing_extractor).load(
-            pdf_path
-        )
+    document = PdfLoader(
+        converter=lambda _: "正文",
+        image_caption_extractor=failing_extractor,
+    ).load(pdf_path)
 
-    assert exc_info.value.__cause__ is original
-    assert "provider secret" not in str(exc_info.value)
+    assert "正文" in document.text
+    assert document.metadata["image_captions"] == []
+    assert document.metadata["image_caption_report"] == {
+        "enabled": True,
+        "discovered": 0,
+        "eligible": 0,
+        "unique_requests": 0,
+        "succeeded": 0,
+        "failed": 0,
+        "skipped": 0,
+        "reasons": {"extractor_error": 1},
+    }
+    assert "provider secret" not in repr(document.metadata)
+
+
+def test_pdf_loader_attaches_caption_service_report_without_changing_captions(
+    tmp_path: Path,
+) -> None:
+    pdf_path = tmp_path / "guide.pdf"
+    pdf_path.write_bytes(b"fake")
+    result = ImageCaptionExtractionResult(
+        captions=(
+            ImageCaption(
+                image_id="sha256:digest",
+                page=1,
+                source_ref="pdf://page/1/image/1",
+                caption="第一页架构图",
+                provider="recording:test",
+            ),
+        ),
+        report=ImageCaptionExtractionReport(
+            enabled=True,
+            discovered=1,
+            eligible=1,
+            unique_requests=1,
+            succeeded=1,
+            failed=0,
+            skipped=0,
+            reasons={},
+        ),
+    )
+
+    document = PdfLoader(
+        converter=lambda _: "正文",
+        image_caption_extractor=lambda _: result,
+    ).load(pdf_path)
+
+    assert document.metadata["image_captions"] == [result.captions[0].to_dict()]
+    assert document.metadata["image_caption_report"] == result.report.to_dict()
 
 
 def test_recursive_splitter_keeps_only_captions_for_the_chunk_page(

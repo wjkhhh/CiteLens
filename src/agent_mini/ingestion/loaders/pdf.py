@@ -9,6 +9,10 @@ from typing import Literal, TypedDict
 
 from agent_mini.core.types import Document, ImageCaption
 from agent_mini.ingestion.file_integrity import compute_file_sha256
+from agent_mini.ingestion.image_caption_service import (
+    ImageCaptionExtractionReport,
+    ImageCaptionExtractionResult,
+)
 from agent_mini.ingestion.image_captions import normalize_image_captions
 from agent_mini.ingestion.loaders.base import BaseLoader
 from agent_mini.ingestion.loaders.pdf_parsers import (
@@ -23,7 +27,10 @@ from agent_mini.ingestion.loaders.pdf_parsers import (
 )
 
 PdfConverter = Callable[[Path], str]
-ImageCaptionExtractor = Callable[[Path], Sequence[ImageCaption | Mapping[str, object]]]
+ImageCaptionExtractor = Callable[
+    [Path],
+    ImageCaptionExtractionResult | Sequence[ImageCaption | Mapping[str, object]],
+]
 AttemptStatus = Literal["accepted", "dependency_missing", "parser_error", "quality_rejected"]
 
 
@@ -75,36 +82,56 @@ class PdfLoader(BaseLoader):
         pages = _split_pages(raw_text)
         markdown = _to_canonical_markdown(title=pdf_path.stem, pages=pages)
         file_hash = compute_file_sha256(pdf_path)
-        image_captions = self._extract_image_captions(pdf_path)
+        image_captions, image_caption_report = self._extract_image_captions(pdf_path)
+        metadata = {
+            "source_path": str(pdf_path),
+            "doc_type": "pdf",
+            "title": pdf_path.stem,
+            "page_count": len(pages),
+            "images": [],
+            "image_captions": [caption.to_dict() for caption in image_captions],
+            "parser": parser_name,
+            "fallback_used": fallback_used,
+            "parser_attempts": attempts,
+            "pdf_quality": quality_report.to_dict(),
+        }
+        if image_caption_report is not None:
+            metadata["image_caption_report"] = image_caption_report.to_dict()
 
         return Document(
             id=file_hash,
             source=str(pdf_path),
             text=markdown,
-            metadata={
-                "source_path": str(pdf_path),
-                "doc_type": "pdf",
-                "title": pdf_path.stem,
-                "page_count": len(pages),
-                "images": [],
-                "image_captions": [caption.to_dict() for caption in image_captions],
-                "parser": parser_name,
-                "fallback_used": fallback_used,
-                "parser_attempts": attempts,
-                "pdf_quality": quality_report.to_dict(),
-            },
+            metadata=metadata,
             collection=collection,
             content_hash=file_hash,
             parser_version=self.parser_version,
         )
 
-    def _extract_image_captions(self, path: Path) -> tuple[ImageCaption, ...]:
+    def _extract_image_captions(
+        self, path: Path
+    ) -> tuple[tuple[ImageCaption, ...], ImageCaptionExtractionReport | None]:
         if self._image_caption_extractor is None:
-            return ()
+            return (), None
         try:
-            return normalize_image_captions(self._image_caption_extractor(path))
-        except Exception as exc:
-            raise PdfLoaderError("Image caption extraction failed.") from exc
+            extracted = self._image_caption_extractor(path)
+            if isinstance(extracted, ImageCaptionExtractionResult):
+                return normalize_image_captions(extracted.captions), extracted.report
+            return normalize_image_captions(extracted), None
+        except Exception:
+            return (
+                (),
+                ImageCaptionExtractionReport(
+                    enabled=True,
+                    discovered=0,
+                    eligible=0,
+                    unique_requests=0,
+                    succeeded=0,
+                    failed=0,
+                    skipped=0,
+                    reasons={"extractor_error": 1},
+                ),
+            )
 
     def _convert(
         self, path: Path
