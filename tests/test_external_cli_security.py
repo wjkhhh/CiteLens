@@ -143,14 +143,21 @@ def test_real_pdf_cli_validates_env_before_optional_dependency_check(
         f"VISION_BASE_URL={MALFORMED_URL}\n",
         encoding="utf-8",
     )
-    monkeypatch.delenv("VISION_BASE_URL", raising=False)
-    monkeypatch.setattr(module.importlib.util, "find_spec", lambda _name: None)
+    original_base_url = os.environ.get("VISION_BASE_URL")
+    with monkeypatch.context() as isolated_environment:
+        isolated_environment.setenv("VISION_BASE_URL", "")
+        isolated_environment.setattr(
+            module.importlib.util,
+            "find_spec",
+            lambda _name: None,
+        )
 
-    exit_code = module.main(["--env-file", str(env_path)])
+        exit_code = module.main(["--env-file", str(env_path)])
 
     captured = capsys.readouterr()
     combined = captured.out + captured.err
     assert exit_code == 1
+    assert os.environ.get("VISION_BASE_URL") == original_base_url
     assert captured.out.strip() == "FAIL: Configuration reason=invalid_configuration"
     assert captured.err == ""
     for forbidden in (
