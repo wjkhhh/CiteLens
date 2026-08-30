@@ -132,6 +132,38 @@ def test_real_pdf_cli_validates_configuration_before_optional_dependency_check(
         assert forbidden not in combined
 
 
+def test_real_pdf_cli_validates_env_before_optional_dependency_check(
+    tmp_path,
+    monkeypatch,
+    capsys,
+) -> None:
+    module = _load_script_module("scripts/verify_real_pdf_ingest_query.py")
+    env_path = tmp_path / "malformed.env"
+    env_path.write_text(
+        f"VISION_BASE_URL={MALFORMED_URL}\n",
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("VISION_BASE_URL", raising=False)
+    monkeypatch.setattr(module.importlib.util, "find_spec", lambda _name: None)
+
+    exit_code = module.main(["--env-file", str(env_path)])
+
+    captured = capsys.readouterr()
+    combined = captured.out + captured.err
+    assert exit_code == 1
+    assert captured.out.strip() == "FAIL: Configuration reason=invalid_configuration"
+    assert captured.err == ""
+    for forbidden in (
+        "SENTINEL_PORT_SECRET",
+        "SENTINEL_QUERY_SECRET",
+        "token=",
+        "Traceback",
+        "ValueError",
+        MALFORMED_URL,
+    ):
+        assert forbidden not in combined
+
+
 @pytest.mark.parametrize(
     ("relative_path", "service"),
     [
