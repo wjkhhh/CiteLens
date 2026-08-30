@@ -119,15 +119,15 @@ def verify_real_pdf_ingest_query(
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
-        if importlib.util.find_spec("pymupdf") is None:
-            print("SKIP: Real PDF ingest/query requires pymupdf; install agent-mini[pdf].")
-            return 0
         if args.env_file:
             load_external_env_file(Path(args.env_file))
         settings = Settings.load(args.settings)
     except Exception:
         print("FAIL: Configuration reason=invalid_configuration")
         return 1
+    if importlib.util.find_spec("pymupdf") is None:
+        print("SKIP: Real PDF ingest/query requires pymupdf; install agent-mini[pdf].")
+        return 0
     if settings.embedding_provider.lower() not in _REAL_EMBEDDING_PROVIDERS:
         print(
             f"SKIP: Real PDF ingest/query - embedding provider is {settings.embedding_provider!r}"
