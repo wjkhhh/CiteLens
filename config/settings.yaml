@@ -8,6 +8,10 @@ paths:
 collections:
   default: default
 
+pdf:
+  # markitdown 保留 Markdown 表格并在失败时回退 PyMuPDF；pymupdf 保留真实页码且速度更快。
+  parser: markitdown
+
 providers:
   embedding: hash
   vector_store: local_chroma

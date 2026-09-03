@@ -55,6 +55,18 @@ def test_pdf_loader_outputs_document_with_markdown_and_metadata(tmp_path: Path) 
     assert "Second page text" in document.text
 
 
+def test_pdf_loader_uses_injected_parser_version(tmp_path: Path) -> None:
+    pdf_path = tmp_path / "guide.pdf"
+    pdf_path.write_bytes(b"%PDF-1.4 fake")
+
+    document = PdfLoader(
+        converter=lambda _: "First page\fSecond page",
+        parser_version="pdf-loader-v3:custom",
+    ).load(pdf_path)
+
+    assert document.parser_version == "pdf-loader-v3:custom"
+
+
 def test_pdf_loader_rejects_non_pdf_path(tmp_path: Path) -> None:
     text_path = tmp_path / "guide.txt"
     text_path.write_text("not a pdf", encoding="utf-8")

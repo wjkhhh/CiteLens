@@ -7,6 +7,7 @@ from agent_mini.config import Settings
 from agent_mini.ingestion.document_manager import DocumentManager
 from agent_mini.ingestion.image_caption_service import PdfImageCaptionService
 from agent_mini.ingestion.loaders.pdf import PdfLoader
+from agent_mini.ingestion.loaders.pdf_parsers import MarkItDownPdfParser, PyMuPdfParser
 from agent_mini.ingestion.manifest import JsonIndexManifestStore
 from agent_mini.ingestion.pdf_images import PyMuPdfImageExtractor
 from agent_mini.ingestion.storage.bm25 import BM25Indexer
@@ -185,6 +186,22 @@ def test_provider_factory_returns_plain_pdf_loader_when_vision_is_disabled(tmp_p
 
     assert isinstance(loader, PdfLoader)
     assert loader.image_caption_extractor is None
+    assert isinstance(loader._parsers[0], MarkItDownPdfParser)
+    assert isinstance(loader._parsers[1], PyMuPdfParser)
+    assert loader.parser_version == "pdf-loader-v2"
+
+
+def test_provider_factory_selects_page_aware_pymupdf_parser(tmp_path):
+    loader = create_pdf_loader(Settings(data_dir=tmp_path, pdf_parser="pymupdf"))
+
+    assert len(loader._parsers) == 1
+    assert isinstance(loader._parsers[0], PyMuPdfParser)
+    assert loader.parser_version == "pdf-loader-v3:pymupdf"
+
+
+def test_provider_factory_rejects_unknown_pdf_parser(tmp_path):
+    with pytest.raises(ProviderConfigError, match="PDF parser"):
+        create_pdf_loader(Settings(data_dir=tmp_path, pdf_parser="unsupported"))
 
 
 @pytest.mark.parametrize(

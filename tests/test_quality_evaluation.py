@@ -21,7 +21,7 @@ class FakePipeline:
         result = RetrievalResult(
             chunk_id=f"chunk-{query}",
             text=f"context for {query}",
-            metadata={"source": f"{query}.pdf"},
+            metadata={"source": f"{query}.pdf", "page": 5},
             dense_score=0.9,
         )
         answer = None if query == "skip" else f"answer for {query}"
@@ -104,6 +104,22 @@ def test_evaluate_golden_reports_evidence_text_recall() -> None:
 
     assert summary["cases"][0]["evidence_text_recall"] == 1.0
     assert summary["averages"]["evidence_text_recall"] == 1.0
+
+
+def test_evaluate_golden_forwards_expected_pages() -> None:
+    case = GoldenCase(
+        query="ok",
+        expected_chunk_ids=["chunk-ok"],
+        expected_sources=["ok.pdf"],
+        expected_answerable=True,
+        expected_pages=[5],
+    )
+
+    summary = evaluate_golden(pipeline=FakePipeline(), cases=[case], top_k=1)
+
+    assert summary["cases"][0]["page_hit"] == 1.0
+    assert summary["cases"][0]["page_rank"] == 1
+    assert summary["averages"]["page_mrr"] == 1.0
 
 
 def test_quality_evaluation_is_isolated_and_averages_numeric_metrics() -> None:

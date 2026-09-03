@@ -23,6 +23,7 @@ class LightweightEvaluator(BaseEvaluator):
         expected_chunk_ids: list[str] | None = None,
         expected_sources: list[str] | None = None,
         expected_evidence_texts: list[str] | None = None,
+        expected_pages: list[int] | None = None,
         expected_answerable: bool | None = None,
         answered: bool | None = None,
     ) -> dict[str, Any]:
@@ -55,6 +56,12 @@ class LightweightEvaluator(BaseEvaluator):
         evidence_recall = _evidence_text_recall(results, expected_evidence_texts or [])
         if evidence_recall is not None:
             metrics["evidence_text_recall"] = evidence_recall
+
+        if expected_pages:
+            page_rank = _first_matching_page_rank(results, expected_pages)
+            metrics["page_hit"] = 1.0 if page_rank is not None else 0.0
+            metrics["page_rank"] = page_rank
+            metrics["page_mrr"] = 1.0 / page_rank if page_rank is not None else 0.0
 
         if results:
             metrics["top_chunk_id"] = results[0].chunk_id
@@ -99,6 +106,29 @@ def _evidence_text_recall(
         for expected in expected_token_sets
     ]
     return sum(recalls) / len(recalls)
+
+
+def _first_matching_page_rank(
+    results: list[RetrievalResult], expected_pages: list[int]
+) -> int | None:
+    expected = {page for page in expected_pages if page > 0}
+    if not expected:
+        return None
+    for index, result in enumerate(results, start=1):
+        page = _positive_page(result.metadata.get("page"))
+        if page in expected:
+            return index
+    return None
+
+
+def _positive_page(value: object) -> int | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        page = int(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    return page if page > 0 else None
 
 
 def _tokens(text: str) -> list[str]:

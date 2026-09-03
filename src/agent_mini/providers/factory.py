@@ -7,6 +7,7 @@ from agent_mini.ingestion.document_manager import DocumentManager
 from agent_mini.ingestion.file_integrity import SQLiteFileIntegrityStore
 from agent_mini.ingestion.image_caption_service import PdfImageCaptionService
 from agent_mini.ingestion.loaders.pdf import PdfLoader
+from agent_mini.ingestion.loaders.pdf_parsers import MarkItDownPdfParser, PyMuPdfParser
 from agent_mini.ingestion.manifest import JsonIndexManifestStore
 from agent_mini.ingestion.pdf_images import PyMuPdfImageExtractor
 from agent_mini.ingestion.pipeline import IngestionPipeline
@@ -189,12 +190,26 @@ def create_image_caption_service(settings: Settings) -> PdfImageCaptionService |
 
 
 def create_pdf_loader(settings: Settings) -> PdfLoader:
-    if not settings.vision_enabled:
-        return PdfLoader()
-    service = create_image_caption_service(settings)
-    if service is None:
-        raise ProviderConfigError("Vision caption service could not be configured.")
-    return PdfLoader(image_caption_extractor=service)
+    parser = settings.pdf_parser.strip().lower()
+    if parser == "markitdown":
+        parsers = [MarkItDownPdfParser(), PyMuPdfParser()]
+        parser_version = "pdf-loader-v2"
+    elif parser == "pymupdf":
+        parsers = [PyMuPdfParser()]
+        parser_version = "pdf-loader-v3:pymupdf"
+    else:
+        raise ProviderConfigError(f"Unsupported PDF parser: {settings.pdf_parser}")
+
+    service = None
+    if settings.vision_enabled:
+        service = create_image_caption_service(settings)
+        if service is None:
+            raise ProviderConfigError("Vision caption service could not be configured.")
+    return PdfLoader(
+        parsers=parsers,
+        image_caption_extractor=service,
+        parser_version=parser_version,
+    )
 
 
 def create_vector_store(settings: Settings) -> BaseVectorStore:

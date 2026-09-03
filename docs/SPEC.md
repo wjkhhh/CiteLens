@@ -273,6 +273,7 @@ M2 用于增强可视化、评估和检索质量：
 | `AGENT_MINI_SETTINGS` | 否 | `config/settings.yaml` | 配置文件路径 |
 | `AGENT_MINI_DATA_DIR` | 否 | `data` | 本地数据目录 |
 | `AGENT_MINI_LOG_DIR` | 否 | `logs` | 日志和 trace 目录 |
+| `AGENT_MINI_PDF_PARSER` | 否 | `markitdown` | PDF 解析器：`markitdown` 或 `pymupdf` |
 | `AGENT_MINI_EMBEDDING_PROVIDER` | 否 | `hash` | 当前仅支持 `hash` |
 | `AGENT_MINI_VECTOR_STORE_PROVIDER` | 否 | `local_chroma` | 当前仅支持 `local_chroma` |
 | `AGENT_MINI_SPARSE_STORE_PROVIDER` | 否 | `bm25` | 当前仅支持 `bm25` |

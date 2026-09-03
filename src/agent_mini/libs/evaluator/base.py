@@ -20,6 +20,8 @@ class BaseEvaluator(ABC):
         results: list[RetrievalResult],
         expected_chunk_ids: list[str] | None = None,
         expected_sources: list[str] | None = None,
+        expected_evidence_texts: list[str] | None = None,
+        expected_pages: list[int] | None = None,
         expected_answerable: bool | None = None,
         answered: bool | None = None,
     ) -> dict[str, Any]:

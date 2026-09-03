@@ -96,6 +96,34 @@ class LibInterfaceTests(unittest.TestCase):
 
         self.assertAlmostEqual(metrics["evidence_text_recall"], 2 / 3)
 
+    def test_lightweight_evaluator_reports_page_hit_and_reciprocal_rank(self) -> None:
+        from agent_mini.core.types import RetrievalResult
+        from agent_mini.libs.evaluator import LightweightEvaluator
+
+        results = [
+            RetrievalResult(chunk_id="first", text="", metadata={"page": "7"}),
+            RetrievalResult(chunk_id="second", text="", metadata={"page": 5}),
+        ]
+
+        metrics = LightweightEvaluator().evaluate(
+            query="Which page?",
+            results=results,
+            expected_pages=[5],
+        )
+
+        self.assertEqual(metrics["page_hit"], 1.0)
+        self.assertEqual(metrics["page_rank"], 2)
+        self.assertEqual(metrics["page_mrr"], 0.5)
+
+    def test_lightweight_evaluator_omits_page_metrics_without_expected_pages(self) -> None:
+        from agent_mini.libs.evaluator import LightweightEvaluator
+
+        metrics = LightweightEvaluator().evaluate(query="Legacy case", results=[])
+
+        self.assertNotIn("page_hit", metrics)
+        self.assertNotIn("page_rank", metrics)
+        self.assertNotIn("page_mrr", metrics)
+
     def test_abstract_interfaces_define_expected_methods(self) -> None:
         from agent_mini.libs.embedding import BaseEmbedding
         from agent_mini.libs.llm import BaseLLM

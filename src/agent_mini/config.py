@@ -21,6 +21,7 @@ class Settings:
     data_dir: Path = Path("data")
     log_dir: Path = Path("logs")
     default_collection: str = "default"
+    pdf_parser: str = "markitdown"
     retrieval_top_k: int = 5
     retrieval_candidate_multiplier: int = 3
     retrieval_rrf_rank_constant: int = 60
@@ -114,6 +115,7 @@ class Settings:
             data_dir=data_dir,
             log_dir=log_dir,
             default_collection=default_collection,
+            pdf_parser=str(_env("AGENT_MINI_PDF_PARSER", _get(raw, "pdf.parser", "markitdown"))),
             retrieval_top_k=int(_get(raw, "retrieval.top_k", 5)),
             retrieval_candidate_multiplier=int(_get(raw, "retrieval.candidate_multiplier", 3)),
             retrieval_rrf_rank_constant=int(_get(raw, "retrieval.rrf_rank_constant", 60)),

@@ -2,6 +2,10 @@
 project:
   name: agent-mini-volcengine
 
+pdf:
+  # markitdown 保留 Markdown 表格；pymupdf 保留真实页码且通常更快。
+  parser: markitdown
+
 providers:
   embedding: openai_compatible
   # 示例维度必须替换为所选 embedding 模型实际返回维度；使用 Qdrant 时需与 qdrant.vector_size 完全一致。

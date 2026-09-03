@@ -28,6 +28,7 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(settings.retrieval_candidate_multiplier, 3)
         self.assertEqual(settings.retrieval_dense_weight, 0.7)
         self.assertEqual(settings.retrieval_sparse_weight, 0.3)
+        self.assertEqual(settings.pdf_parser, "markitdown")
         self.assertEqual(settings.reranker_provider, "none")
         self.assertEqual(settings.reranker_top_m, 8)
         self.assertEqual(settings.reranker_timeout_seconds, 20)
@@ -41,6 +42,21 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(settings.embedding_max_retries, 2)
         self.assertEqual(settings.embedding_retry_backoff_seconds, 1.0)
         self.assertFalse(settings.llm_answer_enabled)
+
+    def test_pdf_parser_loads_from_yaml_and_environment_override(self) -> None:
+        from agent_mini.config import Settings
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "settings.yaml"
+            path.write_text("pdf:\n  parser: markitdown\n", encoding="utf-8")
+            self.assertEqual(Settings.load(path).pdf_parser, "markitdown")
+            old_env = _set_env({"AGENT_MINI_PDF_PARSER": "pymupdf"})
+            try:
+                settings = Settings.load(path)
+            finally:
+                _restore_env(old_env)
+
+        self.assertEqual(settings.pdf_parser, "pymupdf")
 
     def test_settings_file_and_environment_overrides(self) -> None:
         from agent_mini.config import Settings

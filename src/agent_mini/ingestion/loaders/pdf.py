@@ -60,6 +60,7 @@ class PdfLoader(BaseLoader):
         parsers: Sequence[PdfParser] | None = None,
         quality_policy: PdfTextQualityPolicy | None = None,
         image_caption_extractor: ImageCaptionExtractor | None = None,
+        parser_version: str | None = None,
     ) -> None:
         if converter is not None and parsers is not None:
             raise ValueError("converter and parsers cannot be provided together.")
@@ -74,6 +75,7 @@ class PdfLoader(BaseLoader):
         self._parsers = tuple(resolved_parsers)
         self._quality_policy = quality_policy or PdfTextQualityPolicy()
         self._image_caption_extractor = image_caption_extractor
+        self.parser_version = parser_version or type(self).parser_version
 
     @property
     def image_caption_extractor(self) -> ImageCaptionExtractor | None:

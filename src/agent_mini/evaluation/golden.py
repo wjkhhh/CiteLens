@@ -54,6 +54,7 @@ def evaluate_golden(
                 expected_chunk_ids=case.expected_chunk_ids,
                 expected_sources=case.expected_sources,
                 expected_evidence_texts=case.expected_evidence_texts,
+                expected_pages=case.expected_pages,
                 expected_answerable=case.expected_answerable,
                 answered=response.answerable,
             )

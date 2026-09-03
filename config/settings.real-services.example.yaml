@@ -6,6 +6,9 @@ paths:
   log_dir: tmp/real-services/logs
 collections:
   default: agent-mini-real-validation
+pdf:
+  # 可改为 pymupdf 以保留真实页码；切换后会因 parser_version 变化而重建文档索引。
+  parser: markitdown
 providers:
   embedding: dashscope
   vector_store: qdrant
