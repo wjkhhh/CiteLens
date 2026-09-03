@@ -77,6 +77,24 @@ class LibInterfaceTests(unittest.TestCase):
         self.assertEqual(metrics["mrr"], 0.5)
         self.assertEqual(metrics["source_coverage"], 1.0)
         self.assertEqual(metrics["top_source"], "other.pdf")
+        self.assertNotIn("evidence_text_recall", metrics)
+
+    def test_lightweight_evaluator_combines_results_for_evidence_text_recall(self) -> None:
+        from agent_mini.core.types import RetrievalResult
+        from agent_mini.libs.evaluator import LightweightEvaluator
+
+        results = [
+            RetrievalResult(chunk_id="first", text="Revenue was $10", metadata={}),
+            RetrievalResult(chunk_id="second", text="million reported elsewhere", metadata={}),
+        ]
+
+        metrics = LightweightEvaluator().evaluate(
+            query="What was revenue?",
+            results=results,
+            expected_evidence_texts=["Revenue was $10 million in 2024."],
+        )
+
+        self.assertAlmostEqual(metrics["evidence_text_recall"], 2 / 3)
 
     def test_abstract_interfaces_define_expected_methods(self) -> None:
         from agent_mini.libs.embedding import BaseEmbedding

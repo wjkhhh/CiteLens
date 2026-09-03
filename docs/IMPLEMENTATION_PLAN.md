@@ -220,5 +220,7 @@ rebuild-by-source 不承担首次摄取；source_missing 返回后不改变存�
 - [x] 完成公开 PDF 真实摄取与跨存储核对：MMLLongBench-Doc 为 76 chunks，FinanceBench 为 1,816 chunks；Qdrant/BM25/manifest 一致、WAL 无 pending，正式集合仍为 56 points。
 - [x] 完成公开真实检索：MMLLongBench-Doc 的 Hit@3/MRR/source coverage/no-answer accuracy 为 `0.9231/0.9231/0.9231/0.7692`，FinanceBench 为 `0.8000/0.8000/0.8000/0.8000`；18/18 条 trace 无 rerank fallback、超时或错误。
 - [x] 完成公开样本失败诊断：两个正例被 rerank 阈值拒绝，两个语义相似难负例被放行；不以来源级指标为由下调生产阈值。
-- [ ] 后续质量边界：补充 chunk/page 级证据标注、更多语义负例和真实业务语料，重新校准 Dense/rerank 双阈值，再决定是否需要分数据域阈值或独立语义拒答模型。
+- [x] 扩展 GoldenCase 与公开转换器：可选保留 `expected_evidence_texts` 和一基 `expected_pages`，旧 JSONL 保持兼容；FinanceBench 5/5 例有证据正文，MML 11 个可回答用例保留页码。
+- [x] 增加 Top-K 确定性 `evidence_text_recall` 并完成真实 FinanceBench 复核：5 例平均 `0.3528`，有结果四例平均 `0.4409`，确认来源级命中高估实际证据覆盖。
+- [ ] 后续质量边界：改善 PDF 页码元数据后增加 page hit，补充更多语义负例和真实业务语料，重新校准 Dense/rerank 双阈值，再决定是否需要分数据域阈值或独立语义拒答模型。
 - [ ] 剩余性能优化：一次性 CLI 的 CrossEncoder 冷启动约 95 秒；只有出现严格启动 SLA 时才实施进程隔离预热或常驻模型服务。

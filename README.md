@@ -144,7 +144,7 @@ golden JSONL case 示例：
 {"query":"项目是否支持本地 RAG 检索？","expected_chunk_ids":[],"expected_sources":[],"expected_answerable":false,"collection":"default"}
 ```
 
-评估输出包含 case 明细和平均指标，例如 `hit`、`mrr`、`no_answer_correct`、`source_coverage`。当使用支持预热的本地 reranker 时，`evaluate.py` 会在第一条 case 前同步等待模型 ready，确保整批用例使用一致的精排路径；因此 CrossEncoder 冷启动会增加评测启动时间。
+评估输出包含 case 明细和平均指标，例如 `hit`、`mrr`、`no_answer_correct`、`source_coverage`。Golden case 可选提供 `expected_evidence_texts`；存在该字段时还会输出 `evidence_text_recall`，它对全部 Top-K chunk 与每条上游证据正文做 NFKC/casefold 词元多重集覆盖，再对多条证据取平均。没有证据正文的 case 不输出该指标，也不进入其平均值。当使用支持预热的本地 reranker 时，`evaluate.py` 会在第一条 case 前同步等待模型 ready，确保整批用例使用一致的精排路径；因此 CrossEncoder 冷启动会增加评测启动时间。
 
 ### 可选生成质量评估
 
@@ -160,9 +160,11 @@ golden JSONL case 示例：
 
 前置条件是 `AGENT_MINI_ENABLE_LLM_ANSWER=true`，并提供有效的 `LLM_BASE_URL`、`LLM_MODEL_ID` 与 `LLM_API_KEY`。Ragas 的 response relevancy 还需要 OpenAI-compatible embedding，因此必须同时配置 `AGENT_MINI_EMBEDDING_PROVIDER=dashscope`（或 `openai_compatible`）、`EMBED_BASE_URL`、`EMBED_MODEL_NAME` 与 `EMBED_API_KEY`。Ragas 输出 faithfulness、response relevancy、context utilization；DeepEval 输出 faithfulness、answer relevancy、contextual relevancy。两类 provider 的分数定义不同，不应直接横向比较或合并为单一总分。
 
-`quality.status` 可能是 `ok`、`skip`、`partial_error` 或 `error`。依赖未安装、配置不完整或某 case 未生成答案时会结构化降级；原有 `case_count`、`averages`、`cases` 和轻量指标仍会输出。真实评估可能消耗较多时间和 LLM tokens，永远不进入默认 `scripts/verify.ps1`。当前 golden 没有参考答案，因此 context precision/recall 等依赖 reference 的指标继续暂缓。
+`quality.status` 可能是 `ok`、`skip`、`partial_error` 或 `error`。依赖未安装、配置不完整或某 case 未生成答案时会结构化降级；原有 `case_count`、`averages`、`cases` 和轻量指标仍会输出。真实评估可能消耗较多时间和 LLM tokens，永远不进入默认 `scripts/verify.ps1`。FinanceBench 已保留上游证据正文用于本地 `evidence_text_recall`，但现有 golden 仍没有统一参考答案，因此 Ragas/DeepEval 的 context precision/recall 等依赖 reference 的指标继续暂缓。
 
 ### 获取公开真实 PDF 基准
+
+公开检索 golden 可选包含 `expected_evidence_texts` 和 `expected_pages`：页码统一从 1 开始；FinanceBench 保留上游证据正文，MMLLongBench-Doc 只保留上游页码。存在证据正文时，轻量评测对全部 Top-K chunk 与每条证据做 NFKC/casefold 词元多重集覆盖并输出 `evidence_text_recall`；没有证据正文的 case 不输出该指标，也不进入其平均值。`vision-review.jsonl` 中的 `evidence_pages_zero_based` 仍保留 FinanceBench 上游原值。
 
 项目提供无额外 Python 依赖的受控准备工具，当前只允许 FinanceBench、MMLongBench-Doc 和 olmOCR-Bench 三个官方来源：
 
@@ -438,6 +440,8 @@ JSONL 与 A/B 扩展的完整离线验证通过 Ruff（149 files）、432 个 py
 真实 DashScope + Qdrant 验证使用 `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1`。英文 Precision@5 表格问题和中文图片说明问题均从 RRF 第 6 位提升到重排第 1 位，二者 `Hit@3/MRR` 都从 `0/0` 变为 `1/1`。`scripts/verify_fixture_pdf_baseline.py` 的 `--case-index` 已修复为真正过滤指定用例，便于后续定向质量诊断。
 
 ## 阶段 H external-provider hardening 验证记录
+
+2026-09-03 的 FinanceBench 证据级复核保留了 5/5 条上游证据正文和一基页码。在相同 Top-3、Embedding、Qdrant 与 CrossEncoder 配置下，`evidence_text_recall` 平均为 `0.3528`；排除被拒答且无结果的一例后，其余四例平均为 `0.4409`。来源级 Hit@3 `0.8000` 因此不能替代证据覆盖率；该指标是确定性词元覆盖，也不等同于最终答案正确率。
 
 2026-08-29 的聚焦离线回归通过 Ruff check/format 和 154 个测试（13 subtests）。完整 `scripts/verify.ps1` 在项目 Python 3.11.7 下通过：依赖安装因无 lockfile 明确 `SKIP`，Ruff 检查 140 个文件通过，pytest 为 355 passed，非隔离 sdist/wheel build 成功，4 个离线 E2E 通过。该记录不包含任何火山 live 调用；真实服务仍须由用户按上面的显式 wrapper 命令验收。
 

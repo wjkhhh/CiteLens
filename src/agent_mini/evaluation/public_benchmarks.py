@@ -260,6 +260,8 @@ def _convert_mmlongbench(source: Path, output: Path, limit: int) -> dict[str, An
             _retrieval_case(
                 question=question,
                 sources=[source / "data" / "documents" / filename],
+                evidence_texts=[],
+                pages=[int(item) for item in evidence_pages],
                 answerable=not _is_not_answerable(answer),
                 collection="public-mmlongbench-doc",
             )
@@ -309,14 +311,13 @@ def _convert_financebench(source: Path, output: Path, limit: int) -> dict[str, A
             raise ValueError("FinanceBench evidence must be a list.")
         evidence_names = _finance_evidence_names(evidence, str(row["doc_name"]))
         sources = [source / "pdfs" / f"{name}.pdf" for name in evidence_names]
-        retrieval.append(
-            _retrieval_case(
-                question=question,
-                sources=sources,
-                answerable=not _is_not_answerable(answer),
-                collection="public-financebench",
-            )
-        )
+        evidence_texts = [
+            str(item["evidence_text"]).strip()
+            for item in evidence
+            if isinstance(item, dict)
+            and isinstance(item.get("evidence_text"), str)
+            and str(item["evidence_text"]).strip()
+        ]
         pages = [
             item["evidence_page_num"]
             for item in evidence
@@ -324,6 +325,16 @@ def _convert_financebench(source: Path, output: Path, limit: int) -> dict[str, A
             and isinstance(item.get("evidence_page_num"), int)
             and not isinstance(item.get("evidence_page_num"), bool)
         ]
+        retrieval.append(
+            _retrieval_case(
+                question=question,
+                sources=sources,
+                evidence_texts=evidence_texts,
+                pages=[page + 1 for page in pages],
+                answerable=not _is_not_answerable(answer),
+                collection="public-financebench",
+            )
+        )
         vision_review.append(
             {
                 "case_id": f"financebench-{row.get('financebench_id', len(vision_review) + 1)}",
@@ -664,6 +675,8 @@ def _retrieval_case(
     *,
     question: str,
     sources: Iterable[Path],
+    evidence_texts: Iterable[str],
+    pages: Iterable[int],
     answerable: bool,
     collection: str,
 ) -> dict[str, Any]:
@@ -671,6 +684,8 @@ def _retrieval_case(
         "query": question,
         "expected_chunk_ids": [],
         "expected_sources": [str(path) for path in sources],
+        "expected_evidence_texts": list(evidence_texts),
+        "expected_pages": list(pages),
         "expected_answerable": answerable,
         "collection": collection,
     }

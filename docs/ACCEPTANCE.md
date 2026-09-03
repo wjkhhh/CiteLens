@@ -249,8 +249,12 @@ powershell -ExecutionPolicy Bypass -File scripts/verify.ps1
 - [x] 公开真实检索完成：MMLLongBench-Doc 的 Hit@3/MRR/source coverage/no-answer accuracy 为 `0.9231/0.9231/0.9231/0.7692`；FinanceBench 为 `0.8000/0.8000/0.8000/0.8000`；合并 18 例为 `0.8889/0.8889/0.8889/0.7778`。
 - [x] 18/18 条公开评测 trace 的 CrossEncoder 均为 `ready`，无 fallback、超时或错误；`evaluate.py` 在首例前同步等待可预热 reranker，回归与完整验证均已覆盖。
 - [x] 公开样本阈值诊断完成：两个正例因 rerank 阈值返回零结果，两个 MML 难负例被放行；来源级命中不能替代证据级或答案级正确率，当前证据不足以调整生产阈值。
+- [x] Golden schema 向后兼容地支持可选 `expected_evidence_texts` 与一基 `expected_pages`；无证据正文的旧用例保持原输出，不进入 evidence 平均值。
+- [x] FinanceBench 转换保留 5/5 条上游证据正文并将零基页码规范化为一基；MMLLongBench-Doc 保留 11 条可回答用例的上游页码，不伪造不存在的证据正文。
+- [x] 轻量评分器按全部 Top-K 文本计算确定性 `evidence_text_recall`；FinanceBench 5 例真实平均为 `0.3528`，四个有结果用例平均为 `0.4409`。
 
-当前剩余风险：当前公开检索基线仅 18 个用例，且只标注到来源文件，无法判断返回 chunk 是否真的包含答案；`min_rerank_score=-3.0` 是 MMARCO 模型专属 logit 阈值，在新数据域已出现正例误拒和语义负例误放，扩充业务语料或更换模型后必须重跑校准。Embedding 重试只能降低瞬时网络故障影响，持续故障下单批最坏等待约 93 秒。一次性 CLI 的 CrossEncoder 实机冷启动约 95 秒。视觉基线的概念覆盖率和整例通过率仅为 `0.7000/0.5556`，P95 为 53.55 秒，尚未达到可定义的生产 SLA；fixture 不能代表真实业务图表，且当前只记录 token、没有可靠单价，不能给出货币成本。本机 `.env` 仍不是生产 Secret Manager。OCR、视觉重试/批量并发/缓存、出站网络策略、部署/认证/多租户仍在 backlog，未进入阶段 I。
+当前剩余风险：当前公开检索基线仅 18 个用例；FinanceBench 已保留证据正文，但 MMLLongBench-Doc 仍只有来源和页码。`min_rerank_score=-3.0` 是 MMARCO 模型专属 logit 阈值，在新数据域已出现正例误拒和语义负例误放，扩充业务语料或更换模型后必须重跑校准。Embedding 重试只能降低瞬时网络故障影响，持续故障下单批最坏等待约 93 秒。一次性 CLI 的 CrossEncoder 实机冷启动约 95 秒。视觉基线的概念覆盖率和整例通过率仅为 `0.7000/0.5556`，P95 为 53.55 秒，尚未达到可定义的生产 SLA；fixture 不能代表真实业务图表，且当前只记录 token、没有可靠单价，不能给出货币成本。本机 `.env` 仍不是生产 Secret Manager。OCR、视觉重试/批量并发/缓存、出站网络策略、部署/认证/多租户仍在 backlog，未进入阶段 I。
+
 ## 16. 2026-08-29 最终离线验证证据
 
 - [x] `scripts/verify.ps1` 在共享项目 `.venv`（Python 3.11.7）下运行：无 lockfile 的依赖安装为预期 `SKIP`；Ruff check/format 通过（140 files）；完整 pytest 为 355 passed；非隔离 sdist/wheel build 通过；4 个离线 E2E 通过。

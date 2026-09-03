@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +18,8 @@ class GoldenCase:
     expected_sources: list[str]
     expected_answerable: bool
     collection: str | None = None
+    expected_evidence_texts: list[str] = field(default_factory=list)
+    expected_pages: list[int] = field(default_factory=list)
 
 
 def load_golden_cases(path: str | Path) -> list[GoldenCase]:
@@ -51,6 +53,7 @@ def evaluate_golden(
                 results=response.results,
                 expected_chunk_ids=case.expected_chunk_ids,
                 expected_sources=case.expected_sources,
+                expected_evidence_texts=case.expected_evidence_texts,
                 expected_answerable=case.expected_answerable,
                 answered=response.answerable,
             )
@@ -120,11 +123,17 @@ def _case_from_payload(payload: dict[str, Any], *, line_number: int) -> GoldenCa
         raise ValueError(f"Golden case line {line_number} must include a non-empty query.")
     expected_chunk_ids = payload.get("expected_chunk_ids", [])
     expected_sources = payload.get("expected_sources", [])
+    expected_evidence_texts = payload.get("expected_evidence_texts", [])
+    expected_pages = payload.get("expected_pages", [])
     expected_answerable = payload.get("expected_answerable", True)
     if not isinstance(expected_chunk_ids, list):
         raise ValueError(f"Golden case line {line_number} expected_chunk_ids must be a list.")
     if not isinstance(expected_sources, list):
         raise ValueError(f"Golden case line {line_number} expected_sources must be a list.")
+    if not isinstance(expected_evidence_texts, list):
+        raise ValueError(f"Golden case line {line_number} expected_evidence_texts must be a list.")
+    if not isinstance(expected_pages, list):
+        raise ValueError(f"Golden case line {line_number} expected_pages must be a list.")
     if not isinstance(expected_answerable, bool):
         raise ValueError(f"Golden case line {line_number} expected_answerable must be boolean.")
     collection = payload.get("collection")
@@ -134,6 +143,8 @@ def _case_from_payload(payload: dict[str, Any], *, line_number: int) -> GoldenCa
         expected_sources=[str(item) for item in expected_sources],
         expected_answerable=expected_answerable,
         collection=str(collection) if collection is not None else None,
+        expected_evidence_texts=[str(item) for item in expected_evidence_texts],
+        expected_pages=[int(item) for item in expected_pages],
     )
 
 

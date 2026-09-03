@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+import re
+import unicodedata
+from collections import Counter
 from typing import Any
 
 from agent_mini.core.types import RetrievalResult
@@ -19,6 +22,7 @@ class LightweightEvaluator(BaseEvaluator):
         results: list[RetrievalResult],
         expected_chunk_ids: list[str] | None = None,
         expected_sources: list[str] | None = None,
+        expected_evidence_texts: list[str] | None = None,
         expected_answerable: bool | None = None,
         answered: bool | None = None,
     ) -> dict[str, Any]:
@@ -48,6 +52,10 @@ class LightweightEvaluator(BaseEvaluator):
             matched = len(set(expected_sources) & result_sources)
             metrics["source_coverage"] = matched / len(set(expected_sources))
 
+        evidence_recall = _evidence_text_recall(results, expected_evidence_texts or [])
+        if evidence_recall is not None:
+            metrics["evidence_text_recall"] = evidence_recall
+
         if results:
             metrics["top_chunk_id"] = results[0].chunk_id
             metrics["top_source"] = str(results[0].metadata.get("source", ""))
@@ -76,3 +84,23 @@ def _first_matching_rank(
         if not expected and str(result.metadata.get("source", "")) in expected_source_set:
             return index
     return None
+
+
+def _evidence_text_recall(
+    results: list[RetrievalResult], expected_evidence_texts: list[str]
+) -> float | None:
+    expected_token_sets = [Counter(_tokens(text)) for text in expected_evidence_texts]
+    expected_token_sets = [tokens for tokens in expected_token_sets if tokens]
+    if not expected_token_sets:
+        return None
+    result_tokens = Counter(token for result in results for token in _tokens(result.text))
+    recalls = [
+        sum((expected & result_tokens).values()) / sum(expected.values())
+        for expected in expected_token_sets
+    ]
+    return sum(recalls) / len(recalls)
+
+
+def _tokens(text: str) -> list[str]:
+    normalized = unicodedata.normalize("NFKC", text).casefold()
+    return re.findall(r"\w+", normalized)

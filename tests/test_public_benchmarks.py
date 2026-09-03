@@ -94,6 +94,8 @@ def test_convert_mmlongbench_creates_retrieval_and_manual_vision_files(tmp_path:
         "query": "What does the chart show?",
         "expected_chunk_ids": [],
         "expected_sources": [str(document)],
+        "expected_evidence_texts": [],
+        "expected_pages": [3, 5],
         "expected_answerable": True,
         "collection": "public-mmlongbench-doc",
     }
@@ -159,6 +161,8 @@ def test_convert_financebench_uses_zero_based_evidence_without_changing_source(
     )
     assert summary["document_count"] == 1
     assert golden["expected_sources"] == [str(document)]
+    assert golden["expected_evidence_texts"] == ["Revenue was $10 million."]
+    assert golden["expected_pages"] == [5]
     assert golden["collection"] == "public-financebench"
     assert review["evidence_pages_zero_based"] == [4]
     assert review["filename"] == "ACME_2024_10K.pdf"
