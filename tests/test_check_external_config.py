@@ -30,6 +30,8 @@ def test_build_safe_diagnostic_redacts_query_and_credentials():
         embedding_model="embedding-endpoint",
         embedding_base_url="https://embed-secret@ark.cn-beijing.volces.com/api/v3?token=hidden",
         embedding_api_key="embed-secret",
+        embedding_max_retries=4,
+        embedding_retry_backoff_seconds=0.25,
         vector_store_provider="qdrant",
         qdrant_url="https://qdrant.example/collections?api_key=hidden",
         qdrant_api_key="qdrant-secret",
@@ -55,6 +57,8 @@ def test_build_safe_diagnostic_redacts_query_and_credentials():
         "host": "ark.cn-beijing.volces.com",
     }
     assert diagnostic["embedding"]["api_key_configured"] is True
+    assert diagnostic["embedding"]["max_retries"] == 4
+    assert diagnostic["embedding"]["retry_backoff_seconds"] == 0.25
     assert set(diagnostic["vector_store"]) == {
         "provider",
         "url",

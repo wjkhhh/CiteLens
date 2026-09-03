@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,6 +34,7 @@ class Settings:
     reranker_model: str = "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1"
     reranker_max_length: int = 512
     no_answer_min_score: float = 0.2
+    no_answer_min_rerank_score: float | None = None
     no_answer_min_sources: int = 1
     citation_required: bool = True
     embedding_provider: str = "hash"
@@ -42,6 +44,8 @@ class Settings:
     embedding_api_key: str = ""
     embedding_batch_size: int = 10
     embedding_timeout: int = 30
+    embedding_max_retries: int = 2
+    embedding_retry_backoff_seconds: float = 1.0
     vector_store_provider: str = "local_chroma"
     sparse_store_provider: str = "bm25"
     qdrant_url: str = ""
@@ -102,6 +106,7 @@ class Settings:
             )
         )
         vision_base_url = str(_env("VISION_BASE_URL", _get(raw, "vision.base_url", "")))
+        raw_min_rerank_score = _get(raw, "no_answer.min_rerank_score", None)
 
         return cls(
             project_name=str(_get(raw, "project.name", "agent-mini")),
@@ -145,6 +150,9 @@ class Settings:
                 _env("AGENT_MINI_RERANKER_MAX_LENGTH", _get(raw, "reranker.max_length", 512))
             ),
             no_answer_min_score=float(_get(raw, "no_answer.min_score", 0.2)),
+            no_answer_min_rerank_score=(
+                float(raw_min_rerank_score) if raw_min_rerank_score is not None else None
+            ),
             no_answer_min_sources=int(_get(raw, "no_answer.min_sources", 1)),
             citation_required=bool(_get(raw, "no_answer.citation_required", True)),
             embedding_provider=embedding_provider,
@@ -161,6 +169,17 @@ class Settings:
                 _env("EMBED_BATCH_SIZE", _get(raw, "embedding.batch_size", 10))
             ),
             embedding_timeout=int(_env("EMBED_TIMEOUT", _get(raw, "embedding.timeout", 30))),
+            embedding_max_retries=_non_negative_int(
+                _env("EMBED_MAX_RETRIES", _get(raw, "embedding.max_retries", 2)),
+                name="embedding.max_retries",
+            ),
+            embedding_retry_backoff_seconds=_non_negative_float(
+                _env(
+                    "EMBED_RETRY_BACKOFF_SECONDS",
+                    _get(raw, "embedding.retry_backoff_seconds", 1.0),
+                ),
+                name="embedding.retry_backoff_seconds",
+            ),
             vector_store_provider=vector_store_provider,
             sparse_store_provider=str(
                 _env(
@@ -339,6 +358,20 @@ def _positive_int(value: Any, *, name: str) -> int:
     parsed = int(value)
     if parsed <= 0:
         raise ValueError(f"{name} must be positive.")
+    return parsed
+
+
+def _non_negative_int(value: Any, *, name: str) -> int:
+    parsed = int(value)
+    if parsed < 0:
+        raise ValueError(f"{name} must be non-negative.")
+    return parsed
+
+
+def _non_negative_float(value: Any, *, name: str) -> float:
+    parsed = float(value)
+    if not math.isfinite(parsed) or parsed < 0:
+        raise ValueError(f"{name} must be a finite non-negative number.")
     return parsed
 
 

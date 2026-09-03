@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 from agent_mini.core.types import ChunkRecord, Citation, ImageCaption, RetrievalResult
 from agent_mini.ingestion.storage.bm25 import BM25Indexer
@@ -180,6 +181,39 @@ def test_retrieval_pipeline_rejects_when_dense_confidence_is_below_threshold(tmp
 
     assert not response.answerable
     assert response.no_answer_reason == "low_score"
+
+
+class FixedScoreReranker:
+    def __init__(self, score: float) -> None:
+        self.score = score
+
+    def rerank(self, query, candidates, trace=None):
+        del query, trace
+        return [replace(candidate, rerank_score=self.score) for candidate in candidates]
+
+
+def test_retrieval_pipeline_rejects_when_rerank_score_is_below_configured_threshold(
+    tmp_path,
+):
+    """Dense 置信度偏高但 CrossEncoder 明确不相关时不应误答。"""
+    pipeline = _pipeline_with_fixed_candidates(tmp_path, dense_score=0.8)
+    pipeline.reranker = FixedScoreReranker(-4.29)
+    pipeline.min_rerank_score = -3.0
+
+    response = pipeline.query("unsupported medical dosage", top_k=1, collection="manuals")
+
+    assert not response.answerable
+    assert response.no_answer_reason == "low_rerank_score"
+
+
+def test_retrieval_pipeline_does_not_apply_rerank_threshold_without_rerank_score(tmp_path):
+    """未启用重排或发生 RRF fallback 时不能使用模型专属阈值。"""
+    pipeline = _pipeline_with_fixed_candidates(tmp_path, dense_score=0.8)
+    pipeline.min_rerank_score = -3.0
+
+    response = pipeline.query("answerable without reranker", top_k=1, collection="manuals")
+
+    assert response.answerable
 
 
 def test_retrieval_pipeline_uses_expanded_candidate_pool_before_fusion(tmp_path):

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,8 +10,10 @@ from types import SimpleNamespace
 import pytest
 
 from agent_mini.config import Settings
+from agent_mini.core.types import RetrievalResult
 from agent_mini.ingestion.storage.bm25 import BM25Indexer
 from agent_mini.libs.embedding.hash import HashEmbedding
+from agent_mini.libs.reranker.cross_encoder import CrossEncoderReranker
 from agent_mini.libs.vector_store.chroma import ChromaStore
 
 SCRIPT_PATH = Path(__file__).resolve().parents[1] / "scripts" / "verify_fixture_pdf_baseline.py"
@@ -152,6 +155,116 @@ def test_filter_cases_selects_indices_and_rejects_out_of_range_index():
     assert [case.query for case in module._filter_cases(cases, None, [1])] == ["second"]
     with pytest.raises(ValueError, match="out of range"):
         module._filter_cases(cases, None, [2])
+
+
+def test_rankings_from_trace_exposes_dense_confidence_score(tmp_path):
+    """遗漏 no_answer 阶段的 Dense 分数时，阈值校准会失去直接证据。"""
+    module = _load_script_module()
+    trace_path = tmp_path / "query_trace.jsonl"
+    trace_path.write_text(
+        json.dumps(
+            {
+                "stages": [
+                    {
+                        "stage": "fusion",
+                        "details": {"rankings": [], "candidate_rankings": []},
+                    },
+                    {
+                        "stage": "rerank",
+                        "details": {"rankings": [], "fallback": False},
+                    },
+                    {
+                        "stage": "no_answer",
+                        "details": {
+                            "confidence_score": 0.731,
+                            "score_source": "dense",
+                        },
+                    },
+                ]
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    cases = [
+        module.GoldenCase(
+            query="calibration query",
+            expected_chunk_ids=[],
+            expected_sources=[],
+            expected_answerable=False,
+        )
+    ]
+
+    rankings = module._rankings_from_trace(trace_path, cases)
+
+    assert rankings[0]["confidence_score"] == pytest.approx(0.731)
+
+
+def test_prepare_reranker_for_baseline_waits_until_cross_encoder_is_ready():
+    """基线若不等待预热，首批查询只会测到 warming_up 的 RRF 回退。"""
+    module = _load_script_module()
+
+    class StaticModel:
+        def predict(self, pairs: list[tuple[str, str]]) -> list[float]:
+            return [float(index) for index, _pair in enumerate(pairs)]
+
+    reranker = CrossEncoderReranker(
+        model_name="calibration-model",
+        loader=lambda _name, _length: StaticModel(),
+    )
+
+    prepared = module._prepare_reranker_for_baseline(reranker)
+    reranked = prepared.rerank(
+        "query",
+        [
+            RetrievalResult(chunk_id="first", text="first", fusion_score=0.2),
+            RetrievalResult(chunk_id="second", text="second", fusion_score=0.1),
+        ],
+    )
+
+    assert reranker.warmup_state == "ready"
+    assert [item.chunk_id for item in reranked] == ["second", "first"]
+
+
+def test_rankings_from_trace_accepts_fallback_without_rerank_rankings(tmp_path):
+    """预热或模型异常回退没有 rankings 时，基线应保留 fallback 诊断而不是崩溃。"""
+    module = _load_script_module()
+    trace_path = tmp_path / "query_trace.jsonl"
+    trace_path.write_text(
+        json.dumps(
+            {
+                "stages": [
+                    {
+                        "stage": "fusion",
+                        "details": {"rankings": [], "candidate_rankings": []},
+                    },
+                    {
+                        "stage": "rerank",
+                        "details": {"fallback": True, "reason": "warming_up"},
+                    },
+                    {
+                        "stage": "no_answer",
+                        "details": {"confidence_score": 0.5, "score_source": "dense"},
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    cases = [
+        module.GoldenCase(
+            query="fallback query",
+            expected_chunk_ids=[],
+            expected_sources=[],
+            expected_answerable=True,
+        )
+    ]
+
+    rankings = module._rankings_from_trace(trace_path, cases)
+
+    assert rankings[0]["rerank_fallback"] is True
+    assert rankings[0]["rerank_rankings"] == []
+    assert rankings[0]["rerank_reason"] == "warming_up"
 
 
 def test_main_forwards_case_indices_to_the_baseline(monkeypatch, tmp_path):

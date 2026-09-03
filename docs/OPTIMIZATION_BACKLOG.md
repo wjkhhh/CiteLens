@@ -6,8 +6,9 @@
 
 - 已完成：`min_score` 现比较 dense 检索候选的最高置信度，Query Trace 记录 `score_source=dense` 与 `confidence_score`；不再直接比较 RRF 排名分数。
 - 初始校准：真实 DashScope + Qdrant 配置使用 `no_answer.min_score=0.53`。7 份 PDF、7 个正例和 3 个难负例的 answerability 验证得到 no-answer accuracy `1.0`，正例未再因 RRF 尺度错配触发 `low_score`。
+- 当前校准：阿里云百炼 `qwen3.7-text-embedding` 使用 Dense `min_score=0.45`；因正例最低 `0.49345` 与负例最高 `0.50195` 重叠，增加仅在真实重排分数存在时生效的 MMARCO `min_rerank_score=-3.0`。最终 answerability accuracy `1.0`：15/15 正例保留，3/3 难负例拒答。
 - 验证设计：真实 PDF 基线的 recall 模式固定 `0.0`，answerability 模式使用真实配置，二者分别输出，避免召回指标与拒答指标互相污染。
-- 剩余风险：`0.53` 仅对当前 DashScope embedding、chunking 和语料有效；扩充语料或更换模型后必须重跑校准。当前难负例仅覆盖三个主题，尚未实现独立语义拒答模型。
+- 剩余风险：Dense 与 rerank 阈值仅对对应 embedding、reranker、chunking 和语料有效；当前难负例仅覆盖三个主题。扩充语料或更换模型后必须重跑校准；尚未实现独立语义拒答模型。
 
 ## P0.1 语言感知稀疏检索与混合融合
 
@@ -21,7 +22,7 @@
 - 已完成：真实 PDF 基线扩展为 18 个用例（15 个正例、3 个难负例），覆盖中英文提问、每份样本的事实问题和两个表格事实；诊断输出包含最终 Top-K 与完整候选池的 Dense/Sparse/Fusion 排名。
 - 真实结果：Hit@3 `0.7222`、MRR `0.5833`、正例 source coverage `0.8667`、answerability no-answer accuracy `1.0`。
 - 关键证据：中文图片问题的目标文档是 Dense 第 1，英文表格问题的目标文档是 Dense 第 2；二者没有有效 Sparse 匹配，均被同时命中 Dense/Sparse 的其他候选挤出 RRF Top-3。这是精排问题，不是召回缺失。
-- 后续决策：M2 reranker 的触发条件已满足。应限制为对当前候选池 Top-M 精排，提供独立超时、失败回退与熔断；现已完成 LLM 与 Cross-Encoder provider，真实 Cross-Encoder 效果基线仍留待后续。
+- 后续决策：M2 reranker 的触发条件已满足并已落地 Top-M 精排、独立超时、失败回退与熔断。失败分析确认两个公式问题的正确 chunk 被 Sparse 召回，但在 `0.7/0.3` 融合下未进入 Top-M；当前 qwen3.7 配置改为 `0.5/0.5` 后，CrossEncoder 基线 Hit@3/MRR/source coverage 达到 `0.8333/0.7963/1.0`，15/15 正例命中且无 fallback。
 
 ## M2. LLM Top-M 精排（已实现，真实效果基线待验证）
 
@@ -46,8 +47,9 @@
 ## 3. Image Caption 检索策略
 
 - 已完成：结构化 `image_captions`、页码传播、独立 `index_text`、可配置 Dense/BM25 增强、citation/MCP/Dashboard 输出和旧索引兼容均已落地；默认正文与默认检索行为不变。
-- 当前边界：项目只提供外部 extractor 注入点，不捆绑真实视觉模型、PDF 图片抽取或 OCR。
-- 后续工作：有真实图表样本和质量基线后，再选择视觉 provider，并评估加权检索、图片专用召回与失败降级。
+- 已完成：可配置外部视觉 provider、真实 PDF 内存图片抽取和 9 张 fixture 图片的工程质量/延迟/token 基线。
+- 当前边界：工程 fixture 的确定性概念检查不是人工标注的真实业务图表准确率，项目仍不提供 OCR。
+- 后续工作：补充真实业务图表 golden set 后，再评估 prompt/model、加权检索、图片专用召回与失败降级。
 
 ## 4. Ragas / DeepEval 高级评估
 
@@ -64,7 +66,7 @@
 ## 6. Rerank provider 扩展
 
 - 已完成：Cross-Encoder 和 LLM Rerank 已支持 Top-M、独立超时、严格输出校验、失败 fallback、熔断与结构化 Trace；默认 provider 保持 `none`。
-- 当前边界：线程预热保证查询可立即回退，但不能强制终止卡住的底层模型下载。
+- 当前边界：常驻 MCP/Dashboard 使用线程预热并允许查询立即回退；一次性 `query.py` 已改为查询前等待模型 ready，以免每个新进程都只返回 RRF。底层模型下载仍不能被线程强制终止，当前实机 CLI 冷启动约 95 秒。
 - 后续工作：只有出现严格启动截止时间需求时，才改为进程隔离预热并由父进程超时终止。
 
 ## 7. 多格式文档摄取
@@ -103,6 +105,9 @@
 ## 11. 外部视觉 provider 的生产化与质量基线（阶段 H 后续）
 
 - 已完成：火山方舟 OpenAI-compatible Embedding/Vision 可显式配置；默认仍是 HashEmbedding 与视觉关闭。配置通过受忽略的 YAML/.env 模板分离，YAML 四类 secret 路径被拒绝，`.env` 只加载 allowlist，远程 HTTPS/loopback HTTP 和脱敏诊断已回归覆盖。内存图片提取使用 SHA256 去重，默认限制为 20 图片/PDF、64×64 px、4 MiB、60 s，视觉失败降级为文本摄取。
-- 当前边界：离线 fake-provider 测试和 E2E 已覆盖 `index_text`、citation、MCP、Dashboard、Trace；本仓库没有已执行的火山 live 成功记录。`scripts/verify_volcengine_services.ps1` 仅在用户提供本机受忽略 settings/env 后才可发送 live 请求，缺凭据为 `SKIP`，显式不完整/失败为 `FAIL`。
-- 后续工作：为真实图表建立 caption 质量、准确性、成本和延迟基线；接入 OCR 处理扫描件；评估批量并发、重试和缓存；使用 Secret Manager 代替本机 `.env`；为生产部署增加细粒度出站网络策略、审计和密钥轮换。
+- 已完成：正式 ingest/query/MCP/Dashboard 入口统一在 Settings 构造前加载默认 `.env` 或显式 `--env-file`，且 provider/质量依赖导入和默认验证均禁用第三方 dotenv 自动发现，未知键不会进入运行环境。
+- 已完成：OpenAI-compatible Embedding 增加可配置的有界瞬时故障重试，默认最多额外 2 次、1s/2s 指数退避；只处理 timeout、连接异常、HTTP 408/429/5xx，永久性配置/鉴权/响应错误不重试，摄取事务回滚边界保持不变。
+- 已完成：新增显式九图工程基线，不写索引且不进入默认验证；只输出 case id、成功率、概念覆盖、整例通过率、延迟和标准 token usage，不输出 caption/密钥/provider 正文。2026-09-03 当前火山配置 9/9 成功，概念覆盖率 `0.7000`、整例通过率 `0.5556`，平均/P95 `28.34/53.55 s`，共 `18,176 tokens`。
+- 当前边界：样本来自 4 份工程 fixture，不能代表真实业务图表；当前 endpoint 未提供可可靠绑定的单价，所以仅记录请求和 token，不推算货币成本。`scripts/verify_volcengine_services.ps1` 和九图基线仍只在用户显式提供本机受忽略 settings/env 后发送 live 请求。
+- 后续工作：建立人工标注的真实业务图表 golden set；接入 OCR 处理扫描件；针对较低图表概念命中和 P95 延迟评估 prompt/model、视觉重试、批量并发和缓存；使用 Secret Manager 代替本机 `.env`；为生产部署增加细粒度出站网络策略、审计和密钥轮换。
 - 触发条件：出现真实火山凭据、受控样本集和可量化质量/成本目标，或项目需要远程部署、多人访问或合规审计时；届时另行设计部署、认证、多租户与并发治理，不提前进入阶段 I。

@@ -56,6 +56,7 @@ class RetrievalPipeline:
         vector_store: BaseVectorStore,
         bm25: BM25Indexer,
         min_score: float = 0.2,
+        min_rerank_score: float | None = None,
         min_sources: int = 1,
         citation_required: bool = True,
         candidate_multiplier: int = 3,
@@ -74,6 +75,7 @@ class RetrievalPipeline:
         self.dense_retriever = DenseRetriever(embedding, vector_store)
         self.sparse_retriever = SparseRetriever(bm25)
         self.min_score = min_score
+        self.min_rerank_score = min_rerank_score
         self.min_sources = min_sources
         if candidate_multiplier < 1:
             raise ValueError("candidate_multiplier must be greater than or equal to 1.")
@@ -163,7 +165,13 @@ class RetrievalPipeline:
             )
             citations = _citations_from_results(results) if self.citation_required else []
             dense_confidence_score = _best_dense_score(dense_results)
-            no_answer_reason = self._no_answer_reason(results, citations, dense_confidence_score)
+            rerank_confidence_score = _best_rerank_score(results)
+            no_answer_reason = self._no_answer_reason(
+                results,
+                citations,
+                dense_confidence_score,
+                rerank_confidence_score,
+            )
             trace.record_stage(
                 "no_answer",
                 method="thresholds",
@@ -174,6 +182,8 @@ class RetrievalPipeline:
                     "min_score": self.min_score,
                     "confidence_score": dense_confidence_score,
                     "score_source": "dense",
+                    "min_rerank_score": self.min_rerank_score,
+                    "rerank_confidence_score": rerank_confidence_score,
                     "min_sources": self.min_sources,
                     "citation_required": self.citation_required,
                 },
@@ -306,11 +316,18 @@ class RetrievalPipeline:
         results: list[RetrievalResult],
         citations: list[Citation],
         dense_confidence_score: float | None,
+        rerank_confidence_score: float | None,
     ) -> str | None:
         if len(results) < self.min_sources:
             return "insufficient_sources"
         if dense_confidence_score is None or dense_confidence_score < self.min_score:
             return "low_score"
+        if (
+            self.min_rerank_score is not None
+            and rerank_confidence_score is not None
+            and rerank_confidence_score < self.min_rerank_score
+        ):
+            return "low_rerank_score"
         if self.citation_required and not citations:
             return "missing_citations"
         return None
@@ -464,6 +481,11 @@ def _rerank_rankings(
 
 def _best_dense_score(results: list[RetrievalResult]) -> float | None:
     scores = [result.dense_score for result in results if result.dense_score is not None]
+    return max(scores) if scores else None
+
+
+def _best_rerank_score(results: list[RetrievalResult]) -> float | None:
+    scores = [result.rerank_score for result in results if result.rerank_score is not None]
     return max(scores) if scores else None
 
 

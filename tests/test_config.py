@@ -37,6 +37,9 @@ class SettingsTests(unittest.TestCase):
             "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1",
         )
         self.assertTrue(settings.citation_required)
+        self.assertIsNone(settings.no_answer_min_rerank_score)
+        self.assertEqual(settings.embedding_max_retries, 2)
+        self.assertEqual(settings.embedding_retry_backoff_seconds, 1.0)
         self.assertFalse(settings.llm_answer_enabled)
 
     def test_settings_file_and_environment_overrides(self) -> None:
@@ -66,6 +69,7 @@ class SettingsTests(unittest.TestCase):
                         "  max_length: 256",
                         "no_answer:",
                         "  min_score: 0.42",
+                        "  min_rerank_score: -3.0",
                         "  min_sources: 2",
                         "  citation_required: false",
                         "llm:",
@@ -102,6 +106,7 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(settings.reranker_model, "local-model")
         self.assertEqual(settings.reranker_max_length, 256)
         self.assertEqual(settings.no_answer_min_score, 0.42)
+        self.assertEqual(settings.no_answer_min_rerank_score, -3.0)
         self.assertEqual(settings.no_answer_min_sources, 2)
         self.assertFalse(settings.citation_required)
         self.assertTrue(settings.llm_answer_enabled)
@@ -245,6 +250,8 @@ class SettingsTests(unittest.TestCase):
                 "EMBED_BASE_URL": "https://dashscope.aliyuncs.com/compatible-mode/v1",
                 "EMBED_API_KEY": "embed-secret",
                 "EMBED_BATCH_SIZE": "7",
+                "EMBED_MAX_RETRIES": "4",
+                "EMBED_RETRY_BACKOFF_SECONDS": "0.25",
                 "QDRANT_URL": "http://localhost:6333",
                 "QDRANT_COLLECTION": "external_vectors",
                 "QDRANT_VECTOR_SIZE": "1024",
@@ -263,11 +270,28 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(settings.embedding_model, "text-embedding-v3")
         self.assertEqual(settings.embedding_dimension, 1024)
         self.assertEqual(settings.embedding_batch_size, 7)
+        self.assertEqual(settings.embedding_max_retries, 4)
+        self.assertEqual(settings.embedding_retry_backoff_seconds, 0.25)
         self.assertEqual(settings.vector_store_provider, "qdrant")
         self.assertEqual(settings.qdrant_collection, "external_vectors")
         self.assertEqual(settings.llm_provider, "deepseek")
         self.assertEqual(settings.llm_model_id, "deepseek-v4-pro")
         self.assertFalse(settings.llm_answer_enabled)
+
+    def test_embedding_retry_settings_reject_negative_values(self) -> None:
+        from agent_mini.config import Settings
+
+        for field, value in (("max_retries", -1), ("retry_backoff_seconds", -0.1)):
+            with self.subTest(field=field):
+                with tempfile.TemporaryDirectory() as tmpdir:
+                    path = Path(tmpdir) / "settings.yaml"
+                    path.write_text(
+                        f"embedding:\n  {field}: {value}\n",
+                        encoding="utf-8",
+                    )
+
+                    with self.assertRaisesRegex(ValueError, f"embedding\\.{field}"):
+                        Settings.load(path)
 
     def test_settings_reject_plaintext_api_keys_even_when_empty(self) -> None:
         from agent_mini.config import Settings

@@ -15,6 +15,9 @@ embedding:
   model: replace-with-embedding-model-or-endpoint-id
   batch_size: 10
   timeout: 30
+  # 每批请求在 timeout/url_error/HTTP 408、429、5xx 时最多额外重试 2 次，退避 1s、2s。
+  max_retries: 2
+  retry_backoff_seconds: 1.0
 
 vision:
   enabled: true

@@ -92,6 +92,26 @@ def test_vision_captioner_sends_data_url_and_returns_text() -> None:
     }
 
 
+def test_vision_captioner_returns_caption_with_optional_usage_metadata() -> None:
+    captioner = _captioner(
+        {
+            "choices": [{"message": {"content": "柱状图包含五根彩色柱子"}}],
+            "usage": {
+                "prompt_tokens": 120,
+                "completion_tokens": 18,
+                "total_tokens": 138,
+            },
+        }
+    )
+
+    result = captioner.caption_image_with_usage(b"png-bytes", "image/png")
+
+    assert result.caption == "柱状图包含五根彩色柱子"
+    assert result.prompt_tokens == 120
+    assert result.completion_tokens == 18
+    assert result.total_tokens == 138
+
+
 @pytest.mark.parametrize("content", [b"", bytearray()])
 def test_vision_captioner_rejects_empty_image_content(content: bytes | bytearray) -> None:
     captioner = _captioner({"choices": [{"message": {"content": "unused"}}]})

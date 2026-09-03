@@ -69,6 +69,7 @@ def test_dashboard_launcher_help_does_not_require_streamlit() -> None:
 
     assert result.returncode == 0
     assert "--settings" in result.stdout
+    assert "--env-file" in result.stdout
     assert "--host" in result.stdout
     assert "--port" in result.stdout
 
@@ -83,11 +84,15 @@ def test_dashboard_launcher_builds_streamlit_command_and_forwards_settings(tmp_p
 
     settings_path = tmp_path / "settings.yaml"
     settings_path.write_text("project:\n  name: test\n", encoding="utf-8")
+    env_path = tmp_path / "runtime.env"
+    env_path.write_text("EMBED_API_KEY=dashboard-secret\n", encoding="utf-8")
 
     exit_code = module.main(
         [
             "--settings",
             str(settings_path),
+            "--env-file",
+            str(env_path),
             "--host",
             "127.0.0.1",
             "--port",
@@ -108,3 +113,7 @@ def test_dashboard_launcher_builds_streamlit_command_and_forwards_settings(tmp_p
         "8765",
     ]
     assert environment["AGENT_MINI_SETTINGS"] == str(settings_path.resolve())
+    assert environment["AGENT_MINI_RUNTIME_ENV_FILE"] == str(env_path.resolve())
+    assert environment["EMBED_API_KEY"] == "dashboard-secret"
+    assert environment["DEEPEVAL_DISABLE_DOTENV"] == "1"
+    assert environment["PYTHON_DOTENV_DISABLED"] == "1"

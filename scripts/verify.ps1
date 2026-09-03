@@ -6,6 +6,10 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+# 禁止可选第三方依赖绕过项目白名单自动读取仓库 .env，避免测试输出泄露凭据。
+$env:DEEPEVAL_DISABLE_DOTENV = "1"
+$env:PYTHON_DOTENV_DISABLED = "1"
+
 function Write-Section {
     param([string]$Name)
     Write-Host ""
@@ -123,6 +127,18 @@ if (Test-Path $srcPath) {
         $env:PYTHONPATH = "$srcPath$([IO.Path]::PathSeparator)$env:PYTHONPATH"
     } else {
         $env:PYTHONPATH = $srcPath
+    }
+}
+
+# 默认验证必须与宿主机已有的真实服务配置隔离；仅清理当前 PowerShell 进程，
+# 不修改用户/系统环境。真实服务验证由显式 opt-in 脚本负责。
+$externalEnvKeys = & $script:Python -c "from agent_mini.external_config import ALLOWED_EXTERNAL_ENV_KEYS; print('\n'.join(sorted(ALLOWED_EXTERNAL_ENV_KEYS)))"
+if ($LASTEXITCODE -ne 0) {
+    throw "Failed to resolve the external environment allowlist."
+}
+foreach ($externalEnvKey in $externalEnvKeys) {
+    if ($externalEnvKey) {
+        [Environment]::SetEnvironmentVariable($externalEnvKey, $null, "Process")
     }
 }
 

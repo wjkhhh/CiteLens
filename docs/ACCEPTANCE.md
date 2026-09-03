@@ -52,7 +52,7 @@
 - [x] `DenseRetriever` 可通过 Embedding + VectorStore 返回候选 chunks。
 - [x] `SparseRetriever` 可通过 BM25 返回关键词候选 chunks。
 - [x] RRF Fusion 可融合 dense/sparse 排名。
-- [x] no-answer 阈值支持 `min_score`、`min_sources`、`citation_required`。
+- [x] no-answer 阈值支持 Dense `min_score`、可选 `min_rerank_score`、`min_sources`、`citation_required`；没有 rerank score 的默认/RRF fallback 不应用模型专属阈值。
 - [x] 查询结果包含 `RetrievalResult`、scores 和 citations。
 - [x] citations 能回溯到 source、chunk id、page 或等价定位。
 - [x] `scripts/query.py` 可输出检索结果、citations 和 no-answer 状态。
@@ -126,6 +126,7 @@
 - [x] LLM 精排使用独立超时配置；连续失败达到阈值后，冷却窗口内直接回退 RRF。
 - [x] `cross_encoder` provider 延迟加载可选 `sentence-transformers` 模型，未安装依赖或加载失败时回退 RRF。
 - [x] 默认模型采用约 471 MB 的多语言 `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1`；真实 18 用例 baseline 的正例 Hit@3/MRR/source coverage 为 `0.7778/0.7778/0.9333`，独立 no-answer accuracy 为 `1.0`。
+- [x] 当前阿里云百炼 `qwen3.7-text-embedding` 经失败用例根因修复后，完整 18 用例 Hit@3/MRR/正例 source coverage 为 `0.8333/0.7963/1.0`，15 个正例全部命中且无 fallback；该结果与历史 DashScope 基线分别保留，不横向替代。
 - [x] 真实英文表格与中文图片目标用例均由融合第 6 位提升到重排第 1 位；`--case-index` CLI 过滤已回归覆盖。
 - [x] 首次 Cross-Encoder 查询在 `warming_up` 时立即回退 RRF，不增加失败计数、不打开熔断；Query Trace 记录 `reason=warming_up` 与 `warmup_state=warming`。
 - [x] 提供 `scripts/warm_reranker.py` 显式预热命令；缓存 MMARCO 模型的真实冒烟返回 `state=ready`，命令不创建 Qdrant、Embedding 或 LLM 客户端。
@@ -170,7 +171,7 @@
 
 ## 10.5 阶段 H 跨模块与构建收口验收
 
-- [x] 本地 HashEmbedding 配置保持 `no_answer.min_score=0.2`，真实 DashScope 示例使用已校准的 `0.53` 并注明适用边界。
+- [x] 本地 HashEmbedding 配置保持 `no_answer.min_score=0.2`，历史 DashScope 示例使用 `0.53`；当前 qwen3.7 使用 Dense `0.45` 与 MMARCO rerank `-3.0` 双门，answerability accuracy 为 `1.0`（15/15 正例保留、3/3 难负例拒答），并注明模型/语料适用边界。
 - [x] bootstrap 安装 `setuptools`/`wheel`；统一验证使用 `python -m build --no-isolation`，不会隐式修改环境。
 - [x] 跨模块离线 E2E 证明 Dashboard 摄取可传播页绑定 caption，caption-only 查询可命中且返回原始正文、结构化 caption citation、轻量与质量指标以及有效 query/ingestion trace。
 - [x] 阶段 H 聚焦命令：`python -m pytest tests/test_image_captions.py tests/test_quality_evaluators.py tests/test_quality_evaluation.py tests/test_dashboard_trace_reader.py tests/test_dashboard_services.py tests/test_dashboard_pages.py tests/test_verify_dashboard.py tests/e2e/test_phase_h_flow.py -v`。
@@ -221,12 +222,23 @@ powershell -ExecutionPolicy Bypass -File scripts/verify.ps1
 
 - [x] 默认仍使用本地 `HashEmbedding`，`providers.vision=none` 且 `vision.enabled=false`；默认 ingest/query/MCP/Dashboard/`scripts/verify.ps1` 不调用网络。
 - [x] 火山 Embedding 与 Vision 使用 `volcengine`、`openai_compatible`、`openai-compatible` alias，受忽略 YAML/.env 模板分离非机密配置和真实密钥；YAML 拒绝四类明文 secret，`.env` allowlist、HTTPS/loopback HTTP 和错误脱敏均受测试约束。
+- [x] ingest/query/MCP/Dashboard 正式入口在构造 Settings 前自动加载默认 `.env` 或显式 `--env-file`，只接受项目 allowlist；provider 导入与完整验证前强制禁用第三方 dotenv 自动发现。
 - [x] embedding 实际维度、`providers.embedding_dimension` 与 Qdrant `vector_size` 必须一致；模型、endpoint 或维度变更后要求重建索引并重新校准。
 - [x] 视觉默认限制为 20 个图片引用/PDF、64×64 px、4 MiB、60 s；图片仅在内存处理、SHA256 去重，失败不阻断文本摄取。caption 经 `index_text`、citation、MCP、Dashboard、Trace 流转，原始正文不变。
 - [x] `scripts/check_external_config.py` 只输出安全诊断；`scripts/verify_volcengine_services.ps1` 必须显式提供本机 settings/env。缺凭据/关闭服务为 `SKIP`，显式不完整/失败为非零 `FAIL`；离线 fake-provider 测试不是 live 连通声明。
 - [x] 2026-08-29 聚焦证据：Ruff check/format 通过；指定 external config、HTTP security、config、vision、PDF image/caption、provider、ingestion、DocumentManager、verifier 与 vision E2E 共 154 passed、13 subtests passed，未联网。
+- [x] 2026-08-30 runtime 加固证据：15 个入口/安全聚焦测试通过；完整默认验证为 Ruff、398 passed、sdist/wheel build、4 E2E；阿里云百炼 Embedding 1024 维、本地 Qdrant 写查删、火山 LLM/视觉与本地 Cross-Encoder 均通过显式 live/实机验证。
+- [x] 2026-09-03 qwen3.7 失败用例复验：`0.5/0.5` 融合使 15/15 正例全部命中；`min_rerank_score=-3.0` 使 3/3 难负例全部拒答，18 条均无 fallback。正式数据仍为 Qdrant/BM25 56 chunks、7 manifests，LLM/Vision 均关闭。
+- [x] Windows CLI JSON 输出在 stdout 编码无法表示 Unicode 时自动转义；一次性 `query.py` 会同步等待可预热 reranker，避免进程退出前永久回退 RRF。
+- [x] 2026-09-02 收口验证：`scripts/verify.ps1 -SkipInstall` 通过 Ruff check/format、403 个 pytest、sdist/wheel build 和 4 个离线 E2E。
+- [x] 2026-09-03 P1 质量修复收口验证：Ruff check/format、406 个 pytest、sdist/wheel build 和 4 个离线 E2E 全部通过。
+- [x] 2026-09-03 Embedding 稳定性加固：OpenAI-compatible adapter 默认对 timeout、连接异常、HTTP 408/429/5xx 额外重试 2 次并按 1s/2s 退避；永久性 4xx 与响应契约错误不重试，配置/YAML/env allowlist/安全诊断均已覆盖。
+- [x] 当前阿里云 `qwen3.7-text-embedding` 最小 live smoke 返回 1 个 1024 维向量，耗时约 3.88 s；完整验证通过 Ruff check/format、413 个 pytest、sdist/wheel build 和 4 个离线 E2E。
+- [x] 真实视觉九图工程基线保持显式 opt-in，不进入默认验证；输出不包含 caption、密钥或 provider 响应正文，单图失败会安全归类并继续完成其余用例。
+- [x] 2026-09-03 当前火山视觉配置实测 9/9 请求成功，概念组命中 14/20（`0.7000`）、整例通过 5/9（`0.5556`）；平均/P50/P95/最大延迟为 `28.34/22.15/53.55/53.55 s`，9 次均报告 usage，共 `18,176 tokens`。
+- [x] 视觉基线收口验证：Ruff check/format（149 files）、419 个 pytest、sdist/wheel build 和 4 个离线 E2E 全部通过。
 
-当前剩余风险：当前离线环境未配置火山凭据并运行 wrapper，因此没有 live 成功结果；OCR、Secret Manager、真实 caption 质量基线、批量并发/缓存、出站网络策略、部署/认证/多租户仍在 backlog，未进入阶段 I。
+当前剩余风险：当前 18 个检索用例和 9 个视觉用例的样本量都较小；`min_rerank_score=-3.0` 是 MMARCO 模型专属 logit 阈值，扩充业务语料或更换模型后必须重跑校准。Embedding 重试只能降低瞬时网络故障影响，持续故障下单批最坏等待约 93 秒。一次性 CLI 的 CrossEncoder 实机冷启动约 95 秒。视觉基线的概念覆盖率和整例通过率仅为 `0.7000/0.5556`，P95 为 53.55 秒，尚未达到可定义的生产 SLA；fixture 不能代表真实业务图表，且当前只记录 token、没有可靠单价，不能给出货币成本。本机 `.env` 仍不是生产 Secret Manager。OCR、视觉重试/批量并发/缓存、出站网络策略、部署/认证/多租户仍在 backlog，未进入阶段 I。
 ## 16. 2026-08-29 最终离线验证证据
 
 - [x] `scripts/verify.ps1` 在共享项目 `.venv`（Python 3.11.7）下运行：无 lockfile 的依赖安装为预期 `SKIP`；Ruff check/format 通过（140 files）；完整 pytest 为 355 passed；非隔离 sdist/wheel build 通过；4 个离线 E2E 通过。

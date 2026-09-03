@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 from dataclasses import asdict
 from typing import Any
@@ -14,6 +13,7 @@ from agent_mini.ingestion.document_manager import (
     RepairReport,
 )
 from agent_mini.providers import create_document_manager
+from agent_mini.runtime_config import json_for_stdout
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -73,7 +73,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "recover":
         recovered = manager.recover_pending_transactions()
         print(
-            json.dumps(
+            json_for_stdout(
                 {
                     "recovered": [
                         {
@@ -83,9 +83,7 @@ def main(argv: list[str] | None = None) -> int:
                         }
                         for item in recovered
                     ]
-                },
-                ensure_ascii=False,
-                indent=2,
+                }
             )
         )
         return 0
@@ -93,13 +91,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "delete-by-source":
         collection = args.collection or settings.default_collection
         result = manager.delete_by_source(args.source, collection=collection)
-        print(json.dumps(asdict(result), ensure_ascii=False, indent=2))
+        print(json_for_stdout(asdict(result)))
         return 0
 
     if args.command == "rebuild-by-source":
         collection = args.collection or settings.default_collection
         result = manager.rebuild_by_source(args.source, collection=collection)
-        print(json.dumps(asdict(result), ensure_ascii=False, indent=2))
+        print(json_for_stdout(asdict(result)))
         return 0
 
     raise ValueError(f"Unsupported command: {args.command}")
@@ -109,7 +107,7 @@ def _run_reconcile(manager, args: Any) -> int:
     if args.repair:
         report = manager.repair()
         payload = _repair_payload(report)
-        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        print(json_for_stdout(payload))
         if not payload["after"]["consistent"] or any(
             result.status != "rebuilt" for result in report.results
         ):
@@ -118,7 +116,7 @@ def _run_reconcile(manager, args: Any) -> int:
 
     report = manager.reconcile()
     payload = _reconcile_payload(report)
-    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    print(json_for_stdout(payload))
     if args.fail_on_drift and not payload["consistent"]:
         return 2
     return 0

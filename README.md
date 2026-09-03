@@ -15,7 +15,7 @@ agent-mini 是一个本地优先的 Python RAG MCP Server 项目。阶段 H（M2
 - DocumentManager：支持按 source 删除向量、BM25、SQLite history 和 manifest，并通过 CLI 提供轻量 reconcile 报告
 - Provider 工厂：统一创建 embedding、vector store、BM25、ingestion/retrieval pipeline
 - Retrieval：Dense + Sparse + RRF Fusion；可选 LLM 或本地 Cross-Encoder Top-M rerank
-- no-answer：支持 `min_score`、`min_sources`、`citation_required`
+- no-answer：支持 Dense `min_score`、可选 CrossEncoder `min_rerank_score`、`min_sources`、`citation_required`
 - Trace：`logs/ingestion_trace.jsonl`、`logs/query_trace.jsonl`
 - Evaluation：golden JSONL + hit/MRR/no-answer/source coverage 指标
 - MCP：最小 JSON-RPC/Stdio Server，暴露 `query_knowledge_hub` tool
@@ -204,7 +204,7 @@ Dashboard 是可选的本地单用户管理台，不包含登录、权限、多�
 - AGENT_MINI_DATA_DIR
 - AGENT_MINI_LOG_DIR
 - AGENT_MINI_EMBEDDING_PROVIDER / AGENT_MINI_VECTOR_STORE_PROVIDER / AGENT_MINI_SPARSE_STORE_PROVIDER
-- EMBED_MODEL_TYPE / EMBED_MODEL_NAME / EMBED_BASE_URL / EMBED_API_KEY / EMBED_BATCH_SIZE
+- EMBED_MODEL_TYPE / EMBED_MODEL_NAME / EMBED_BASE_URL / EMBED_API_KEY / EMBED_BATCH_SIZE / EMBED_TIMEOUT / EMBED_MAX_RETRIES / EMBED_RETRY_BACKOFF_SECONDS
 - QDRANT_URL / QDRANT_API_KEY / QDRANT_COLLECTION / QDRANT_VECTOR_SIZE
 - LLM_BASE_URL / LLM_MODEL_ID / LLM_API_KEY
 - AGENT_MINI_ENABLE_LLM_ANSWER=true：显式开启查询/MCP 的可选 LLM answer synthesis
@@ -220,9 +220,22 @@ Copy-Item config\settings.volcengine.example.yaml config\settings.volcengine.loc
 Copy-Item .env.volcengine.example .env
 ```
 
-YAML 仅填写非机密值：`providers.embedding`、`providers.embedding_dimension`、`providers.vector_store`、`providers.sparse_store`、`providers.vision`；`embedding.base_url/model/batch_size/timeout`；`vision.enabled/base_url/model/timeout/max_images_per_pdf/min_width/min_height/max_image_bytes`；`image_captions.include_in_retrieval/max_chars_per_caption`；可选 `qdrant.url/collection/vector_size/distance/timeout`。将模板中的 endpoint/model 替换为实际火山 endpoint 或 model ID。四类 YAML 路径 `embedding.api_key`、`vision.api_key`、`llm.api_key`、`qdrant.api_key` 即使为空也会被拒绝。
+YAML 仅填写非机密值：`providers.embedding`、`providers.embedding_dimension`、`providers.vector_store`、`providers.sparse_store`、`providers.vision`；`embedding.base_url/model/batch_size/timeout/max_retries/retry_backoff_seconds`；`vision.enabled/base_url/model/timeout/max_images_per_pdf/min_width/min_height/max_image_bytes`；`image_captions.include_in_retrieval/max_chars_per_caption`；可选 `qdrant.url/collection/vector_size/distance/timeout`。将模板中的 endpoint/model 替换为实际火山 endpoint 或 model ID。四类 YAML 路径 `embedding.api_key`、`vision.api_key`、`llm.api_key`、`qdrant.api_key` 即使为空也会被拒绝。
 
-`.env`（根目录，受忽略）只保存 `EMBED_API_KEY` 与 `VISION_API_KEY`。受控环境也可覆盖：`AGENT_MINI_EMBEDDING_PROVIDER`、`EMBED_MODEL_TYPE`、`EMBED_MODEL_NAME`、`EMBED_BASE_URL`、`EMBED_BATCH_SIZE`、`EMBED_TIMEOUT`、`EMBEDDING_DIMENSION`、`AGENT_MINI_ENABLE_VISION`、`AGENT_MINI_VISION_PROVIDER`、`VISION_BASE_URL`、`VISION_MODEL_ID`、`VISION_TIMEOUT`、`VISION_MAX_IMAGES_PER_PDF`、`VISION_MIN_WIDTH`、`VISION_MIN_HEIGHT`、`VISION_MAX_IMAGE_BYTES`、`AGENT_MINI_INCLUDE_IMAGE_CAPTIONS_IN_RETRIEVAL`、`AGENT_MINI_IMAGE_CAPTION_MAX_CHARS`，以及 Qdrant 的 `AGENT_MINI_VECTOR_STORE_PROVIDER`、`QDRANT_URL`、`QDRANT_API_KEY`、`QDRANT_COLLECTION`、`QDRANT_VECTOR_SIZE`、`QDRANT_DISTANCE`、`QDRANT_TIMEOUT`。验证器只加载项目 allowlist 中的键并忽略其余 `.env` 键：凭据只显示 `api_key_configured` 布尔值；还会显示非敏感的 provider、model、安全 URL 的 scheme/host、embedding/Qdrant 维度、timeout、batch size 和视觉 limits。它不会输出 key 值、URL query/嵌入凭据、Authorization header、caption 或 provider 响应正文。
+`.env`（根目录，受忽略）只按需保存 `EMBED_API_KEY`、`VISION_API_KEY`、`LLM_API_KEY`、`QDRANT_API_KEY` 等机密值，非机密模型和 endpoint 优先保留在本地 YAML。受控环境也可覆盖：`AGENT_MINI_EMBEDDING_PROVIDER`、`EMBED_MODEL_TYPE`、`EMBED_MODEL_NAME`、`EMBED_BASE_URL`、`EMBED_BATCH_SIZE`、`EMBED_TIMEOUT`、`EMBED_MAX_RETRIES`、`EMBED_RETRY_BACKOFF_SECONDS`、`EMBEDDING_DIMENSION`、`AGENT_MINI_ENABLE_VISION`、`AGENT_MINI_VISION_PROVIDER`、`VISION_BASE_URL`、`VISION_MODEL_ID`、`VISION_TIMEOUT`、`VISION_MAX_IMAGES_PER_PDF`、`VISION_MIN_WIDTH`、`VISION_MIN_HEIGHT`、`VISION_MAX_IMAGE_BYTES`、`AGENT_MINI_INCLUDE_IMAGE_CAPTIONS_IN_RETRIEVAL`、`AGENT_MINI_IMAGE_CAPTION_MAX_CHARS`，以及 Qdrant 的 `AGENT_MINI_VECTOR_STORE_PROVIDER`、`QDRANT_URL`、`QDRANT_API_KEY`、`QDRANT_COLLECTION`、`QDRANT_VECTOR_SIZE`、`QDRANT_DISTANCE`、`QDRANT_TIMEOUT`。验证器只加载项目 allowlist 中的键并忽略其余 `.env` 键：凭据只显示 `api_key_configured` 布尔值；还会显示非敏感的 provider、model、安全 URL 的 scheme/host、embedding/Qdrant 维度、timeout、batch size、重试参数和视觉 limits。它不会输出 key 值、URL query/嵌入凭据、Authorization header、caption 或 provider 响应正文。
+
+OpenAI-compatible Embedding 默认每批请求失败后最多额外重试 2 次，并以 1 秒、2 秒指数退避。仅 `timeout`、连接异常、HTTP 408/429/5xx 会重试；鉴权/配置类 4xx、非法 URL、无效 JSON、向量数量或维度错误会立即失败。该策略不作用于视觉、LLM 或 Qdrant；按默认 30 秒超时计算，单个持续失败批次的最坏等待约 93 秒。
+
+正式的 ingest、query、MCP 和 Dashboard 入口会在构造 `Settings` 前自动读取当前工作目录的 `.env`，但只导入上述项目 allowlist；其他键不会进入进程环境。四个入口均可用 `--env-file <path>` 显式选择凭据文件，显式路径不存在时会立即报错，且不会回退到根目录 `.env`。例如：
+
+```powershell
+.\.venv\Scripts\python.exe scripts\query.py `
+  --settings config\settings.volcengine.local.yaml `
+  --env-file .env `
+  --query "你的问题"
+```
+
+项目入口和 `scripts/verify.ps1` 会在导入 provider/质量评估依赖前禁用第三方 dotenv 自动发现，避免 Magika/DeepEval 等依赖绕过白名单读取仓库 `.env`。直接编写新的 Python 入口时也应复用 `agent_mini.runtime_config.load_runtime_settings()`，不要直接调用 `Settings.load()`。
 
 `providers.embedding_dimension`（或 `EMBEDDING_DIMENSION`）必须等于 embedding 实际返回维度；使用 Qdrant 时还必须与 `qdrant.vector_size` / `QDRANT_VECTOR_SIZE` 完全一致。更换 embedding 模型、endpoint 或维度后，旧向量不可混用，必须清空并重新摄取/重建对应 collection 的索引，再重新校准检索阈值。
 
@@ -335,6 +348,17 @@ image_captions:
 
 也可设置 `AGENT_MINI_INCLUDE_IMAGE_CAPTIONS_IN_RETRIEVAL=true` 与 `AGENT_MINI_IMAGE_CAPTION_MAX_CHARS=500`。已有不含 `index_text` 或 `image_captions` 的 Chroma、BM25、Qdrant 记录仍可读取。接入真实视觉 provider 时，应在应用边界构造 `PdfLoader(image_caption_extractor=...)`，并自行负责图片提取、模型调用、缓存和合规治理。
 
+真实视觉工程基线必须显式提供样本目录、本机 settings 和 `.env`，不会进入默认验证：
+
+```powershell
+.\.venv\Scripts\python.exe scripts\verify_vision_caption_baseline.py `
+  --source-dir <包含基线 PDF 的目录> `
+  --settings config\settings.volcengine.local.yaml `
+  --env-file .env
+```
+
+该脚本固定检查 4 份 fixture PDF 中的 9 张图片，只输出 case id、请求成功率、确定性概念覆盖、整例通过率、延迟和 provider 报告的 token usage；不输出 caption、密钥或 provider 响应正文，也不写入索引。质量未命中用于建立基线，不令进程失败；图片提取或 provider 调用失败返回非零。2026-09-03 当前火山视觉配置的实测结果为：9/9 请求成功，概念组命中 14/20（`0.7000`），整例通过 5/9（`0.5556`）；平均/P50/P95/最大延迟分别为 `28.34/22.15/53.55/53.55 s`，9 次请求均报告 usage，共 `12,023` prompt、`6,153` completion、`18,176` total tokens。样本是工程 fixture，不能替代真实业务图表准确率；当前配置也没有足够的 endpoint 计价信息，因而不推算人民币成本。
+
 ## 文档入口
 
 - 产品/框架需求：[docs/SPEC.md](docs/SPEC.md)
@@ -354,3 +378,19 @@ image_captions:
 ## 阶段 H external-provider hardening 验证记录
 
 2026-08-29 的聚焦离线回归通过 Ruff check/format 和 154 个测试（13 subtests）。完整 `scripts/verify.ps1` 在项目 Python 3.11.7 下通过：依赖安装因无 lockfile 明确 `SKIP`，Ruff 检查 140 个文件通过，pytest 为 355 passed，非隔离 sdist/wheel build 成功，4 个离线 E2E 通过。该记录不包含任何火山 live 调用；真实服务仍须由用户按上面的显式 wrapper 命令验收。
+
+2026-08-30 已补齐正式入口的安全 runtime loader，并重新验收当前本机配置：阿里云百炼兼容 Embedding 返回 1024 维（约 653 ms），本地 Qdrant 写/查/删通过，火山 LLM 返回有效结果，火山视觉 Caption 返回 60 字符（约 13.94 s），本地 Cross-Encoder 缓存预热约 11.20 s。完整默认验证在主动清空外部禁用标志后仍通过 Ruff、398 个 pytest、sdist/wheel build 和 4 个离线 E2E；测试进程会隔离宿主真实服务变量，live 请求仍只由显式验证脚本发起。
+
+2026-09-02 已按当前阿里云百炼 `qwen3.7-text-embedding`（1024 维）重新建立真实 PDF 基线。7 份 PDF 共 56 chunks、18 个用例：初始 `0.7/0.3` 融合权重关闭重排时 Hit@3/MRR/source coverage 为 `0.5556/0.4815/0.6667`，启用本地 `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1` 后为 `0.7222/0.7222/0.8667`，暴露两个公式问题未命中。2026-09-03 根因诊断确认公式正文已正确解析，但正确 chunk 仅由 Sparse 召回并在偏 Dense 融合时被排除在 Top-M 外；将当前模型配置改为 `0.5/0.5` 后，完整基线达到 Hit@3 `0.8333`、MRR `0.7963`、正例 source coverage `1.0`，15/15 正例全部命中且无 rerank fallback。
+
+Dense confidence 的正例最低 `0.49345` 与负例最高 `0.50195` 重叠，不能继续用单一 Dense 阈值消除医疗负例误答；CrossEncoder 的正例最低分 `-1.0549` 与负例最高分 `-4.2918` 则明显分离。因此当前配置保留 `no_answer.min_score=0.45`，并增加模型专属的 `no_answer.min_rerank_score=-3.0`。该阈值只在实际存在 `rerank_score` 时应用，RRF fallback 不受影响；最终 15/15 正例可回答、3/3 难负例拒答，answerability accuracy 为 `1.0`。两项阈值都依赖当前模型与语料，替换 embedding/reranker 或扩充语料后必须重新校准。
+
+同日已将 7 份 PDF 文本正式摄取到本地 Qdrant 集合 `agent-mini-qwen37-text-1024-v1`：Qdrant、BM25 和 manifest 均为 56 条/7 份文档。该次摄取显式关闭 Vision 与 LLM，因此没有向火山发送 PDF 图片或生成回答。Windows CLI JSON 输出现会在 GBK 无法表示字符时自动使用 Unicode 转义；一次性 `scripts/query.py` 会等待本地 CrossEncoder 预热后再查询，避免进程每次都在 `warming_up` 阶段回退 RRF。当前实机冷启动约 95 秒，常驻 MCP/Dashboard 仍保留后台预热和可用性优先的 RRF 回退策略。
+
+本次收口验证执行 `scripts/verify.ps1 -SkipInstall`，Ruff check/format、403 个 pytest、sdist/wheel build 和 4 个离线 E2E 全部通过。
+
+2026-09-03 P1 质量修复后的完整验证再次通过：Ruff check/format、406 个 pytest、sdist/wheel build 和 4 个离线 E2E。
+
+同日完成 OpenAI-compatible Embedding 瞬时故障加固：默认对 timeout、连接异常、HTTP 408/429/5xx 最多额外重试 2 次并按 1s/2s 退避，永久性 4xx 与响应契约错误立即失败。当前阿里云 `qwen3.7-text-embedding` live smoke 返回 1 个 1024 维向量，约 3.88 秒；完整验证通过 Ruff、413 个 pytest、sdist/wheel build 和 4 个离线 E2E。
+
+同日完成真实视觉 Caption 九图工程基线：9/9 请求成功，概念覆盖率 `0.7000`、整例通过率 `0.5556`，平均/P95 延迟 `28.34/53.55 s`，总 usage 为 `18,176 tokens`。该结果证明批量调用和 usage 采集可用，同时暴露当前图表概念识别和尾延迟仍需优化。收口验证通过 Ruff（149 files）、419 个 pytest、sdist/wheel build 和 4 个离线 E2E。

@@ -11,6 +11,11 @@ providers:
   vector_store: qdrant
   sparse_store: bm25
   reranker: none
+embedding:
+  batch_size: 10
+  timeout: 30
+  max_retries: 2
+  retry_backoff_seconds: 1.0
 retrieval:
   top_k: 3
   candidate_multiplier: 3
@@ -27,6 +32,8 @@ reranker:
 no_answer:
   # 仅适用于当前 DashScope embedding、chunking 与真实 PDF 基线语料。
   min_score: 0.53
+  # 仅在已校准的 CrossEncoder 产生 rerank_score 时启用；RRF fallback 不应用该阈值。
+  # min_rerank_score: -3.0
   min_sources: 1
   citation_required: true
 qdrant:

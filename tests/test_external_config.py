@@ -10,17 +10,28 @@ from agent_mini.external_config import load_external_env_file, validate_external
 def test_external_env_loader_ignores_unknown_keys(tmp_path, monkeypatch):
     env_file = tmp_path / ".env"
     env_file.write_text(
-        "EMBED_API_KEY=embed-secret\nUNRELATED_SECRET=must-not-load\n",
+        "EMBED_API_KEY=embed-secret\n"
+        "EMBED_MAX_RETRIES=4\n"
+        "EMBED_RETRY_BACKOFF_SECONDS=0.25\n"
+        "UNRELATED_SECRET=must-not-load\n",
         encoding="utf-8",
     )
     monkeypatch.delenv("EMBED_API_KEY", raising=False)
+    monkeypatch.delenv("EMBED_MAX_RETRIES", raising=False)
+    monkeypatch.delenv("EMBED_RETRY_BACKOFF_SECONDS", raising=False)
     monkeypatch.delenv("UNRELATED_SECRET", raising=False)
 
     report = load_external_env_file(env_file)
 
-    assert report.loaded_keys == ("EMBED_API_KEY",)
+    assert report.loaded_keys == (
+        "EMBED_API_KEY",
+        "EMBED_MAX_RETRIES",
+        "EMBED_RETRY_BACKOFF_SECONDS",
+    )
     assert report.ignored_keys == ("UNRELATED_SECRET",)
     assert os.environ["EMBED_API_KEY"] == "embed-secret"
+    assert os.environ["EMBED_MAX_RETRIES"] == "4"
+    assert os.environ["EMBED_RETRY_BACKOFF_SECONDS"] == "0.25"
     assert "UNRELATED_SECRET" not in os.environ
 
 

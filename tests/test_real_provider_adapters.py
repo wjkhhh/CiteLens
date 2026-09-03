@@ -4,6 +4,7 @@ from __future__ import annotations
 import pytest
 
 from agent_mini.libs.embedding.openai_compatible import OpenAICompatibleEmbedding
+from agent_mini.libs.http import JsonHttpError
 from agent_mini.libs.llm.openai_compatible import OpenAICompatibleLLM
 
 
@@ -16,7 +17,10 @@ class FakeJsonHttpClient:
         self.requests.append(
             {"method": method, "url": url, "headers": headers or {}, "payload": payload}
         )
-        return self.responses.pop(0)
+        response = self.responses.pop(0)
+        if isinstance(response, Exception):
+            raise response
+        return response
 
 
 def test_openai_compatible_embedding_posts_embeddings_and_returns_vectors():
@@ -93,6 +97,90 @@ def test_openai_compatible_embedding_batches_requests_and_preserves_order():
         ["alpha", "beta"],
         ["gamma"],
     ]
+
+
+def test_openai_compatible_embedding_retries_transient_failure_with_exponential_backoff():
+    http = FakeJsonHttpClient(
+        [
+            JsonHttpError(reason="timeout", host="embedding.example"),
+            JsonHttpError(reason="http_error", host="embedding.example", status_code=503),
+            {"data": [{"embedding": [0.1, 0.2]}]},
+        ]
+    )
+    delays: list[float] = []
+    embedding = OpenAICompatibleEmbedding(
+        api_key="secret",
+        base_url="https://embedding.example/v1",
+        model="embedding-model",
+        dimension=2,
+        max_retries=2,
+        retry_backoff_seconds=1.0,
+        sleeper=delays.append,
+        http=http,
+    )
+
+    vectors = embedding.embed_texts(["alpha"])
+
+    assert vectors == [[0.1, 0.2]]
+    assert len(http.requests) == 3
+    assert delays == [1.0, 2.0]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        JsonHttpError(reason="http_error", host="embedding.example", status_code=401),
+        JsonHttpError(reason="invalid_json", host="embedding.example"),
+    ],
+)
+def test_openai_compatible_embedding_does_not_retry_permanent_failure(error):
+    http = FakeJsonHttpClient([error])
+    delays: list[float] = []
+    embedding = OpenAICompatibleEmbedding(
+        api_key="secret",
+        base_url="https://embedding.example/v1",
+        model="embedding-model",
+        max_retries=2,
+        retry_backoff_seconds=1.0,
+        sleeper=delays.append,
+        http=http,
+    )
+
+    with pytest.raises(JsonHttpError) as caught:
+        embedding.embed_texts(["alpha"])
+
+    assert caught.value is error
+    assert len(http.requests) == 1
+    assert delays == []
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        JsonHttpError(reason="url_error", host="embedding.example"),
+        JsonHttpError(reason="http_error", host="embedding.example", status_code=408),
+        JsonHttpError(reason="http_error", host="embedding.example", status_code=429),
+    ],
+)
+def test_openai_compatible_embedding_retries_other_transient_failures(error):
+    http = FakeJsonHttpClient([error, {"data": [{"embedding": [0.1, 0.2]}]}])
+    delays: list[float] = []
+    embedding = OpenAICompatibleEmbedding(
+        api_key="secret",
+        base_url="https://embedding.example/v1",
+        model="embedding-model",
+        dimension=2,
+        max_retries=1,
+        retry_backoff_seconds=0.5,
+        sleeper=delays.append,
+        http=http,
+    )
+
+    vectors = embedding.embed_texts(["alpha"])
+
+    assert vectors == [[0.1, 0.2]]
+    assert len(http.requests) == 2
+    assert delays == [0.5]
 
 
 @pytest.mark.parametrize(

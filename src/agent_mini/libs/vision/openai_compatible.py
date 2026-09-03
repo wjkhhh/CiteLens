@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import base64
+from dataclasses import dataclass
 from typing import Any
 
 from agent_mini.external_config import validate_external_url
@@ -15,6 +16,16 @@ _CAPTION_PROMPT = (
     "请用简洁、客观的中文描述图片内容，并保留图表标题、坐标、图例和"
     "清晰可见的关键文字。只返回说明正文。"
 )
+
+
+@dataclass(frozen=True)
+class VisionCaptionResult:
+    """Caption text plus optional provider-reported token usage."""
+
+    caption: str
+    prompt_tokens: int | None
+    completion_tokens: int | None
+    total_tokens: int | None
 
 
 class OpenAICompatibleVisionCaptioner(BaseVisionCaptioner):
@@ -50,6 +61,10 @@ class OpenAICompatibleVisionCaptioner(BaseVisionCaptioner):
 
     def caption_image(self, content: bytes, mime_type: str) -> str:
         """Request a caption for a supported, non-empty in-memory image."""
+        return self.caption_image_with_usage(content, mime_type).caption
+
+    def caption_image_with_usage(self, content: bytes, mime_type: str) -> VisionCaptionResult:
+        """Request one caption and retain safe token counters when supplied."""
         if not isinstance(content, bytes) or not content:
             raise ValueError("Image content must be non-empty bytes.")
         if mime_type not in _SUPPORTED_MIME_TYPES:
@@ -75,7 +90,13 @@ class OpenAICompatibleVisionCaptioner(BaseVisionCaptioner):
             },
             timeout=self.timeout,
         )
-        return self._caption_from_response(response)
+        usage = response.get("usage") if isinstance(response, dict) else None
+        return VisionCaptionResult(
+            caption=self._caption_from_response(response),
+            prompt_tokens=_usage_value(usage, "prompt_tokens"),
+            completion_tokens=_usage_value(usage, "completion_tokens"),
+            total_tokens=_usage_value(usage, "total_tokens"),
+        )
 
     def _caption_from_response(self, response: object) -> str:
         if not isinstance(response, dict):
@@ -96,3 +117,10 @@ class OpenAICompatibleVisionCaptioner(BaseVisionCaptioner):
         if not caption:
             raise ValueError("Caption response must include non-empty text content.")
         return caption[: self.max_caption_chars]
+
+
+def _usage_value(usage: object, name: str) -> int | None:
+    if not isinstance(usage, dict):
+        return None
+    value = usage.get(name)
+    return value if isinstance(value, int) and value >= 0 else None

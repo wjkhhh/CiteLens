@@ -133,6 +133,8 @@ def create_embedding(settings: Settings) -> BaseEmbedding:
         dimension=settings.embedding_dimension,
         batch_size=settings.embedding_batch_size,
         timeout=settings.embedding_timeout,
+        max_retries=settings.embedding_max_retries,
+        retry_backoff_seconds=settings.embedding_retry_backoff_seconds,
     )
 
 
@@ -275,6 +277,7 @@ def create_retrieval_pipeline(settings: Settings) -> RetrievalPipeline:
         vector_store=create_vector_store(settings),
         bm25=create_bm25(settings),
         min_score=settings.no_answer_min_score,
+        min_rerank_score=settings.no_answer_min_rerank_score,
         min_sources=settings.no_answer_min_sources,
         citation_required=settings.citation_required,
         candidate_multiplier=settings.retrieval_candidate_multiplier,

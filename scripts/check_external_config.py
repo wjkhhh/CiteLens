@@ -2,12 +2,12 @@
 from __future__ import annotations
 
 import argparse
-import json
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from agent_mini.config import Settings
 from agent_mini.external_config import load_external_env_file
+from agent_mini.runtime_config import json_for_stdout
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -28,6 +28,8 @@ def build_safe_diagnostic(settings: Settings) -> dict[str, object]:
             "dimension": settings.embedding_dimension,
             "timeout": settings.embedding_timeout,
             "batch_size": settings.embedding_batch_size,
+            "max_retries": settings.embedding_max_retries,
+            "retry_backoff_seconds": settings.embedding_retry_backoff_seconds,
             "api_key_configured": bool(settings.embedding_api_key),
         },
         "vector_store": {
@@ -70,7 +72,7 @@ def main(argv: list[str] | None = None) -> int:
     except Exception:
         print("FAIL: Configuration reason=invalid_configuration")
         return 1
-    print(json.dumps(diagnostic, ensure_ascii=False, indent=2))
+    print(json_for_stdout(diagnostic))
     return 0
 
 

@@ -64,7 +64,7 @@
 - [x] 实现 DenseRetriever。
 - [x] 实现 SparseRetriever。
 - [x] 实现 RRF Fusion。
-- [x] 实现 no-answer 阈值配置：`min_score`、`min_sources`、`citation_required`。
+- [x] 实现 no-answer 阈值配置：Dense `min_score`、可选 CrossEncoder `min_rerank_score`、`min_sources`、`citation_required`。
 - [x] 提供 `scripts/query.py`，输出检索结果、citations 和 no-answer 状态。
 - [x] 写入 Query Trace JSONL。
 - [x] 添加最小 golden test set 与轻量评估指标。
@@ -172,7 +172,7 @@ MVP 验证阶段：
 
 - 是否以及何时进入阶段 I，必须由明确的多格式、Agentic RAG 或生产部署需求触发。
 - 默认 embedding 继续使用离线 HashEmbedding；是否增加本地 Ollama fallback 留待真实使用需求确认。
-- 真实视觉 provider、参考答案指标、进程隔离模型预热和生产 Dashboard 鉴权/部署继续留在 backlog。
+- 真实业务视觉 golden set、参考答案指标、进程隔离模型预热和生产 Dashboard 鉴权/部署继续留在 backlog。
 - 当前本地 JSON 版 `ChromaStore` 是否替换为真实 Chroma，需先有明确的兼容性或性能收益证据。
 
 ## 7. 阶段 G 收尾记录
@@ -184,7 +184,33 @@ rebuild-by-source 不承担首次摄取；source_missing 返回后不改变存�
 - [x] 完成火山 OpenAI-compatible Embedding/Vision 的安全配置：默认 HashEmbedding/vision disabled，受忽略模板、环境 allowlist、YAML 四类 secret 拒绝、HTTPS/loopback HTTP、错误脱敏，以及 embedding/Qdrant 维度契约和模型变更后的索引重建要求。
 - [x] 完成内存 PDF 图片 Caption：20 图片/PDF、64×64 px、4 MiB、60 s 默认限制，SHA256 去重与文本摄取降级；caption 经 index_text/citation/MCP/Dashboard/Trace 流转。
 - [x] 完成安全诊断和显式 live wrapper；2026-08-29 聚焦离线回归为 154 passed、13 subtests passed。live Volcengine 未调用，完整离线验证见第 9 节验证记录。
-- 延期：OCR、Secret Manager、caption 质量基线、批量并发/缓存、出站网络策略以及部署/多租户；这些不触发阶段 I。
+- [x] 修复正式运行入口不会自动加载安全 `.env` 的缺口：新增统一 runtime loader，支持默认 `.env`/显式 `--env-file`，接入 ingest/query/MCP/Dashboard，并在 provider 导入和 `scripts/verify.ps1` 前禁用第三方 dotenv 自动发现。
+- [x] 完成显式九图 Caption 工程基线：逐图安全采集成功状态、确定性概念覆盖、延迟和 provider token usage，输出不保留 caption 或原始异常，且不加入默认离线验证。
+- 延期：OCR、Secret Manager、真实业务 golden set、视觉重试/批量并发/缓存、出站网络策略以及部署/多租户；这些不触发阶段 I。
 ## 9. 2026-08-29 最终验证记录
 
 `scripts/verify.ps1` 使用共享项目 Python 3.11.7 完成：依赖安装无 lockfile 因而 `SKIP`，Ruff、355 个 pytest、非隔离 sdist/wheel build 与 4 个离线 E2E 均通过。验证没有发送火山 live 请求；外部服务仅保留显式 opt-in 边界。
+
+## 10. 2026-08-30 runtime 配置加固与实机复验
+
+- [x] 新增统一安全 runtime loader，默认加载当前目录 `.env`，显式 `--env-file` 优先且缺失时报错；未知键不进入环境。
+- [x] 接入 ingest/query/MCP/Dashboard，provider 导入前禁用第三方 dotenv 自动发现；默认验证隔离宿主真实服务变量，live 仍保持显式 opt-in。
+- [x] 15 个聚焦入口/安全测试通过；完整 `scripts/verify.ps1 -SkipInstall` 通过 Ruff、398 个 pytest、sdist/wheel build和 4 个 E2E。
+- [x] 当前配置实机复验通过：阿里云百炼 Embedding 返回 1024 维、本地 Qdrant 写查删成功、火山 LLM 返回有效结果、火山视觉 Caption 返回 60 字符、本地 Cross-Encoder 状态 ready。
+
+## 11. 2026-09-02 qwen3.7 正式索引与质量基线
+
+- [x] 使用当前阿里云百炼 `qwen3.7-text-embedding`（1024 维）重跑 7 PDF、56 chunks、18 用例隔离基线；CrossEncoder 的 Hit@3/MRR/source coverage 为 `0.7222/0.7222/0.8667`，无 fallback。
+- [x] 将 qwen3.7 Dense `min_score` 保持为 `0.45`，新增 MMARCO `min_rerank_score=-3.0`；最终 15/15 正例保留、3/3 难负例拒答，answerability accuracy 为 `1.0`。
+- [x] 在确认正式集合为空后，将 7 份 PDF 文本持久化到 `agent-mini-qwen37-text-1024-v1`；Qdrant points、BM25 documents、manifest chunk ids 均为 56，manifest 共 7 份。
+- [x] 摄取与验收期间显式关闭 Vision/LLM；真实查询确认 CrossEncoder `ready`、无 fallback，目标来源排第 1。
+- [x] 修复 Windows GBK stdout 导致业务提交后 JSON 输出失败；一次性 `query.py` 在查询前等待 lazy reranker，避免每次进程都回退 RRF。
+- [x] 收口验证通过：Ruff check/format、403 个 pytest、sdist/wheel build、4 个离线 E2E。
+- [x] P1 质量修复后再次通过 Ruff check/format、406 个 pytest、sdist/wheel build 和 4 个离线 E2E。
+- [x] 完成失败用例根因修复：正确公式 chunk 仅由 Sparse 召回且被偏 Dense 融合排除；改为 `0.5/0.5` 后 15/15 正例命中，Hit@3/MRR/source coverage 为 `0.8333/0.7963/1.0`。
+- [x] 完成 Embedding 瞬时故障有界重试：默认额外尝试 2 次、1s/2s 退避，仅覆盖 timeout、连接异常、HTTP 408/429/5xx；鉴权、配置和响应契约错误立即失败，Vision/LLM/Qdrant 行为不变。
+- [x] Embedding 加固验收：当前阿里云 qwen3.7 live smoke 返回 1024 维向量（约 3.88 s）；`scripts/verify.ps1 -SkipInstall` 通过 Ruff、413 个 pytest、sdist/wheel build 和 4 个离线 E2E。
+- [x] 真实视觉九图工程基线：9/9 请求成功，概念覆盖率 `0.7000`、整例通过率 `0.5556`；平均/P95 延迟 `28.34/53.55 s`，总 usage `18,176 tokens`。结果用于暴露优化方向，不作为真实业务质量验收。
+- [x] 视觉基线收口验证：Ruff check/format（149 files）、419 个 pytest、sdist/wheel build 和 4 个离线 E2E 全部通过。
+- [ ] 后续质量边界：扩充负例和真实业务语料后重新校准 Dense/rerank 双阈值，再决定是否需要独立语义拒答模型。
+- [ ] 剩余性能优化：一次性 CLI 的 CrossEncoder 冷启动约 95 秒；只有出现严格启动 SLA 时才实施进程隔离预热或常驻模型服务。

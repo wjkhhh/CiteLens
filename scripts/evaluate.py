@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 
 from agent_mini.config import Settings
 from agent_mini.evaluation import evaluate_golden, load_golden_cases
@@ -11,6 +10,7 @@ from agent_mini.providers import (
     create_quality_evaluator,
     create_retrieval_pipeline,
 )
+from agent_mini.runtime_config import json_for_stdout
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -51,7 +51,7 @@ def main(argv: list[str] | None = None) -> int:
             "status": "skip",
             "reason": quality_skip_reason,
         }
-    print(json.dumps(summary, ensure_ascii=False, indent=2))
+    print(json_for_stdout(summary))
     return 0
 
 

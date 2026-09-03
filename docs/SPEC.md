@@ -306,7 +306,7 @@ M2 用于增强可视化、评估和检索质量：
 - 当前 `ChromaStore` 为 JSON 持久化实现，真实 Chroma provider 仍待后续设计；跨存储失败的进程内补偿已完成，持久化 WAL 与 forced-process-exit recovery 已完成并有回归覆盖。
 - 项目不进行商业发布，PyMuPDF 的商业许可证不是当前风险；仅当未来转为商业分发时复核适用许可。
 - Rerank 模型的默认选择、成本、延迟和本地可用性需要确认。
-- Image Caption 数据链路已完成且默认关闭检索增强；真实视觉模型选择、图片抽取和质量基线仍待后续确认。
+- Image Caption 数据链路、真实 PDF 内存图片抽取和九图工程基线已完成，默认仍关闭检索增强；fixture 基线不能替代真实业务图表质量验收。
 - MCP 协议版本应跟踪当前稳定版本，并在实现时确认 SDK API。
 - Dashboard 已作为本地单用户 M2 能力交付；认证、远程部署、多租户和并发治理仍属于阶段 I/生产化议题。
 - 评估指标阈值需要基于实际 golden test set 再确定。
@@ -320,8 +320,10 @@ M2 用于增强可视化、评估和检索质量：
 
 ## 15. 阶段 H / M2 External-provider hardening
 
-默认运行使用本地 `HashEmbedding`，`providers.vision=none`、`vision.enabled=false`，因此 ingest/query/MCP/Dashboard 和 `scripts/verify.ps1` 均不联网。火山方舟的 Embedding 与 Vision 都通过 `volcengine`、`openai_compatible`、`openai-compatible` 的 OpenAI-compatible alias 接入。模板配置须从 `config/settings.volcengine.example.yaml` 和 `.env.volcengine.example` 复制到受忽略的本地 `config/*.local.yaml` / `.env` 文件：YAML 可配置 `providers.embedding/embedding_dimension/vector_store/sparse_store/vision`、`embedding.base_url/model/batch_size/timeout`、`vision.enabled/base_url/model/timeout/max_images_per_pdf/min_width/min_height/max_image_bytes`、`image_captions.include_in_retrieval/max_chars_per_caption` 和可选 `qdrant.url/collection/vector_size/distance/timeout`；环境覆盖可使用 `AGENT_MINI_EMBEDDING_PROVIDER`、`EMBED_MODEL_TYPE/NAME/BASE_URL/API_KEY/BATCH_SIZE/TIMEOUT`、`EMBEDDING_DIMENSION`、`AGENT_MINI_VECTOR_STORE_PROVIDER`、`QDRANT_URL/API_KEY/COLLECTION/VECTOR_SIZE/DISTANCE/TIMEOUT`、`AGENT_MINI_ENABLE_VISION`、`AGENT_MINI_VISION_PROVIDER`、`VISION_BASE_URL/MODEL_ID/API_KEY/TIMEOUT/MAX_IMAGES_PER_PDF/MIN_WIDTH/MIN_HEIGHT/MAX_IMAGE_BYTES` 与 caption 开关/长度环境变量。
+默认运行使用本地 `HashEmbedding`，`providers.vision=none`、`vision.enabled=false`，因此 ingest/query/MCP/Dashboard 和 `scripts/verify.ps1` 均不联网。火山方舟的 Embedding 与 Vision 都通过 `volcengine`、`openai_compatible`、`openai-compatible` 的 OpenAI-compatible alias 接入。模板配置须从 `config/settings.volcengine.example.yaml` 和 `.env.volcengine.example` 复制到受忽略的本地 `config/*.local.yaml` / `.env` 文件：YAML 可配置 `providers.embedding/embedding_dimension/vector_store/sparse_store/vision`、`embedding.base_url/model/batch_size/timeout/max_retries/retry_backoff_seconds`、`vision.enabled/base_url/model/timeout/max_images_per_pdf/min_width/min_height/max_image_bytes`、`image_captions.include_in_retrieval/max_chars_per_caption` 和可选 `qdrant.url/collection/vector_size/distance/timeout`；环境覆盖可使用 `AGENT_MINI_EMBEDDING_PROVIDER`、`EMBED_MODEL_TYPE/NAME/BASE_URL/API_KEY/BATCH_SIZE/TIMEOUT/MAX_RETRIES/RETRY_BACKOFF_SECONDS`、`EMBEDDING_DIMENSION`、`AGENT_MINI_VECTOR_STORE_PROVIDER`、`QDRANT_URL/API_KEY/COLLECTION/VECTOR_SIZE/DISTANCE/TIMEOUT`、`AGENT_MINI_ENABLE_VISION`、`AGENT_MINI_VISION_PROVIDER`、`VISION_BASE_URL/MODEL_ID/API_KEY/TIMEOUT/MAX_IMAGES_PER_PDF/MIN_WIDTH/MIN_HEIGHT/MAX_IMAGE_BYTES` 与 caption 开关/长度环境变量。
 
 YAML 中禁止 `embedding.api_key`、`vision.api_key`、`llm.api_key`、`qdrant.api_key` 四类键；外部 `.env` 只加载 allowlist，远程 URL 必须为 HTTPS（loopback HTTP 例外），且不得包含凭据或 fragment。安全诊断和错误输出必须脱敏密钥、URL query、响应体及 provider 原始异常。embedding 实际维度、`providers.embedding_dimension` 与 Qdrant `vector_size` 必须完全匹配；更换模型、endpoint 或维度后必须重新摄取/重建 collection 索引并重新校准阈值。
 
-视觉只在内存中提取图片，默认每 PDF 20 个图片引用、最小 64×64 px、单图最大 4 MiB、请求超时 60 秒；SHA256 去重请求但保留页引用。失败只记录安全原因并保留文本摄取。caption 可进入独立 `index_text`，并经 citation、MCP、Dashboard 和 Trace 返回。live 验收必须先运行安全诊断，再由用户显式运行 `scripts/verify_volcengine_services.ps1 -Settings <local.yaml> -EnvFile <local.env>`；缺凭据/关闭服务是 `SKIP`，显式不完整或调用失败是 `FAIL`。离线 fake-provider 测试不构成 live 成功。OCR、Secret Manager、caption 质量基线、批量并发/缓存、出站网络策略及部署/多租户仍延期，且不因此启动阶段 I。
+OpenAI-compatible Embedding 每批请求默认 `max_retries=2`、`retry_backoff_seconds=1.0`，仅对 timeout、连接异常、HTTP 408/429/5xx 执行有界指数退避；永久性 4xx、URL/响应/数量/维度校验错误不得重试。Embedding 重试不得改变 Vision、LLM、Qdrant 的请求语义，最终失败继续交由既有摄取事务执行回滚。
+
+视觉只在内存中提取图片，默认每 PDF 20 个图片引用、最小 64×64 px、单图最大 4 MiB、请求超时 60 秒；SHA256 去重请求但保留页引用。失败只记录安全原因并保留文本摄取。caption 可进入独立 `index_text`，并经 citation、MCP、Dashboard 和 Trace 返回。live 验收必须先运行安全诊断，再由用户显式运行 `scripts/verify_volcengine_services.ps1 -Settings <local.yaml> -EnvFile <local.env>`；缺凭据/关闭服务是 `SKIP`，显式不完整或调用失败是 `FAIL`。离线 fake-provider 测试不构成 live 成功。九图工程基线由 `scripts/verify_vision_caption_baseline.py` 显式运行，输出请求成功率、确定性概念覆盖、整例通过率、延迟和标准 token usage，不输出 caption 或 provider 正文，也不进入默认验证。OCR、真实业务图表 golden set、视觉重试/批量并发/缓存、Secret Manager、出站网络策略及部署/多租户仍延期，且不因此启动阶段 I。

@@ -17,7 +17,7 @@ from agent_mini.ingestion.manifest import JsonIndexManifestStore
 from agent_mini.ingestion.pipeline import IngestionPipeline
 from agent_mini.ingestion.temp_cleanup import temporary_directory_with_retry
 from agent_mini.ingestion.trace import JsonlTraceLogger
-from agent_mini.libs.reranker import NoneReranker
+from agent_mini.libs.reranker import BaseReranker, NoneReranker
 from agent_mini.libs.splitter.recursive import RecursiveSplitter
 from agent_mini.providers import (
     create_bm25,
@@ -26,6 +26,7 @@ from agent_mini.providers import (
     create_vector_store,
 )
 from agent_mini.retrieval.pipeline import RetrievalPipeline
+from agent_mini.runtime_config import json_for_stdout
 
 _REAL_EMBEDDING_PROVIDERS = {"dashscope", "openai_compatible", "openai-compatible"}
 
@@ -204,7 +205,7 @@ def verify_fixture_pdf_baseline(
             trace_logger=JsonlTraceLogger(local_settings.log_dir / "ingestion_trace.jsonl"),
         )
         query_trace_path = local_settings.log_dir / "query_trace.jsonl"
-        reranker = create_reranker(local_settings)
+        reranker = _prepare_reranker_for_baseline(create_reranker(local_settings))
         retrieval = RetrievalPipeline(
             embedding=create_embedding(local_settings),
             vector_store=vector_store,
@@ -294,23 +295,34 @@ def _fixture_diagnostics(
                 "no_answer_correct": answerability_metric.get("no_answer_correct"),
                 "top_source": Path(str(top_source)).name if top_source else None,
                 "top_score": recall_metric.get("top_score"),
+                "confidence_score": trace_rankings["confidence_score"],
                 "fusion_rankings": trace_rankings["rankings"],
                 "candidate_rankings": trace_rankings["candidate_rankings"],
                 "rerank_rankings": trace_rankings["rerank_rankings"],
                 "rerank_fallback": trace_rankings["rerank_fallback"],
+                "rerank_reason": trace_rankings["rerank_reason"],
             }
         )
     return diagnostics
 
 
-def _rankings_from_trace(
-    trace_path: Path, cases: list[GoldenCase]
-) -> list[dict[str, list[dict[str, Any]]]]:
+def _prepare_reranker_for_baseline(reranker: BaseReranker) -> BaseReranker:
+    """Wait for warmable local rerankers so the baseline measures reranking quality."""
+    warm_up = getattr(reranker, "warm_up", None)
+    if not callable(warm_up):
+        return reranker
+    state = warm_up(wait=True, retry_failed=True)
+    if state != "ready":
+        raise RuntimeError(f"Fixture baseline reranker warm-up ended in state {state!r}.")
+    return reranker
+
+
+def _rankings_from_trace(trace_path: Path, cases: list[GoldenCase]) -> list[dict[str, Any]]:
     traces = [json.loads(line) for line in trace_path.read_text(encoding="utf-8").splitlines()]
     if len(traces) != len(cases):
         raise RuntimeError("Fixture baseline query traces do not match the input cases.")
 
-    rankings: list[dict[str, list[dict[str, Any]]]] = []
+    rankings: list[dict[str, Any]] = []
     for trace in traces:
         fusion_stage = next(
             (stage for stage in trace.get("stages", []) if stage.get("stage") == "fusion"), None
@@ -328,11 +340,29 @@ def _rankings_from_trace(
         rerank_details = rerank_stage.get("details", {})
         rerank_rankings = rerank_details.get("rankings")
         rerank_fallback = rerank_details.get("fallback")
+        rerank_reason = rerank_details.get("reason")
+        if rerank_fallback is True and rerank_rankings is None:
+            rerank_rankings = []
+        no_answer_stage = next(
+            (stage for stage in trace.get("stages", []) if stage.get("stage") == "no_answer"),
+            None,
+        )
+        if no_answer_stage is None:
+            raise RuntimeError("Fixture baseline query trace is missing the no_answer stage.")
+        confidence_score = no_answer_stage.get("details", {}).get("confidence_score")
         if (
             not isinstance(stage_rankings, list)
             or not isinstance(candidate_rankings, list)
             or not isinstance(rerank_rankings, list)
             or not isinstance(rerank_fallback, bool)
+            or (rerank_reason is not None and not isinstance(rerank_reason, str))
+            or (
+                confidence_score is not None
+                and (
+                    not isinstance(confidence_score, int | float)
+                    or isinstance(confidence_score, bool)
+                )
+            )
         ):
             raise RuntimeError("Fixture baseline query trace is missing rankings.")
         rankings.append(
@@ -341,6 +371,10 @@ def _rankings_from_trace(
                 "candidate_rankings": candidate_rankings,
                 "rerank_rankings": rerank_rankings,
                 "rerank_fallback": rerank_fallback,
+                "rerank_reason": rerank_reason,
+                "confidence_score": (
+                    float(confidence_score) if confidence_score is not None else None
+                ),
             }
         )
     return rankings
@@ -383,13 +417,13 @@ def main(argv: list[str] | None = None) -> int:
         f"cases={result.metrics['case_count']} cleanup_deleted={result.cleanup_deleted}"
     )
     print(
-        json.dumps(
+        json_for_stdout(
             {
                 "recall": result.metrics["averages"],
                 "answerability": result.answerability_metrics["averages"],
                 "cases": result.diagnostics,
             },
-            ensure_ascii=False,
+            indent=None,
             sort_keys=True,
         )
     )

@@ -87,6 +87,8 @@ def test_provider_factories_create_real_service_adapters(tmp_path):
         embedding_base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
         embedding_api_key="embed-key",
         embedding_dimension=1024,
+        embedding_max_retries=4,
+        embedding_retry_backoff_seconds=0.25,
         vector_store_provider="qdrant",
         qdrant_url="http://localhost:6333",
         qdrant_api_key="",
@@ -104,6 +106,8 @@ def test_provider_factories_create_real_service_adapters(tmp_path):
 
     assert isinstance(embedding, OpenAICompatibleEmbedding)
     assert embedding.model == "text-embedding-v3"
+    assert embedding.max_retries == 4
+    assert embedding.retry_backoff_seconds == 0.25
     assert isinstance(vector_store, QdrantVectorStore)
     assert vector_store.collection == "external_vectors"
     assert isinstance(llm, OpenAICompatibleLLM)
@@ -124,6 +128,15 @@ def test_retrieval_pipeline_does_not_create_llm_when_answer_synthesis_is_disable
 
     assert pipeline.llm is None
     assert pipeline.enable_answer_synthesis is False
+
+
+def test_retrieval_pipeline_receives_optional_rerank_no_answer_threshold(tmp_path):
+    """Factory 忘记传递模型专属阈值时，真实配置不会产生拒答效果。"""
+    settings = Settings(data_dir=tmp_path, no_answer_min_rerank_score=-3.0)
+
+    pipeline = create_retrieval_pipeline(settings)
+
+    assert pipeline.min_rerank_score == -3.0
 
 
 def test_retrieval_pipeline_creates_llm_when_answer_synthesis_is_enabled(tmp_path):
