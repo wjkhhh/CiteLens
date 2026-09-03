@@ -456,3 +456,7 @@ Dense confidence 的正例最低 `0.49345` 与负例最高 `0.50195` 重叠，�
 同日完成 OpenAI-compatible Embedding 瞬时故障加固：默认对 timeout、连接异常、HTTP 408/429/5xx 最多额外重试 2 次并按 1s/2s 退避，永久性 4xx 与响应契约错误立即失败。当前阿里云 `qwen3.7-text-embedding` live smoke 返回 1 个 1024 维向量，约 3.88 秒；完整验证通过 Ruff、413 个 pytest、sdist/wheel build 和 4 个离线 E2E。
 
 同日完成真实视觉 Caption 九图工程基线：9/9 请求成功，概念覆盖率 `0.7000`、整例通过率 `0.5556`，平均/P95 延迟 `28.34/53.55 s`，总 usage 为 `18,176 tokens`。该结果证明批量调用和 usage 采集可用，同时暴露当前图表概念识别和尾延迟仍需优化。收口验证通过 Ruff（149 files）、419 个 pytest、sdist/wheel build 和 4 个离线 E2E。
+
+同日完成公开 PDF 真实检索基线：MMLLongBench-Doc 的 2 份 PDF 共 76 chunks、13 个用例，Hit@3/MRR/source coverage 为 `0.9231/0.9231/0.9231`，no-answer accuracy 为 `0.7692`；FinanceBench 的 2 份 PDF 共 1,816 chunks、5 个用例，对应指标为 `0.8000/0.8000/0.8000/0.8000`。合并 18 个用例为 Hit@3/MRR/source coverage `0.8889/0.8889/0.8889`、no-answer accuracy `0.7778`。18/18 条 trace 均为 CrossEncoder `ready`，没有 fallback、超时或错误；正式集合仍保持 56 points，公开数据分别写入独立 Qdrant collection。这里的 hit/MRR 只按来源文件匹配，不能替代答案证据或最终回答正确率。
+
+公开样本暴露了阈值外推边界：两个正例被 `min_rerank_score=-3.0` 拒绝（MML `-3.0318`、Finance `-5.8116`），同时 MML 的两个难负例因与正文高度相似而被放行（`1.6995/1.1555`）。因此不直接下调生产阈值；后续应增加 chunk/page 级证据标注与更多语义负例，再评估分数据域阈值或独立 answerability verifier。本轮实现与记录后的完整离线验证通过 Ruff check/format、447 个 pytest、sdist/wheel build 和 4 个离线 E2E。

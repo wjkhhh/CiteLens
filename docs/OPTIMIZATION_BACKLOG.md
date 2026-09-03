@@ -8,7 +8,8 @@
 - 初始校准：真实 DashScope + Qdrant 配置使用 `no_answer.min_score=0.53`。7 份 PDF、7 个正例和 3 个难负例的 answerability 验证得到 no-answer accuracy `1.0`，正例未再因 RRF 尺度错配触发 `low_score`。
 - 当前校准：阿里云百炼 `qwen3.7-text-embedding` 使用 Dense `min_score=0.45`；因正例最低 `0.49345` 与负例最高 `0.50195` 重叠，增加仅在真实重排分数存在时生效的 MMARCO `min_rerank_score=-3.0`。最终 answerability accuracy `1.0`：15/15 正例保留，3/3 难负例拒答。
 - 验证设计：真实 PDF 基线的 recall 模式固定 `0.0`，answerability 模式使用真实配置，二者分别输出，避免召回指标与拒答指标互相污染。
-- 剩余风险：Dense 与 rerank 阈值仅对对应 embedding、reranker、chunking 和语料有效；当前难负例仅覆盖三个主题。扩充语料或更换模型后必须重跑校准；尚未实现独立语义拒答模型。
+- 公开样本复核：MMLLongBench-Doc 与 FinanceBench 共 18 例的 no-answer accuracy 为 `0.7778`。两个正例 rerank 分数为 `-3.0318/-5.8116` 并被拒绝，两个 MML 难负例为 `1.6995/1.1555` 并被放行，证明 fixture 上的 `-3.0` 不能直接外推到新数据域。
+- 剩余风险：Dense 与 rerank 阈值仅对对应 embedding、reranker、chunking 和语料有效；公开 golden 只提供来源文件级匹配，不能证明候选块包含答案。下一步需补充 chunk/page 级证据、更多语义负例并评估分数据域阈值或独立语义拒答模型，而不是直接放宽全局阈值。
 
 ## P0.1 语言感知稀疏检索与混合融合
 

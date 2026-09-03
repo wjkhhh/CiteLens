@@ -217,5 +217,8 @@ rebuild-by-source 不承担首次摄取；source_missing 返回后不改变存�
 - [x] 增加单变体模型/Prompt/标签覆盖，为显式分次 A/B 提供安全输出；默认 Prompt、生产工厂调用和默认离线验证不变。
 - [x] JSONL/A-B 扩展收口验证通过：Ruff check/format（149 files）、432 个 pytest、sdist/wheel build 和 4 个离线 E2E，未发送 live 请求。
 - [x] 公开检索黄金集与摄取清单共用独立 collection，evaluate CLI 接入统一安全 runtime loader；真实公开 PDF 基线在独立集合中执行，不污染正式集合。
-- [ ] 后续质量边界：扩充负例和真实业务语料后重新校准 Dense/rerank 双阈值，再决定是否需要独立语义拒答模型。
+- [x] 完成公开 PDF 真实摄取与跨存储核对：MMLLongBench-Doc 为 76 chunks，FinanceBench 为 1,816 chunks；Qdrant/BM25/manifest 一致、WAL 无 pending，正式集合仍为 56 points。
+- [x] 完成公开真实检索：MMLLongBench-Doc 的 Hit@3/MRR/source coverage/no-answer accuracy 为 `0.9231/0.9231/0.9231/0.7692`，FinanceBench 为 `0.8000/0.8000/0.8000/0.8000`；18/18 条 trace 无 rerank fallback、超时或错误。
+- [x] 完成公开样本失败诊断：两个正例被 rerank 阈值拒绝，两个语义相似难负例被放行；不以来源级指标为由下调生产阈值。
+- [ ] 后续质量边界：补充 chunk/page 级证据标注、更多语义负例和真实业务语料，重新校准 Dense/rerank 双阈值，再决定是否需要分数据域阈值或独立语义拒答模型。
 - [ ] 剩余性能优化：一次性 CLI 的 CrossEncoder 冷启动约 95 秒；只有出现严格启动 SLA 时才实施进程隔离预热或常驻模型服务。

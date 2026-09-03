@@ -245,8 +245,12 @@ powershell -ExecutionPolicy Bypass -File scripts/verify.ps1
 - [x] 实机受限抽样完成：MMLongBench-Doc 为 2 PDF/13 retrieval/9 vision-review，FinanceBench 为 2 PDF/5 retrieval/5 vision-review，olmOCR-Bench 为 2 PDF/3 parser cases；未调用 Embedding、LLM 或视觉模型。
 - [x] 公开检索黄金集携带与摄取清单一致的独立 collection；evaluate CLI 复用安全 runtime loader，支持显式 `--env-file`，避免外部 provider 评测误查默认 collection 或漏载凭据。
 - [x] 公开基准接入收口验证通过 Ruff check/format（153 files）、444 个 pytest、sdist/wheel build 和 4 个离线 E2E；网络只用于显式公开 PDF 下载验收。
+- [x] 真实摄取完成：MMLLongBench-Doc 为 2 PDF/76 chunks，FinanceBench 为 2 PDF/1,816 chunks；Qdrant、BM25、manifest 数量一致，pending WAL 为 0，正式集合保持 56 points 未被污染。
+- [x] 公开真实检索完成：MMLLongBench-Doc 的 Hit@3/MRR/source coverage/no-answer accuracy 为 `0.9231/0.9231/0.9231/0.7692`；FinanceBench 为 `0.8000/0.8000/0.8000/0.8000`；合并 18 例为 `0.8889/0.8889/0.8889/0.7778`。
+- [x] 18/18 条公开评测 trace 的 CrossEncoder 均为 `ready`，无 fallback、超时或错误；`evaluate.py` 在首例前同步等待可预热 reranker，回归与完整验证均已覆盖。
+- [x] 公开样本阈值诊断完成：两个正例因 rerank 阈值返回零结果，两个 MML 难负例被放行；来源级命中不能替代证据级或答案级正确率，当前证据不足以调整生产阈值。
 
-当前剩余风险：当前 18 个检索用例和 9 个视觉用例的样本量都较小；`min_rerank_score=-3.0` 是 MMARCO 模型专属 logit 阈值，扩充业务语料或更换模型后必须重跑校准。Embedding 重试只能降低瞬时网络故障影响，持续故障下单批最坏等待约 93 秒。一次性 CLI 的 CrossEncoder 实机冷启动约 95 秒。视觉基线的概念覆盖率和整例通过率仅为 `0.7000/0.5556`，P95 为 53.55 秒，尚未达到可定义的生产 SLA；fixture 不能代表真实业务图表，且当前只记录 token、没有可靠单价，不能给出货币成本。本机 `.env` 仍不是生产 Secret Manager。OCR、视觉重试/批量并发/缓存、出站网络策略、部署/认证/多租户仍在 backlog，未进入阶段 I。
+当前剩余风险：当前公开检索基线仅 18 个用例，且只标注到来源文件，无法判断返回 chunk 是否真的包含答案；`min_rerank_score=-3.0` 是 MMARCO 模型专属 logit 阈值，在新数据域已出现正例误拒和语义负例误放，扩充业务语料或更换模型后必须重跑校准。Embedding 重试只能降低瞬时网络故障影响，持续故障下单批最坏等待约 93 秒。一次性 CLI 的 CrossEncoder 实机冷启动约 95 秒。视觉基线的概念覆盖率和整例通过率仅为 `0.7000/0.5556`，P95 为 53.55 秒，尚未达到可定义的生产 SLA；fixture 不能代表真实业务图表，且当前只记录 token、没有可靠单价，不能给出货币成本。本机 `.env` 仍不是生产 Secret Manager。OCR、视觉重试/批量并发/缓存、出站网络策略、部署/认证/多租户仍在 backlog，未进入阶段 I。
 ## 16. 2026-08-29 最终离线验证证据
 
 - [x] `scripts/verify.ps1` 在共享项目 `.venv`（Python 3.11.7）下运行：无 lockfile 的依赖安装为预期 `SKIP`；Ruff check/format 通过（140 files）；完整 pytest 为 355 passed；非隔离 sdist/wheel build 通过；4 个离线 E2E 通过。
