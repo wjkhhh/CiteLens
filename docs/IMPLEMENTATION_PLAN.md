@@ -212,5 +212,8 @@ rebuild-by-source 不承担首次摄取；source_missing 返回后不改变存�
 - [x] Embedding 加固验收：当前阿里云 qwen3.7 live smoke 返回 1024 维向量（约 3.88 s）；`scripts/verify.ps1 -SkipInstall` 通过 Ruff、413 个 pytest、sdist/wheel build 和 4 个离线 E2E。
 - [x] 真实视觉九图工程基线：9/9 请求成功，概念覆盖率 `0.7000`、整例通过率 `0.5556`；平均/P95 延迟 `28.34/53.55 s`，总 usage `18,176 tokens`。结果用于暴露优化方向，不作为真实业务质量验收。
 - [x] 视觉基线收口验证：Ruff check/format（149 files）、419 个 pytest、sdist/wheel build 和 4 个离线 E2E 全部通过。
+- [x] 将视觉基线扩展为可配置业务 JSONL：增加严格 schema/唯一性/路径约束、可复制示例，以及保持兼容的内置九图 fallback。
+- [x] 增加单变体模型/Prompt/标签覆盖，为显式分次 A/B 提供安全输出；默认 Prompt、生产工厂调用和默认离线验证不变。
+- [x] JSONL/A-B 扩展收口验证通过：Ruff check/format（149 files）、432 个 pytest、sdist/wheel build 和 4 个离线 E2E，未发送 live 请求。
 - [ ] 后续质量边界：扩充负例和真实业务语料后重新校准 Dense/rerank 双阈值，再决定是否需要独立语义拒答模型。
 - [ ] 剩余性能优化：一次性 CLI 的 CrossEncoder 冷启动约 95 秒；只有出现严格启动 SLA 时才实施进程隔离预热或常驻模型服务。

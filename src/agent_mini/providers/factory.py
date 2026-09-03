@@ -138,7 +138,12 @@ def create_embedding(settings: Settings) -> BaseEmbedding:
     )
 
 
-def create_vision_captioner(settings: Settings) -> BaseVisionCaptioner | None:
+def create_vision_captioner(
+    settings: Settings,
+    *,
+    model: str | None = None,
+    caption_prompt: str | None = None,
+) -> BaseVisionCaptioner | None:
     if not settings.vision_enabled:
         return None
 
@@ -149,7 +154,8 @@ def create_vision_captioner(settings: Settings) -> BaseVisionCaptioner | None:
         raise ProviderConfigError(f"Unsupported vision.provider: {settings.vision_provider}")
     if not settings.vision_base_url.strip():
         raise ProviderConfigError("vision.base_url is required when vision is enabled.")
-    if not settings.vision_model_id.strip():
+    effective_model = model if model is not None else settings.vision_model_id
+    if not effective_model.strip():
         raise ProviderConfigError("vision.model is required when vision is enabled.")
     if not settings.vision_api_key.strip():
         raise ProviderConfigError("vision.api_key is required when vision is enabled.")
@@ -161,9 +167,10 @@ def create_vision_captioner(settings: Settings) -> BaseVisionCaptioner | None:
     return OpenAICompatibleVisionCaptioner(
         api_key=settings.vision_api_key,
         base_url=base_url,
-        model=settings.vision_model_id,
+        model=effective_model,
         timeout=settings.vision_timeout,
         max_caption_chars=settings.image_caption_max_chars,
+        caption_prompt=caption_prompt,
     )
 
 

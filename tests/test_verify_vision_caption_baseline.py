@@ -97,6 +97,156 @@ def test_cli_loads_explicit_inputs_and_prints_structured_baseline(monkeypatch, c
     assert len(call["cases"]) == 9
 
 
+def test_cli_loads_external_golden_and_applies_variant_overrides(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    module = _load_script_module()
+    source_dir = tmp_path / "fixtures"
+    source_dir.mkdir()
+    (source_dir / "document.pdf").write_bytes(b"%PDF fixture")
+    golden_path = tmp_path / "vision.jsonl"
+    golden_path.write_text(
+        json.dumps(
+            {
+                "case_id": "business-chart",
+                "filename": "document.pdf",
+                "page": 1,
+                "image_index": 1,
+                "concept_groups": [["柱状图", "柱形图"]],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    prompt_path = tmp_path / "prompt.txt"
+    prompt_path.write_text("识别图表类型和所有可见标签。\n", encoding="utf-8")
+    settings = Settings(
+        vision_enabled=True,
+        vision_provider="openai_compatible",
+        vision_base_url="https://vision.example/v1",
+        vision_model_id="configured-model",
+        vision_api_key="vision-secret",
+    )
+    monkeypatch.setattr(module, "load_external_env_file", lambda _path: None)
+    monkeypatch.setattr(module.Settings, "load", lambda _path: settings)
+    monkeypatch.setattr(module, "PyMuPdfImageExtractor", lambda: object())
+    calls: list[dict[str, object]] = []
+
+    def evaluate(**kwargs):
+        calls.append(kwargs)
+        return FakeResult()
+
+    monkeypatch.setattr(module, "evaluate_vision_caption_baseline", evaluate)
+
+    exit_code = module.main(
+        [
+            "--source-dir",
+            str(source_dir),
+            "--settings",
+            "local.yaml",
+            "--env-file",
+            "local.env",
+            "--golden",
+            str(golden_path),
+            "--model",
+            "override-model",
+            "--prompt-file",
+            str(prompt_path),
+            "--label",
+            "prompt-b",
+        ]
+    )
+
+    assert exit_code == 0
+    output = json.loads(capsys.readouterr().out)
+    assert output["variant"] == {"label": "prompt-b", "model": "override-model"}
+    assert len(calls) == 1
+    assert calls[0]["cases"][0].case_id == "business-chart"
+    captioner = calls[0]["captioner"]
+    assert captioner.model == "override-model"
+    assert captioner.caption_prompt == "识别图表类型和所有可见标签。"
+
+
+def test_cli_rejects_empty_prompt_file(tmp_path, monkeypatch, capsys) -> None:
+    module = _load_script_module()
+    prompt_path = tmp_path / "prompt.txt"
+    prompt_path.write_text("  \n", encoding="utf-8")
+    settings = Settings(
+        vision_enabled=True,
+        vision_provider="openai_compatible",
+        vision_base_url="https://vision.example/v1",
+        vision_model_id="configured-model",
+        vision_api_key="vision-secret",
+    )
+    monkeypatch.setattr(module, "load_external_env_file", lambda _path: None)
+    monkeypatch.setattr(module.Settings, "load", lambda _path: settings)
+    monkeypatch.setattr(module, "PyMuPdfImageExtractor", lambda: object())
+    monkeypatch.setattr(
+        module,
+        "evaluate_vision_caption_baseline",
+        lambda **_kwargs: FakeResult(),
+    )
+
+    exit_code = module.main(
+        [
+            "--source-dir",
+            "fixtures",
+            "--settings",
+            "local.yaml",
+            "--env-file",
+            "local.env",
+            "--prompt-file",
+            str(prompt_path),
+        ]
+    )
+
+    assert exit_code == 1
+    assert json.loads(capsys.readouterr().out) == {
+        "status": "fail",
+        "reason": "vision_baseline_failed",
+    }
+
+
+def test_cli_rejects_unsafe_variant_label_without_echoing_it(monkeypatch, capsys) -> None:
+    module = _load_script_module()
+    settings = Settings(
+        vision_enabled=True,
+        vision_provider="openai_compatible",
+        vision_base_url="https://vision.example/v1",
+        vision_model_id="configured-model",
+        vision_api_key="vision-secret",
+    )
+    monkeypatch.setattr(module, "load_external_env_file", lambda _path: None)
+    monkeypatch.setattr(module.Settings, "load", lambda _path: settings)
+    monkeypatch.setattr(module, "PyMuPdfImageExtractor", lambda: object())
+    monkeypatch.setattr(
+        module,
+        "evaluate_vision_caption_baseline",
+        lambda **_kwargs: FakeResult(),
+    )
+
+    exit_code = module.main(
+        [
+            "--source-dir",
+            "fixtures",
+            "--settings",
+            "local.yaml",
+            "--env-file",
+            "local.env",
+            "--label",
+            "SECRET variant",
+        ]
+    )
+
+    output = capsys.readouterr().out
+    assert exit_code == 1
+    assert json.loads(output) == {
+        "status": "fail",
+        "reason": "vision_baseline_failed",
+    }
+    assert "SECRET variant" not in output
+
+
 def test_cli_redacts_unexpected_failure_and_returns_nonzero(monkeypatch, capsys) -> None:
     module = _load_script_module()
     monkeypatch.setattr(module, "load_external_env_file", lambda _path: None)

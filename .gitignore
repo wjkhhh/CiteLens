@@ -110,6 +110,8 @@ celerybeat.pid
 # Environments
 .env
 config/*.local.yaml
+config/vision-golden.local.jsonl
+config/vision-prompt.local.txt
 .venv
 env/
 venv/

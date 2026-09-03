@@ -237,6 +237,9 @@ powershell -ExecutionPolicy Bypass -File scripts/verify.ps1
 - [x] 真实视觉九图工程基线保持显式 opt-in，不进入默认验证；输出不包含 caption、密钥或 provider 响应正文，单图失败会安全归类并继续完成其余用例。
 - [x] 2026-09-03 当前火山视觉配置实测 9/9 请求成功，概念组命中 14/20（`0.7000`）、整例通过 5/9（`0.5556`）；平均/P50/P95/最大延迟为 `28.34/22.15/53.55/53.55 s`，9 次均报告 usage，共 `18,176 tokens`。
 - [x] 视觉基线收口验证：Ruff check/format（149 files）、419 个 pytest、sdist/wheel build 和 4 个离线 E2E 全部通过。
+- [x] 视觉基线支持外部 JSONL 业务用例；严格拒绝重复 ID、非法字段、绝对/越界路径，并保留无 `--golden` 时的内置九图行为。
+- [x] CLI 支持单次显式覆盖模型、UTF-8 Prompt 文件和安全变体标签；默认生产 Prompt 不变，输出不包含 Prompt 或 Caption，真实 A/B 不会被隐式批量触发。
+- [x] JSONL/A-B 扩展收口验证：Ruff check/format（149 files）、432 个 pytest、sdist/wheel build 和 4 个离线 E2E 全部通过，未联网。
 
 当前剩余风险：当前 18 个检索用例和 9 个视觉用例的样本量都较小；`min_rerank_score=-3.0` 是 MMARCO 模型专属 logit 阈值，扩充业务语料或更换模型后必须重跑校准。Embedding 重试只能降低瞬时网络故障影响，持续故障下单批最坏等待约 93 秒。一次性 CLI 的 CrossEncoder 实机冷启动约 95 秒。视觉基线的概念覆盖率和整例通过率仅为 `0.7000/0.5556`，P95 为 53.55 秒，尚未达到可定义的生产 SLA；fixture 不能代表真实业务图表，且当前只记录 token、没有可靠单价，不能给出货币成本。本机 `.env` 仍不是生产 Secret Manager。OCR、视觉重试/批量并发/缓存、出站网络策略、部署/认证/多租户仍在 backlog，未进入阶段 I。
 ## 16. 2026-08-29 最终离线验证证据

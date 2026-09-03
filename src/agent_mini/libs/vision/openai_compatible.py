@@ -39,6 +39,7 @@ class OpenAICompatibleVisionCaptioner(BaseVisionCaptioner):
         model: str,
         timeout: int = 60,
         max_caption_chars: int = 500,
+        caption_prompt: str | None = None,
         http: Any | None = None,
     ) -> None:
         if not api_key:
@@ -57,6 +58,7 @@ class OpenAICompatibleVisionCaptioner(BaseVisionCaptioner):
         self.provider_name = f"openai-compatible:{model}"
         self.timeout = timeout
         self.max_caption_chars = max_caption_chars
+        self.caption_prompt = _CAPTION_PROMPT if caption_prompt is None else caption_prompt
         self.http = http or JsonHttpClient()
 
     def caption_image(self, content: bytes, mime_type: str) -> str:
@@ -81,7 +83,7 @@ class OpenAICompatibleVisionCaptioner(BaseVisionCaptioner):
                     {
                         "role": "user",
                         "content": [
-                            {"type": "text", "text": _CAPTION_PROMPT},
+                            {"type": "text", "text": self.caption_prompt},
                             {"type": "image_url", "image_url": {"url": data_url}},
                         ],
                     }

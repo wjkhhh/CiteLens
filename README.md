@@ -359,6 +359,29 @@ image_captions:
 
 该脚本固定检查 4 份 fixture PDF 中的 9 张图片，只输出 case id、请求成功率、确定性概念覆盖、整例通过率、延迟和 provider 报告的 token usage；不输出 caption、密钥或 provider 响应正文，也不写入索引。质量未命中用于建立基线，不令进程失败；图片提取或 provider 调用失败返回非零。2026-09-03 当前火山视觉配置的实测结果为：9/9 请求成功，概念组命中 14/20（`0.7000`），整例通过 5/9（`0.5556`）；平均/P50/P95/最大延迟分别为 `28.34/22.15/53.55/53.55 s`，9 次请求均报告 usage，共 `12,023` prompt、`6,153` completion、`18,176` total tokens。样本是工程 fixture，不能替代真实业务图表准确率；当前配置也没有足够的 endpoint 计价信息，因而不推算人民币成本。
 
+业务样本可以从 `config/vision-golden.example.jsonl` 复制为受忽略的 `config/vision-golden.local.jsonl`。每行一个用例，字段为 `case_id`、相对于 `--source-dir` 的 `filename`、从 1 开始的 `page`/`image_index`，以及 `concept_groups`；每个概念组中的词是“任意一个命中即通过”，所有概念组都命中才算整例通过。加载器拒绝重复 ID、空字段、非正整数、空概念组、绝对路径和 `..` 目录穿越。
+
+一次命令只运行一个变体，建议分别保存 A/B 输出，避免脚本隐式加倍外部请求：
+
+```powershell
+# A：当前配置模型 + 默认 Prompt
+.\.venv\Scripts\python.exe scripts\verify_vision_caption_baseline.py `
+  --source-dir <业务 PDF 目录> --golden config\vision-golden.local.jsonl `
+  --settings config\settings.volcengine.local.yaml --env-file .env `
+  --label baseline-a
+
+# B：可选模型覆盖 + 详细 Prompt；复制示例后可在本机修改 Prompt
+.\.venv\Scripts\python.exe scripts\verify_vision_caption_baseline.py `
+  --source-dir <业务 PDF 目录> --golden config\vision-golden.local.jsonl `
+  --settings config\settings.volcengine.local.yaml --env-file .env `
+  --model <候选视觉模型或 endpoint ID> `
+  --prompt-file config\vision-prompt.local.txt --label candidate-b
+```
+
+`--label` 只接受 1–64 位 ASCII 字母、数字、点、下划线和连字符；Prompt 内容与 caption 均不进入输出。若不传 `--golden`、`--model`、`--prompt-file` 和自定义标签，命令保持原有九图行为与输出结构。`config/vision-prompt-detailed.example.txt` 是 B 方案起点；真实 A/B 会产生两倍于样本数的请求，必须分次显式运行。
+
+JSONL 与 A/B 扩展的完整离线验证通过 Ruff（149 files）、432 个 pytest、sdist/wheel build 和 4 个离线 E2E；验证未发送真实视觉请求。
+
 ## 文档入口
 
 - 产品/框架需求：[docs/SPEC.md](docs/SPEC.md)

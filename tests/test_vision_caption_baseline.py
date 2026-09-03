@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from agent_mini.ingestion.pdf_images import ExtractedPdfImage
 from agent_mini.libs.vision.openai_compatible import VisionCaptionResult
 
@@ -43,6 +45,146 @@ def _image(*, index: int, content: bytes, page: int = 1) -> ExtractedPdfImage:
         sha256=f"digest-{index}",
         source_ref=f"pdf://page/{page}/image/{index}",
     )
+
+
+def test_load_vision_golden_cases_reads_valid_jsonl(tmp_path) -> None:
+    from agent_mini.evaluation.vision_caption import (
+        VisionBaselineCase,
+        load_vision_golden_cases,
+    )
+
+    (tmp_path / "document.pdf").write_bytes(b"%PDF fixture")
+    golden_path = tmp_path / "vision.jsonl"
+    golden_path.write_text(
+        json.dumps(
+            {
+                "case_id": "chart-flow",
+                "filename": "document.pdf",
+                "page": 2,
+                "image_index": 1,
+                "concept_groups": [["流程图", "流程"], ["箭头", "连线"]],
+            },
+            ensure_ascii=False,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    cases = load_vision_golden_cases(golden_path, source_dir=tmp_path)
+
+    assert cases == (
+        VisionBaselineCase(
+            case_id="chart-flow",
+            filename="document.pdf",
+            page=2,
+            image_index=1,
+            concept_groups=(("流程图", "流程"), ("箭头", "连线")),
+        ),
+    )
+
+
+def test_load_vision_golden_cases_rejects_filename_outside_source_dir(tmp_path) -> None:
+    from agent_mini.evaluation.vision_caption import load_vision_golden_cases
+
+    source_dir = tmp_path / "fixtures"
+    source_dir.mkdir()
+    (tmp_path / "outside.pdf").write_bytes(b"%PDF outside")
+    golden_path = tmp_path / "vision.jsonl"
+    golden_path.write_text(
+        json.dumps(
+            {
+                "case_id": "escape",
+                "filename": "../outside.pdf",
+                "page": 1,
+                "image_index": 1,
+                "concept_groups": [["外部"]],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="filename"):
+        load_vision_golden_cases(golden_path, source_dir=source_dir)
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {
+            "case_id": " ",
+            "filename": "document.pdf",
+            "page": 1,
+            "image_index": 1,
+            "concept_groups": [["图表"]],
+        },
+        {
+            "case_id": "case",
+            "filename": "",
+            "page": 1,
+            "image_index": 1,
+            "concept_groups": [["图表"]],
+        },
+        {
+            "case_id": "case",
+            "filename": "document.pdf",
+            "page": 0,
+            "image_index": 1,
+            "concept_groups": [["图表"]],
+        },
+        {
+            "case_id": "case",
+            "filename": "document.pdf",
+            "page": 1,
+            "image_index": True,
+            "concept_groups": [["图表"]],
+        },
+        {
+            "case_id": "case",
+            "filename": "document.pdf",
+            "page": 1,
+            "image_index": 1,
+            "concept_groups": [],
+        },
+        {
+            "case_id": "case",
+            "filename": "document.pdf",
+            "page": 1,
+            "image_index": 1,
+            "concept_groups": [[""]],
+        },
+    ],
+)
+def test_load_vision_golden_cases_rejects_invalid_fields(tmp_path, payload) -> None:
+    from agent_mini.evaluation.vision_caption import load_vision_golden_cases
+
+    (tmp_path / "document.pdf").write_bytes(b"%PDF fixture")
+    golden_path = tmp_path / "vision.jsonl"
+    golden_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="line 1"):
+        load_vision_golden_cases(golden_path, source_dir=tmp_path)
+
+
+def test_load_vision_golden_cases_rejects_duplicate_case_ids(tmp_path) -> None:
+    from agent_mini.evaluation.vision_caption import load_vision_golden_cases
+
+    (tmp_path / "document.pdf").write_bytes(b"%PDF fixture")
+    payload = {
+        "case_id": "duplicate",
+        "filename": "document.pdf",
+        "page": 1,
+        "image_index": 1,
+        "concept_groups": [["图表"]],
+    }
+    golden_path = tmp_path / "vision.jsonl"
+    golden_path.write_text(
+        "\n".join(json.dumps(payload, ensure_ascii=False) for _ in range(2)),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="duplicate"):
+        load_vision_golden_cases(golden_path, source_dir=tmp_path)
 
 
 def test_vision_baseline_aggregates_quality_latency_and_usage_without_captions(tmp_path) -> None:

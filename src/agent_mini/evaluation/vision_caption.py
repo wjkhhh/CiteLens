@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 import time
 from collections.abc import Callable, Sequence
@@ -97,6 +98,74 @@ DEFAULT_VISION_BASELINE_CASES: tuple[VisionBaselineCase, ...] = (
         (("浅蓝", "light blue", "淡蓝"), ("矩形", "色块", "纯色")),
     ),
 )
+
+
+def load_vision_golden_cases(
+    path: str | Path,
+    *,
+    source_dir: str | Path,
+) -> tuple[VisionBaselineCase, ...]:
+    root = Path(source_dir).resolve()
+    cases: list[VisionBaselineCase] = []
+    case_ids: set[str] = set()
+    for line_number, line in enumerate(
+        Path(path).read_text(encoding="utf-8").splitlines(),
+        start=1,
+    ):
+        if not line.strip():
+            continue
+        payload = json.loads(line)
+        case = _vision_case_from_payload(payload, line_number=line_number, root=root)
+        if case.case_id in case_ids:
+            raise ValueError(f"Vision golden contains duplicate case_id on line {line_number}.")
+        case_ids.add(case.case_id)
+        cases.append(case)
+    return tuple(cases)
+
+
+def _vision_case_from_payload(
+    payload: object,
+    *,
+    line_number: int,
+    root: Path,
+) -> VisionBaselineCase:
+    if not isinstance(payload, dict):
+        raise ValueError(f"Vision golden line {line_number} must be an object.")
+    case_id = payload.get("case_id")
+    filename = payload.get("filename")
+    page = payload.get("page")
+    image_index = payload.get("image_index")
+    concept_groups = payload.get("concept_groups")
+    if not isinstance(case_id, str) or not case_id.strip():
+        raise ValueError(f"Vision golden line {line_number} has invalid case_id.")
+    if not isinstance(filename, str) or not filename.strip():
+        raise ValueError(f"Vision golden line {line_number} has invalid filename.")
+    if not isinstance(page, int) or isinstance(page, bool) or page <= 0:
+        raise ValueError(f"Vision golden line {line_number} has invalid page.")
+    if not isinstance(image_index, int) or isinstance(image_index, bool) or image_index <= 0:
+        raise ValueError(f"Vision golden line {line_number} has invalid image_index.")
+    if not isinstance(concept_groups, list) or not concept_groups:
+        raise ValueError(f"Vision golden line {line_number} has invalid concept_groups.")
+    normalized_groups: list[tuple[str, ...]] = []
+    for group in concept_groups:
+        if (
+            not isinstance(group, list)
+            or not group
+            or any(not isinstance(term, str) or not term.strip() for term in group)
+        ):
+            raise ValueError(f"Vision golden line {line_number} has invalid concept_groups.")
+        normalized_groups.append(tuple(term.strip() for term in group))
+    normalized_filename = filename.strip()
+    candidate = (root / normalized_filename).resolve()
+    if Path(normalized_filename).is_absolute() or not candidate.is_relative_to(root):
+        raise ValueError(f"Vision golden line {line_number} has invalid filename.")
+    return VisionBaselineCase(
+        case_id=case_id.strip(),
+        filename=normalized_filename,
+        page=page,
+        image_index=image_index,
+        concept_groups=tuple(normalized_groups),
+    )
 
 
 @dataclass(frozen=True)

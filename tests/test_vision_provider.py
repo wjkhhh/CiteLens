@@ -92,6 +92,26 @@ def test_vision_captioner_sends_data_url_and_returns_text() -> None:
     }
 
 
+def test_vision_captioner_uses_explicit_caption_prompt() -> None:
+    http = FakeHttp({"choices": [{"message": {"content": "图表说明"}}]})
+    captioner = OpenAICompatibleVisionCaptioner(
+        api_key="vision-secret",
+        base_url="https://ark.cn-beijing.volces.com/api/v3",
+        model="vision-endpoint",
+        caption_prompt="识别图表类型和所有可见标签。",
+        http=http,
+    )
+
+    captioner.caption_image(b"png-bytes", "image/png")
+
+    assert http.request is not None
+    payload = http.request["payload"]
+    assert payload["messages"][0]["content"][0] == {
+        "type": "text",
+        "text": "识别图表类型和所有可见标签。",
+    }
+
+
 def test_vision_captioner_returns_caption_with_optional_usage_metadata() -> None:
     captioner = _captioner(
         {
