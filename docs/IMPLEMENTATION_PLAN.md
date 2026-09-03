@@ -167,12 +167,13 @@ MVP 验证阶段：
 | 2026-07-22 | 阶段 H / P0-P1 | LLM 精排改用独立超时；检索管线增加失败阈值、冷却熔断、Trace 字段和 RRF 直回退；接入延迟加载的可选 Cross-Encoder provider 与 `rerank` extra，默认行为不变 | 完成 |
 | 2026-07-23 | 阶段 H / P0 | Cross-Encoder 增加 `idle/warming/ready/failed` 后台预热状态机；预热期查询直接回退 RRF 且不触发熔断；新增 `scripts/warm_reranker.py`，真实缓存 MMARCO 预热返回 `ready`（约 75 秒） | 完成 |
 | 2026-08-28 | 阶段 H / M2 收口 | 完成六页面 Dashboard、Ragas/DeepEval optional evaluator、Image Caption 独立索引文本、阈值/离线 build 契约和跨模块 E2E；首个 PDF chunk 页码/caption 关联缺陷已回归修复；最终验证为 263 tests、3 E2E、build、Ruff 全通过 | 完成 |
+| 2026-09-03 | 阶段 H / M2 公开基准 | 新增固定官方来源的 `list/fetch/convert` 工具、容量/路径/PDF/重定向校验、原子写入、SHA256 来源清单，以及 retrieval/vision-review/parser 三类规范化输出；三源各 2 PDF 实机抽样完成 | 完成 |
 
 ## 6. 待确认事项
 
 - 是否以及何时进入阶段 I，必须由明确的多格式、Agentic RAG 或生产部署需求触发。
 - 默认 embedding 继续使用离线 HashEmbedding；是否增加本地 Ollama fallback 留待真实使用需求确认。
-- 真实业务视觉 golden set、参考答案指标、进程隔离模型预热和生产 Dashboard 鉴权/部署继续留在 backlog。
+- 公开真实 PDF 小样本已接入；业务私有视觉 golden 的人工 `concept_groups`、参考答案指标、olmOCR 原生评分器、进程隔离模型预热和生产 Dashboard 鉴权/部署继续留在 backlog。
 - 当前本地 JSON 版 `ChromaStore` 是否替换为真实 Chroma，需先有明确的兼容性或性能收益证据。
 
 ## 7. 阶段 G 收尾记录

@@ -157,6 +157,40 @@ golden JSONL case 示例：
 
 `quality.status` 可能是 `ok`、`skip`、`partial_error` 或 `error`。依赖未安装、配置不完整或某 case 未生成答案时会结构化降级；原有 `case_count`、`averages`、`cases` 和轻量指标仍会输出。真实评估可能消耗较多时间和 LLM tokens，永远不进入默认 `scripts/verify.ps1`。当前 golden 没有参考答案，因此 context precision/recall 等依赖 reference 的指标继续暂缓。
 
+### 获取公开真实 PDF 基准
+
+项目提供无额外 Python 依赖的受控准备工具，当前只允许 FinanceBench、MMLongBench-Doc 和 olmOCR-Bench 三个官方来源：
+
+```powershell
+.\.venv\Scripts\python.exe scripts\prepare_public_benchmark.py list
+
+# --limit 是 PDF 数量；下载和转换只在显式 fetch 时发生
+.\.venv\Scripts\python.exe scripts\prepare_public_benchmark.py fetch `
+  --dataset mmlongbench-doc --limit 2 --max-total-mb 50 `
+  --output-dir data\benchmarks\mmlongbench-doc
+```
+
+`fetch` 不接受任意 URL，只允许固定 HTTPS 主机；初始 URL 和重定向主机都会校验。每个文件在容量硬上限内完整读取，PDF 必须具有 `%PDF-` 签名，并经临时文件原子落盘。已有同路径文件只有 SHA256 相同时才复用。`manifest.json` 保留稳定的原始 URL、最终主机、大小和 SHA256，不持久化 CDN 临时签名 URL。`data/benchmarks/` 已由现有 `data/` 规则忽略，不会进入 Git。
+
+每个输出目录包含：
+
+- `source/`：官方元数据和所选 PDF。
+- `manifest.json`：来源、版本、许可提示和文件哈希。
+- `ingest-manifest.jsonl`：摄取时必须原样使用的 source 路径和建议 collection。
+- `retrieval-golden.jsonl`：MMLongBench-Doc/FinanceBench 转为现有 evaluator 格式的问答。
+- `vision-review.jsonl`：等待人工填写 `concept_groups` 的视觉候选，不能直接作为视觉黄金集。
+- `parser-cases.jsonl`：olmOCR-Bench 的机器可检查上游用例；当前仅完成规范化，项目尚未实现 olmOCR 原生评分器。
+
+也可对已按官方目录结构下载的数据只做离线转换：
+
+```powershell
+.\.venv\Scripts\python.exe scripts\prepare_public_benchmark.py convert `
+  --dataset financebench --source-dir <上游仓库目录> `
+  --output-dir data\benchmarks\financebench --limit 5
+```
+
+`retrieval-golden.jsonl` 的 `expected_sources` 与 `ingest-manifest.jsonl` 使用同一字符串；后续摄取必须原样传入该路径，否则来源匹配指标会失真。FinanceBench 的 `evidence_pages_zero_based` 明确保留上游从 0 开始的页码，转成人工视觉黄金集时需加 1。MMLongBench-Doc 上游声明数据限研究和非商业用途；所有来源在再分发前都应复核上游许可。
+
 ## MCP Stdio Server
 
 ```powershell

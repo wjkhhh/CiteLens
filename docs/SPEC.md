@@ -167,12 +167,15 @@ M2 用于增强可视化、评估和检索质量：
 - 支持 CompositeEvaluator 并行执行多个 evaluator 并汇总结果。
 - 应提供 `scripts/evaluate.py` 或等价入口运行离线评估。
 - 应提供 E2E recall 回归测试，防止检索质量退化。
+- 阶段 H 支持通过显式 CLI 受控获取 FinanceBench、MMLongBench-Doc、olmOCR-Bench 小样本；只允许固定官方 HTTPS 来源和重定向主机，要求容量上限、PDF 签名、原子落盘、SHA256 来源清单，并将第三方数据留在被 Git 忽略的 `data/benchmarks/`。
+- 公开问答可转换为现有 retrieval golden；视觉候选必须人工补充并复核 `concept_groups`，不得从答案自动编造视觉标签；olmOCR 原生评分器仍属后续工作。
 
 ### 6.7 命令行入口
 
 - `scripts/ingest.py`：当前支持摄取单个 PDF 文件到指定 collection；目录批量摄取后续扩展。
 - `scripts/query.py`：当前执行本地查询并输出结果、scores、citations 与 no-answer 状态；verbose 中间过程后续扩展。
 - `scripts/evaluate.py`：运行评估集并输出指标。
+- `scripts/prepare_public_benchmark.py`：列出、受控下载或离线转换允许的公开 PDF 基准；下载必须显式指定 PDF 数量和总容量上限。
 - `scripts/start_dashboard.py`：M2 启动 Streamlit Dashboard。
 - `scripts/verify.ps1`：统一运行 lint、test、build、e2e 或对应 Python 验证命令。
 

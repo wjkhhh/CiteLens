@@ -240,6 +240,10 @@ powershell -ExecutionPolicy Bypass -File scripts/verify.ps1
 - [x] 视觉基线支持外部 JSONL 业务用例；严格拒绝重复 ID、非法字段、绝对/越界路径，并保留无 `--golden` 时的内置九图行为。
 - [x] CLI 支持单次显式覆盖模型、UTF-8 Prompt 文件和安全变体标签；默认生产 Prompt 不变，输出不包含 Prompt 或 Caption，真实 A/B 不会被隐式批量触发。
 - [x] JSONL/A-B 扩展收口验证：Ruff check/format（149 files）、432 个 pytest、sdist/wheel build 和 4 个离线 E2E 全部通过，未联网。
+- [x] `scripts/prepare_public_benchmark.py` 提供 `list/fetch/convert`，只接受三个固定数据集、正整数 PDF 数量和显式总容量上限；任意 URL、非 HTTPS、非官方重定向、越界路径、无效 PDF、超限响应和冲突文件均被拒绝。
+- [x] 下载来源清单记录稳定 URL、最终主机、大小和 SHA256，不保留 Hugging Face CDN 临时签名 URL；所有第三方样本位于被忽略的 `data/benchmarks/`。
+- [x] 实机受限抽样完成：MMLongBench-Doc 为 2 PDF/13 retrieval/9 vision-review，FinanceBench 为 2 PDF/5 retrieval/5 vision-review，olmOCR-Bench 为 2 PDF/3 parser cases；未调用 Embedding、LLM 或视觉模型。
+- [x] 公开基准接入收口验证通过 Ruff check/format（153 files）、444 个 pytest、sdist/wheel build 和 4 个离线 E2E；网络只用于显式公开 PDF 下载验收。
 
 当前剩余风险：当前 18 个检索用例和 9 个视觉用例的样本量都较小；`min_rerank_score=-3.0` 是 MMARCO 模型专属 logit 阈值，扩充业务语料或更换模型后必须重跑校准。Embedding 重试只能降低瞬时网络故障影响，持续故障下单批最坏等待约 93 秒。一次性 CLI 的 CrossEncoder 实机冷启动约 95 秒。视觉基线的概念覆盖率和整例通过率仅为 `0.7000/0.5556`，P95 为 53.55 秒，尚未达到可定义的生产 SLA；fixture 不能代表真实业务图表，且当前只记录 token、没有可靠单价，不能给出货币成本。本机 `.env` 仍不是生产 Secret Manager。OCR、视觉重试/批量并发/缓存、出站网络策略、部署/认证/多租户仍在 backlog，未进入阶段 I。
 ## 16. 2026-08-29 最终离线验证证据
