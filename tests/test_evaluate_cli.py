@@ -136,6 +136,61 @@ def test_evaluate_cli_loads_explicit_env_before_creating_pipeline(
     assert '"case_count": 0' in capsys.readouterr().out
 
 
+def test_evaluate_cli_waits_for_warmable_reranker_before_first_case(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    """批量评测未等待 CrossEncoder 时，开头用例会回退到 RRF。"""
+    module = _load_script()
+    settings_path = tmp_path / "settings.yaml"
+    settings_path.write_text("project:\n  name: evaluate-warmup\n", encoding="utf-8")
+    env_path = tmp_path / "runtime.env"
+    env_path.write_text("# no external providers\n", encoding="utf-8")
+    golden_path = tmp_path / "golden.jsonl"
+    golden_path.write_text(
+        json.dumps({"query": "warm evaluation", "expected_answerable": False}) + "\n",
+        encoding="utf-8",
+    )
+    events: list[object] = []
+
+    class FakeReranker:
+        def warm_up(self, *, wait: bool, retry_failed: bool = False) -> str:
+            events.append(("warm_up", wait, retry_failed))
+            return "ready"
+
+    class FakeResponse:
+        query = "warm evaluation"
+        results = []
+        answerable = False
+        answer = None
+
+    class FakePipeline:
+        reranker = FakeReranker()
+
+        def query(self, query: str, *, top_k: int, collection: str | None) -> FakeResponse:
+            events.append(("query", query, top_k, collection))
+            return FakeResponse()
+
+    monkeypatch.setattr(module, "create_retrieval_pipeline", lambda _settings: FakePipeline())
+
+    exit_code = module.main(
+        [
+            "--golden",
+            str(golden_path),
+            "--settings",
+            str(settings_path),
+            "--env-file",
+            str(env_path),
+        ]
+    )
+
+    assert exit_code == 0
+    assert events == [
+        ("warm_up", True, True),
+        ("query", "warm evaluation", 5, None),
+    ]
+
+
 def test_evaluate_cli_unavailable_quality_provider_degrades_to_skip(tmp_path):
     golden_path = tmp_path / "golden.jsonl"
     golden_path.write_text(

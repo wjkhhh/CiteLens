@@ -229,7 +229,7 @@ powershell -ExecutionPolicy Bypass -File scripts/verify.ps1
 - [x] 2026-08-29 聚焦证据：Ruff check/format 通过；指定 external config、HTTP security、config、vision、PDF image/caption、provider、ingestion、DocumentManager、verifier 与 vision E2E 共 154 passed、13 subtests passed，未联网。
 - [x] 2026-08-30 runtime 加固证据：15 个入口/安全聚焦测试通过；完整默认验证为 Ruff、398 passed、sdist/wheel build、4 E2E；阿里云百炼 Embedding 1024 维、本地 Qdrant 写查删、火山 LLM/视觉与本地 Cross-Encoder 均通过显式 live/实机验证。
 - [x] 2026-09-03 qwen3.7 失败用例复验：`0.5/0.5` 融合使 15/15 正例全部命中；`min_rerank_score=-3.0` 使 3/3 难负例全部拒答，18 条均无 fallback。正式数据仍为 Qdrant/BM25 56 chunks、7 manifests，LLM/Vision 均关闭。
-- [x] Windows CLI JSON 输出在 stdout 编码无法表示 Unicode 时自动转义；一次性 `query.py` 会同步等待可预热 reranker，避免进程退出前永久回退 RRF。
+- [x] Windows CLI JSON 输出在 stdout 编码无法表示 Unicode 时自动转义；一次性 `query.py` 与批量 `evaluate.py` 会同步等待可预热 reranker，避免进程退出或首批用例回退 RRF。
 - [x] 2026-09-02 收口验证：`scripts/verify.ps1 -SkipInstall` 通过 Ruff check/format、403 个 pytest、sdist/wheel build 和 4 个离线 E2E。
 - [x] 2026-09-03 P1 质量修复收口验证：Ruff check/format、406 个 pytest、sdist/wheel build 和 4 个离线 E2E 全部通过。
 - [x] 2026-09-03 Embedding 稳定性加固：OpenAI-compatible adapter 默认对 timeout、连接异常、响应体传输中断、HTTP 408/429/5xx 额外重试 2 次并按 1s/2s 退避；永久性 4xx 与响应契约错误不重试，配置/YAML/env allowlist/安全诊断均已覆盖。

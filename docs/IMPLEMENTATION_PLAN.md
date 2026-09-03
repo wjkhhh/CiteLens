@@ -204,7 +204,7 @@ rebuild-by-source 不承担首次摄取；source_missing 返回后不改变存�
 - [x] 使用当前阿里云百炼 `qwen3.7-text-embedding`（1024 维）重跑 7 PDF、56 chunks、18 用例隔离基线；CrossEncoder 的 Hit@3/MRR/source coverage 为 `0.7222/0.7222/0.8667`，无 fallback。
 - [x] 将 qwen3.7 Dense `min_score` 保持为 `0.45`，新增 MMARCO `min_rerank_score=-3.0`；最终 15/15 正例保留、3/3 难负例拒答，answerability accuracy 为 `1.0`。
 - [x] 在确认正式集合为空后，将 7 份 PDF 文本持久化到 `agent-mini-qwen37-text-1024-v1`；Qdrant points、BM25 documents、manifest chunk ids 均为 56，manifest 共 7 份。
-- [x] 摄取与验收期间显式关闭 Vision/LLM；真实查询确认 CrossEncoder `ready`、无 fallback，目标来源排第 1。
+- [x] 摄取与验收期间显式关闭 Vision/LLM；真实查询确认 CrossEncoder `ready`、无 fallback，目标来源排第 1；批量 `evaluate.py` 同步等待可预热 reranker，确保整批用例使用一致精排路径。
 - [x] 修复 Windows GBK stdout 导致业务提交后 JSON 输出失败；一次性 `query.py` 在查询前等待 lazy reranker，避免每次进程都回退 RRF。
 - [x] 收口验证通过：Ruff check/format、403 个 pytest、sdist/wheel build、4 个离线 E2E。
 - [x] P1 质量修复后再次通过 Ruff check/format、406 个 pytest、sdist/wheel build 和 4 个离线 E2E。

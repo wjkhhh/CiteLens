@@ -144,7 +144,7 @@ golden JSONL case 示例：
 {"query":"项目是否支持本地 RAG 检索？","expected_chunk_ids":[],"expected_sources":[],"expected_answerable":false,"collection":"default"}
 ```
 
-评估输出包含 case 明细和平均指标，例如 `hit`、`mrr`、`no_answer_correct`、`source_coverage`。
+评估输出包含 case 明细和平均指标，例如 `hit`、`mrr`、`no_answer_correct`、`source_coverage`。当使用支持预热的本地 reranker 时，`evaluate.py` 会在第一条 case 前同步等待模型 ready，确保整批用例使用一致的精排路径；因此 CrossEncoder 冷启动会增加评测启动时间。
 
 ### 可选生成质量评估
 

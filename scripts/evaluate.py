@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from typing import Any
 
 from agent_mini.runtime_config import (
     harden_third_party_dotenv,
@@ -17,6 +18,14 @@ from agent_mini.providers import (  # noqa: E402
     create_quality_evaluator,
     create_retrieval_pipeline,
 )
+
+
+def _warm_reranker_for_evaluation(pipeline: Any) -> None:
+    """Wait for lazy rerankers so every case uses one consistent ranking path."""
+    reranker = getattr(pipeline, "reranker", None)
+    warm_up = getattr(reranker, "warm_up", None)
+    if callable(warm_up):
+        warm_up(wait=True, retry_failed=True)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -42,6 +51,7 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     settings = load_runtime_settings(args.settings, env_file=args.env_file)
     pipeline = create_retrieval_pipeline(settings)
+    _warm_reranker_for_evaluation(pipeline)
     cases = load_golden_cases(args.golden)
     quality_evaluator = None
     quality_skip_reason = None
