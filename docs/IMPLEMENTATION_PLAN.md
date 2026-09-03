@@ -209,7 +209,7 @@ rebuild-by-source 不承担首次摄取；source_missing 返回后不改变存�
 - [x] 收口验证通过：Ruff check/format、403 个 pytest、sdist/wheel build、4 个离线 E2E。
 - [x] P1 质量修复后再次通过 Ruff check/format、406 个 pytest、sdist/wheel build 和 4 个离线 E2E。
 - [x] 完成失败用例根因修复：正确公式 chunk 仅由 Sparse 召回且被偏 Dense 融合排除；改为 `0.5/0.5` 后 15/15 正例命中，Hit@3/MRR/source coverage 为 `0.8333/0.7963/1.0`。
-- [x] 完成 Embedding 瞬时故障有界重试：默认额外尝试 2 次、1s/2s 退避，仅覆盖 timeout、连接异常、HTTP 408/429/5xx；鉴权、配置和响应契约错误立即失败，Vision/LLM/Qdrant 行为不变。
+- [x] 完成 Embedding 瞬时故障有界重试：默认额外尝试 2 次、1s/2s 退避，仅覆盖 timeout、连接异常、响应体传输中断、HTTP 408/429/5xx；鉴权、配置和响应契约错误立即失败，Vision/LLM/Qdrant 行为不变。
 - [x] Embedding 加固验收：当前阿里云 qwen3.7 live smoke 返回 1024 维向量（约 3.88 s）；`scripts/verify.ps1 -SkipInstall` 通过 Ruff、413 个 pytest、sdist/wheel build 和 4 个离线 E2E。
 - [x] 真实视觉九图工程基线：9/9 请求成功，概念覆盖率 `0.7000`、整例通过率 `0.5556`；平均/P95 延迟 `28.34/53.55 s`，总 usage `18,176 tokens`。结果用于暴露优化方向，不作为真实业务质量验收。
 - [x] 视觉基线收口验证：Ruff check/format（149 files）、419 个 pytest、sdist/wheel build 和 4 个离线 E2E 全部通过。

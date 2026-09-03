@@ -106,7 +106,7 @@
 
 - 已完成：火山方舟 OpenAI-compatible Embedding/Vision 可显式配置；默认仍是 HashEmbedding 与视觉关闭。配置通过受忽略的 YAML/.env 模板分离，YAML 四类 secret 路径被拒绝，`.env` 只加载 allowlist，远程 HTTPS/loopback HTTP 和脱敏诊断已回归覆盖。内存图片提取使用 SHA256 去重，默认限制为 20 图片/PDF、64×64 px、4 MiB、60 s，视觉失败降级为文本摄取。
 - 已完成：正式 ingest/query/MCP/Dashboard 入口统一在 Settings 构造前加载默认 `.env` 或显式 `--env-file`，且 provider/质量依赖导入和默认验证均禁用第三方 dotenv 自动发现，未知键不会进入运行环境。
-- 已完成：OpenAI-compatible Embedding 增加可配置的有界瞬时故障重试，默认最多额外 2 次、1s/2s 指数退避；只处理 timeout、连接异常、HTTP 408/429/5xx，永久性配置/鉴权/响应错误不重试，摄取事务回滚边界保持不变。
+- 已完成：OpenAI-compatible Embedding 增加可配置的有界瞬时故障重试，默认最多额外 2 次、1s/2s 指数退避；只处理 timeout、连接异常、响应体传输中断、HTTP 408/429/5xx，永久性配置/鉴权/响应错误不重试，摄取事务回滚边界保持不变。
 - 已完成：新增显式九图工程基线，不写索引且不进入默认验证；只输出 case id、成功率、概念覆盖、整例通过率、延迟和标准 token usage，不输出 caption/密钥/provider 正文。2026-09-03 当前火山配置 9/9 成功，概念覆盖率 `0.7000`、整例通过率 `0.5556`，平均/P95 `28.34/53.55 s`，共 `18,176 tokens`。
 - 已完成：视觉基线可从严格 JSONL 加载业务样本，并在单次显式运行中覆盖模型、Prompt 文件和安全标签；A/B 分两次执行，不会隐式倍增请求。业务 golden/Prompt 本地文件有受忽略的建议路径。
 - 已完成：公开 PDF 基准准备工具支持 FinanceBench、MMLongBench-Doc、olmOCR-Bench 的固定来源、显式数量/容量上限、官方重定向校验、PDF 签名、原子落盘、SHA256 来源清单和离线转换；三源各 2 PDF 已实机抽样，公开数据不进入 Git。

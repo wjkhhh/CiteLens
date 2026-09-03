@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from http.client import InvalidURL
+from http.client import IncompleteRead, InvalidURL
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
@@ -59,6 +59,8 @@ class JsonHttpClient:
         except URLError as exc:
             reason = "timeout" if isinstance(exc.reason, TimeoutError) else "url_error"
             raise JsonHttpError(reason=reason, host=host) from None
+        except IncompleteRead:
+            raise JsonHttpError(reason="url_error", host=host) from None
         except (InvalidURL, ValueError, OSError):
             raise JsonHttpError(reason="url_error", host=host) from None
 

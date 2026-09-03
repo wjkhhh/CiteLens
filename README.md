@@ -263,7 +263,7 @@ YAML 仅填写非机密值：`providers.embedding`、`providers.embedding_dimens
 
 `.env`（根目录，受忽略）只按需保存 `EMBED_API_KEY`、`VISION_API_KEY`、`LLM_API_KEY`、`QDRANT_API_KEY` 等机密值，非机密模型和 endpoint 优先保留在本地 YAML。受控环境也可覆盖：`AGENT_MINI_EMBEDDING_PROVIDER`、`EMBED_MODEL_TYPE`、`EMBED_MODEL_NAME`、`EMBED_BASE_URL`、`EMBED_BATCH_SIZE`、`EMBED_TIMEOUT`、`EMBED_MAX_RETRIES`、`EMBED_RETRY_BACKOFF_SECONDS`、`EMBEDDING_DIMENSION`、`AGENT_MINI_ENABLE_VISION`、`AGENT_MINI_VISION_PROVIDER`、`VISION_BASE_URL`、`VISION_MODEL_ID`、`VISION_TIMEOUT`、`VISION_MAX_IMAGES_PER_PDF`、`VISION_MIN_WIDTH`、`VISION_MIN_HEIGHT`、`VISION_MAX_IMAGE_BYTES`、`AGENT_MINI_INCLUDE_IMAGE_CAPTIONS_IN_RETRIEVAL`、`AGENT_MINI_IMAGE_CAPTION_MAX_CHARS`，以及 Qdrant 的 `AGENT_MINI_VECTOR_STORE_PROVIDER`、`QDRANT_URL`、`QDRANT_API_KEY`、`QDRANT_COLLECTION`、`QDRANT_VECTOR_SIZE`、`QDRANT_DISTANCE`、`QDRANT_TIMEOUT`。验证器只加载项目 allowlist 中的键并忽略其余 `.env` 键：凭据只显示 `api_key_configured` 布尔值；还会显示非敏感的 provider、model、安全 URL 的 scheme/host、embedding/Qdrant 维度、timeout、batch size、重试参数和视觉 limits。它不会输出 key 值、URL query/嵌入凭据、Authorization header、caption 或 provider 响应正文。
 
-OpenAI-compatible Embedding 默认每批请求失败后最多额外重试 2 次，并以 1 秒、2 秒指数退避。仅 `timeout`、连接异常、HTTP 408/429/5xx 会重试；鉴权/配置类 4xx、非法 URL、无效 JSON、向量数量或维度错误会立即失败。该策略不作用于视觉、LLM 或 Qdrant；按默认 30 秒超时计算，单个持续失败批次的最坏等待约 93 秒。
+OpenAI-compatible Embedding 默认每批请求失败后最多额外重试 2 次，并以 1 秒、2 秒指数退避。仅 `timeout`、连接异常、响应体传输中断、HTTP 408/429/5xx 会重试；鉴权/配置类 4xx、非法 URL、无效 JSON、向量数量或维度错误会立即失败。该策略不作用于视觉、LLM 或 Qdrant；按默认 30 秒超时计算，单个持续失败批次的最坏等待约 93 秒。
 
 正式的 ingest、query、evaluate、MCP 和 Dashboard 入口会在构造 `Settings` 前自动读取当前工作目录的 `.env`，但只导入上述项目 allowlist；其他键不会进入进程环境。CLI 入口可用 `--env-file <path>` 显式选择凭据文件，显式路径不存在时会立即报错，且不会回退到根目录 `.env`。例如：
 

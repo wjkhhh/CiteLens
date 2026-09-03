@@ -1,10 +1,13 @@
 # 功能：验证真实服务 provider adapter 的 HTTP 请求与响应解析契约。
 from __future__ import annotations
 
+from http.client import IncompleteRead
+
 import pytest
 
+import agent_mini.libs.http as http_module
 from agent_mini.libs.embedding.openai_compatible import OpenAICompatibleEmbedding
-from agent_mini.libs.http import JsonHttpError
+from agent_mini.libs.http import JsonHttpClient, JsonHttpError
 from agent_mini.libs.llm.openai_compatible import OpenAICompatibleLLM
 
 
@@ -180,6 +183,52 @@ def test_openai_compatible_embedding_retries_other_transient_failures(error):
 
     assert vectors == [[0.1, 0.2]]
     assert len(http.requests) == 2
+    assert delays == [0.5]
+
+
+def test_openai_compatible_embedding_retries_incomplete_http_response(monkeypatch):
+    """响应体传输中断未被 HTTP 层归一化时，本测试必须失败。"""
+    responses: list[bytes | Exception] = [
+        IncompleteRead(b'{"data":['),
+        b'{"data":[{"embedding":[0.1,0.2]}]}',
+    ]
+
+    class FakeResponse:
+        def __init__(self, payload: bytes | Exception) -> None:
+            self.payload = payload
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args) -> None:
+            return None
+
+        def read(self) -> bytes:
+            if isinstance(self.payload, Exception):
+                raise self.payload
+            return self.payload
+
+    monkeypatch.setattr(
+        http_module,
+        "urlopen",
+        lambda _request, timeout: FakeResponse(responses.pop(0)),
+    )
+    delays: list[float] = []
+    embedding = OpenAICompatibleEmbedding(
+        api_key="secret",
+        base_url="https://embedding.example/v1",
+        model="embedding-model",
+        dimension=2,
+        max_retries=1,
+        retry_backoff_seconds=0.5,
+        sleeper=delays.append,
+        http=JsonHttpClient(),
+    )
+
+    vectors = embedding.embed_texts(["alpha"])
+
+    assert vectors == [[0.1, 0.2]]
+    assert responses == []
     assert delays == [0.5]
 
 

@@ -232,7 +232,7 @@ powershell -ExecutionPolicy Bypass -File scripts/verify.ps1
 - [x] Windows CLI JSON 输出在 stdout 编码无法表示 Unicode 时自动转义；一次性 `query.py` 会同步等待可预热 reranker，避免进程退出前永久回退 RRF。
 - [x] 2026-09-02 收口验证：`scripts/verify.ps1 -SkipInstall` 通过 Ruff check/format、403 个 pytest、sdist/wheel build 和 4 个离线 E2E。
 - [x] 2026-09-03 P1 质量修复收口验证：Ruff check/format、406 个 pytest、sdist/wheel build 和 4 个离线 E2E 全部通过。
-- [x] 2026-09-03 Embedding 稳定性加固：OpenAI-compatible adapter 默认对 timeout、连接异常、HTTP 408/429/5xx 额外重试 2 次并按 1s/2s 退避；永久性 4xx 与响应契约错误不重试，配置/YAML/env allowlist/安全诊断均已覆盖。
+- [x] 2026-09-03 Embedding 稳定性加固：OpenAI-compatible adapter 默认对 timeout、连接异常、响应体传输中断、HTTP 408/429/5xx 额外重试 2 次并按 1s/2s 退避；永久性 4xx 与响应契约错误不重试，配置/YAML/env allowlist/安全诊断均已覆盖。
 - [x] 当前阿里云 `qwen3.7-text-embedding` 最小 live smoke 返回 1 个 1024 维向量，耗时约 3.88 s；完整验证通过 Ruff check/format、413 个 pytest、sdist/wheel build 和 4 个离线 E2E。
 - [x] 真实视觉九图工程基线保持显式 opt-in，不进入默认验证；输出不包含 caption、密钥或 provider 响应正文，单图失败会安全归类并继续完成其余用例。
 - [x] 2026-09-03 当前火山视觉配置实测 9/9 请求成功，概念组命中 14/20（`0.7000`）、整例通过 5/9（`0.5556`）；平均/P50/P95/最大延迟为 `28.34/22.15/53.55/53.55 s`，9 次均报告 usage，共 `18,176 tokens`。
