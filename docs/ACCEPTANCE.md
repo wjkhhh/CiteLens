@@ -222,7 +222,7 @@ powershell -ExecutionPolicy Bypass -File scripts/verify.ps1
 
 - [x] 默认仍使用本地 `HashEmbedding`，`providers.vision=none` 且 `vision.enabled=false`；默认 ingest/query/MCP/Dashboard/`scripts/verify.ps1` 不调用网络。
 - [x] 火山 Embedding 与 Vision 使用 `volcengine`、`openai_compatible`、`openai-compatible` alias，受忽略 YAML/.env 模板分离非机密配置和真实密钥；YAML 拒绝四类明文 secret，`.env` allowlist、HTTPS/loopback HTTP 和错误脱敏均受测试约束。
-- [x] ingest/query/MCP/Dashboard 正式入口在构造 Settings 前自动加载默认 `.env` 或显式 `--env-file`，只接受项目 allowlist；provider 导入与完整验证前强制禁用第三方 dotenv 自动发现。
+- [x] ingest/query/evaluate/MCP/Dashboard 正式入口在构造 Settings 前自动加载默认 `.env` 或显式 `--env-file`，只接受项目 allowlist；provider 导入与完整验证前强制禁用第三方 dotenv 自动发现。
 - [x] embedding 实际维度、`providers.embedding_dimension` 与 Qdrant `vector_size` 必须一致；模型、endpoint 或维度变更后要求重建索引并重新校准。
 - [x] 视觉默认限制为 20 个图片引用/PDF、64×64 px、4 MiB、60 s；图片仅在内存处理、SHA256 去重，失败不阻断文本摄取。caption 经 `index_text`、citation、MCP、Dashboard、Trace 流转，原始正文不变。
 - [x] `scripts/check_external_config.py` 只输出安全诊断；`scripts/verify_volcengine_services.ps1` 必须显式提供本机 settings/env。缺凭据/关闭服务为 `SKIP`，显式不完整/失败为非零 `FAIL`；离线 fake-provider 测试不是 live 连通声明。
@@ -243,6 +243,7 @@ powershell -ExecutionPolicy Bypass -File scripts/verify.ps1
 - [x] `scripts/prepare_public_benchmark.py` 提供 `list/fetch/convert`，只接受三个固定数据集、正整数 PDF 数量和显式总容量上限；任意 URL、非 HTTPS、非官方重定向、越界路径、无效 PDF、超限响应和冲突文件均被拒绝。
 - [x] 下载来源清单记录稳定 URL、最终主机、大小和 SHA256，不保留 Hugging Face CDN 临时签名 URL；所有第三方样本位于被忽略的 `data/benchmarks/`。
 - [x] 实机受限抽样完成：MMLongBench-Doc 为 2 PDF/13 retrieval/9 vision-review，FinanceBench 为 2 PDF/5 retrieval/5 vision-review，olmOCR-Bench 为 2 PDF/3 parser cases；未调用 Embedding、LLM 或视觉模型。
+- [x] 公开检索黄金集携带与摄取清单一致的独立 collection；evaluate CLI 复用安全 runtime loader，支持显式 `--env-file`，避免外部 provider 评测误查默认 collection 或漏载凭据。
 - [x] 公开基准接入收口验证通过 Ruff check/format（153 files）、444 个 pytest、sdist/wheel build 和 4 个离线 E2E；网络只用于显式公开 PDF 下载验收。
 
 当前剩余风险：当前 18 个检索用例和 9 个视觉用例的样本量都较小；`min_rerank_score=-3.0` 是 MMARCO 模型专属 logit 阈值，扩充业务语料或更换模型后必须重跑校准。Embedding 重试只能降低瞬时网络故障影响，持续故障下单批最坏等待约 93 秒。一次性 CLI 的 CrossEncoder 实机冷启动约 95 秒。视觉基线的概念覆盖率和整例通过率仅为 `0.7000/0.5556`，P95 为 53.55 秒，尚未达到可定义的生产 SLA；fixture 不能代表真实业务图表，且当前只记录 token、没有可靠单价，不能给出货币成本。本机 `.env` 仍不是生产 Secret Manager。OCR、视觉重试/批量并发/缓存、出站网络策略、部署/认证/多租户仍在 backlog，未进入阶段 I。

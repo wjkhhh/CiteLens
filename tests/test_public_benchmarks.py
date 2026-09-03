@@ -95,6 +95,7 @@ def test_convert_mmlongbench_creates_retrieval_and_manual_vision_files(tmp_path:
         "expected_chunk_ids": [],
         "expected_sources": [str(document)],
         "expected_answerable": True,
+        "collection": "public-mmlongbench-doc",
     }
     assert golden[1]["expected_answerable"] is False
     assert review == {
@@ -158,6 +159,7 @@ def test_convert_financebench_uses_zero_based_evidence_without_changing_source(
     )
     assert summary["document_count"] == 1
     assert golden["expected_sources"] == [str(document)]
+    assert golden["collection"] == "public-financebench"
     assert review["evidence_pages_zero_based"] == [4]
     assert review["filename"] == "ACME_2024_10K.pdf"
 

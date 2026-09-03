@@ -131,6 +131,11 @@ $env:AGENT_MINI_RERANKER_PROVIDER='cross_encoder'
 
 ```powershell
 .\.venv\Scripts\python.exe scripts\evaluate.py --golden data\golden\minimal.jsonl
+
+# 使用外部 provider 时显式选择受忽略的本机配置和凭据文件
+.\.venv\Scripts\python.exe scripts\evaluate.py `
+  --golden data\golden\minimal.jsonl `
+  --settings config\settings.volcengine.local.yaml --env-file .env
 ```
 
 golden JSONL case 示例：
@@ -189,7 +194,7 @@ golden JSONL case 示例：
   --output-dir data\benchmarks\financebench --limit 5
 ```
 
-`retrieval-golden.jsonl` 的 `expected_sources` 与 `ingest-manifest.jsonl` 使用同一字符串；后续摄取必须原样传入该路径，否则来源匹配指标会失真。FinanceBench 的 `evidence_pages_zero_based` 明确保留上游从 0 开始的页码，转成人工视觉黄金集时需加 1。MMLongBench-Doc 上游声明数据限研究和非商业用途；所有来源在再分发前都应复核上游许可。
+`retrieval-golden.jsonl` 的 `expected_sources` 与 `ingest-manifest.jsonl` 使用同一字符串，并携带相同的独立 `collection`；后续摄取必须原样传入清单中的路径和 collection，否则来源匹配指标会失真。FinanceBench 的 `evidence_pages_zero_based` 明确保留上游从 0 开始的页码，转成人工视觉黄金集时需加 1。MMLongBench-Doc 上游声明数据限研究和非商业用途；所有来源在再分发前都应复核上游许可。
 
 ## MCP Stdio Server
 
@@ -260,7 +265,7 @@ YAML 仅填写非机密值：`providers.embedding`、`providers.embedding_dimens
 
 OpenAI-compatible Embedding 默认每批请求失败后最多额外重试 2 次，并以 1 秒、2 秒指数退避。仅 `timeout`、连接异常、HTTP 408/429/5xx 会重试；鉴权/配置类 4xx、非法 URL、无效 JSON、向量数量或维度错误会立即失败。该策略不作用于视觉、LLM 或 Qdrant；按默认 30 秒超时计算，单个持续失败批次的最坏等待约 93 秒。
 
-正式的 ingest、query、MCP 和 Dashboard 入口会在构造 `Settings` 前自动读取当前工作目录的 `.env`，但只导入上述项目 allowlist；其他键不会进入进程环境。四个入口均可用 `--env-file <path>` 显式选择凭据文件，显式路径不存在时会立即报错，且不会回退到根目录 `.env`。例如：
+正式的 ingest、query、evaluate、MCP 和 Dashboard 入口会在构造 `Settings` 前自动读取当前工作目录的 `.env`，但只导入上述项目 allowlist；其他键不会进入进程环境。CLI 入口可用 `--env-file <path>` 显式选择凭据文件，显式路径不存在时会立即报错，且不会回退到根目录 `.env`。例如：
 
 ```powershell
 .\.venv\Scripts\python.exe scripts\query.py `

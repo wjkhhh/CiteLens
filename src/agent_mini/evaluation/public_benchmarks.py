@@ -261,6 +261,7 @@ def _convert_mmlongbench(source: Path, output: Path, limit: int) -> dict[str, An
                 question=question,
                 sources=[source / "data" / "documents" / filename],
                 answerable=not _is_not_answerable(answer),
+                collection="public-mmlongbench-doc",
             )
         )
         if _has_visual_evidence(evidence_sources):
@@ -313,6 +314,7 @@ def _convert_financebench(source: Path, output: Path, limit: int) -> dict[str, A
                 question=question,
                 sources=sources,
                 answerable=not _is_not_answerable(answer),
+                collection="public-financebench",
             )
         )
         pages = [
@@ -658,12 +660,19 @@ def _finance_evidence_names(evidence: list[Any], fallback: str) -> list[str]:
     return names or [fallback]
 
 
-def _retrieval_case(*, question: str, sources: Iterable[Path], answerable: bool) -> dict[str, Any]:
+def _retrieval_case(
+    *,
+    question: str,
+    sources: Iterable[Path],
+    answerable: bool,
+    collection: str,
+) -> dict[str, Any]:
     return {
         "query": question,
         "expected_chunk_ids": [],
         "expected_sources": [str(path) for path in sources],
         "expected_answerable": answerable,
+        "collection": collection,
     }
 
 
