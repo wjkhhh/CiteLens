@@ -74,7 +74,7 @@ powershell -ExecutionPolicy Bypass -File scripts\verify.ps1
 
 说明：
 
-- 默认 parser 链为 MarkItDown first；主 parser 缺依赖、转换失败或文本质量不合格时，继续尝试 PyMuPDF。
+- `pdf.parser` 支持 `markitdown`（默认，保留 Markdown 表格结构并在失败时回退 PyMuPDF）和 `pymupdf`（只使用 PyMuPDF，保留真实页边界且通常更快）；也可用 allowlist 中的 `AGENT_MINI_PDF_PARSER` 覆盖。切换到 PyMuPDF 会写入 `pdf-loader-v3:pymupdf`，使文档版本变化可触发重建。
 - 成功结果会保留 `parser`、`page_count`、`fallback_used`、`parser_attempts` 和 `pdf_quality` metadata；摄取 trace 的 `load` 阶段也会记录 parser、fallback 和质量结果。
 - 扫描件尚未接入 OCR；当所有 parser 只能得到不可用文本时，会明确提示可能需要 OCR。
 - 复杂表格、页眉页脚和版面还原不属于当前质量基准，仍需后续增强。
@@ -145,6 +145,8 @@ golden JSONL case 示例：
 ```
 
 评估输出包含 case 明细和平均指标，例如 `hit`、`mrr`、`no_answer_correct`、`source_coverage`。Golden case 可选提供 `expected_evidence_texts`；存在该字段时还会输出 `evidence_text_recall`，它对全部 Top-K chunk 与每条上游证据正文做 NFKC/casefold 词元多重集覆盖，再对多条证据取平均。没有证据正文的 case 不输出该指标，也不进入其平均值。当使用支持预热的本地 reranker 时，`evaluate.py` 会在第一条 case 前同步等待模型 ready，确保整批用例使用一致的精排路径；因此 CrossEncoder 冷启动会增加评测启动时间。
+
+Golden case 提供一基 `expected_pages` 时，还会输出 `page_hit`、`page_rank` 和 `page_mrr`；未提供页码的旧用例不输出这些字段，也不进入页码平均值。`page_rank` 的平均只覆盖命中页，整体页级质量应优先看 `page_hit/page_mrr`。
 
 ### 可选生成质量评估
 
@@ -265,6 +267,8 @@ Copy-Item .env.volcengine.example .env
 YAML 仅填写非机密值：`pdf.parser`（`markitdown` 或 `pymupdf`）；`providers.embedding`、`providers.embedding_dimension`、`providers.vector_store`、`providers.sparse_store`、`providers.vision`；`embedding.base_url/model/batch_size/timeout/max_retries/retry_backoff_seconds`；`vision.enabled/base_url/model/timeout/max_images_per_pdf/min_width/min_height/max_image_bytes`；`image_captions.include_in_retrieval/max_chars_per_caption`；可选 `qdrant.url/collection/vector_size/distance/timeout`。将模板中的 endpoint/model 替换为实际火山 endpoint 或 model ID。四类 YAML 路径 `embedding.api_key`、`vision.api_key`、`llm.api_key`、`qdrant.api_key` 即使为空也会被拒绝。
 
 `.env`（根目录，受忽略）只按需保存 `EMBED_API_KEY`、`VISION_API_KEY`、`LLM_API_KEY`、`QDRANT_API_KEY` 等机密值，非机密模型和 endpoint 优先保留在本地 YAML。受控环境也可覆盖：`AGENT_MINI_EMBEDDING_PROVIDER`、`EMBED_MODEL_TYPE`、`EMBED_MODEL_NAME`、`EMBED_BASE_URL`、`EMBED_BATCH_SIZE`、`EMBED_TIMEOUT`、`EMBED_MAX_RETRIES`、`EMBED_RETRY_BACKOFF_SECONDS`、`EMBEDDING_DIMENSION`、`AGENT_MINI_ENABLE_VISION`、`AGENT_MINI_VISION_PROVIDER`、`VISION_BASE_URL`、`VISION_MODEL_ID`、`VISION_TIMEOUT`、`VISION_MAX_IMAGES_PER_PDF`、`VISION_MIN_WIDTH`、`VISION_MIN_HEIGHT`、`VISION_MAX_IMAGE_BYTES`、`AGENT_MINI_INCLUDE_IMAGE_CAPTIONS_IN_RETRIEVAL`、`AGENT_MINI_IMAGE_CAPTION_MAX_CHARS`，以及 Qdrant 的 `AGENT_MINI_VECTOR_STORE_PROVIDER`、`QDRANT_URL`、`QDRANT_API_KEY`、`QDRANT_COLLECTION`、`QDRANT_VECTOR_SIZE`、`QDRANT_DISTANCE`、`QDRANT_TIMEOUT`。验证器只加载项目 allowlist 中的键并忽略其余 `.env` 键：凭据只显示 `api_key_configured` 布尔值；还会显示非敏感的 provider、model、安全 URL 的 scheme/host、embedding/Qdrant 维度、timeout、batch size、重试参数和视觉 limits。它不会输出 key 值、URL query/嵌入凭据、Authorization header、caption 或 provider 响应正文。
+
+`AGENT_MINI_PDF_PARSER` 同样在安全 allowlist 中；它是非机密覆盖项，推荐长期配置写在 YAML 的 `pdf.parser`，临时 A/B 再使用环境变量。
 
 OpenAI-compatible Embedding 默认每批请求失败后最多额外重试 2 次，并以 1 秒、2 秒指数退避。仅 `timeout`、连接异常、响应体传输中断、HTTP 408/429/5xx 会重试；鉴权/配置类 4xx、非法 URL、无效 JSON、向量数量或维度错误会立即失败。该策略不作用于视觉、LLM 或 Qdrant；按默认 30 秒超时计算，单个持续失败批次的最坏等待约 93 秒。
 
@@ -464,4 +468,6 @@ Dense confidence 的正例最低 `0.49345` 与负例最高 `0.50195` 重叠，�
 
 同日完成公开 PDF 真实检索基线：MMLLongBench-Doc 的 2 份 PDF 共 76 chunks、13 个用例，Hit@3/MRR/source coverage 为 `0.9231/0.9231/0.9231`，no-answer accuracy 为 `0.7692`；FinanceBench 的 2 份 PDF 共 1,816 chunks、5 个用例，对应指标为 `0.8000/0.8000/0.8000/0.8000`。合并 18 个用例为 Hit@3/MRR/source coverage `0.8889/0.8889/0.8889`、no-answer accuracy `0.7778`。18/18 条 trace 均为 CrossEncoder `ready`，没有 fallback、超时或错误；正式集合仍保持 56 points，公开数据分别写入独立 Qdrant collection。这里的 hit/MRR 只按来源文件匹配，不能替代答案证据或最终回答正确率。
 
-公开样本暴露了阈值外推边界：两个正例被 `min_rerank_score=-3.0` 拒绝（MML `-3.0318`、Finance `-5.8116`），同时 MML 的两个难负例因与正文高度相似而被放行（`1.6995/1.1555`）。因此不直接下调生产阈值；后续应增加 chunk/page 级证据标注与更多语义负例，再评估分数据域阈值或独立 answerability verifier。本轮实现与记录后的完整离线验证通过 Ruff check/format、447 个 pytest、sdist/wheel build 和 4 个离线 E2E。
+同日完成 MarkItDown/PyMuPDF 隔离 A/B：PyMuPDF 的 MMLLongBench 为 96 chunks，Hit@3/MRR/no-answer 与 MarkItDown 相同，page hit/MRR 从 `0/0` 提升到 `0.8182/0.5606`；FinanceBench 为 2,056 chunks，来源级指标与拒答准确率保持 `0.8`，page hit/MRR 为 `0.2/0.1`，但 evidence recall 从 `0.3528` 降至 `0.2989`。四份 PDF 的纯解析探针中 PyMuPDF 约快 12 倍且能保留物理页边界，但不保留 MarkItDown 的 Markdown 表格管道结构。因此默认继续使用 MarkItDown；页码优先的叙述型文档可显式选择 PyMuPDF，复杂财务表格仍优先 MarkItDown。FinanceBench 证据文本在 golden 指定物理页可完整离线匹配，低 page hit 属于检索排序问题，不是页码偏移。
+
+公开样本暴露了阈值外推边界：两个正例被 `min_rerank_score=-3.0` 拒绝（MML `-3.0318`、Finance `-5.8116`），同时 MML 的两个难负例因与正文高度相似而被放行（`1.6995/1.1555`）。因此不直接下调生产阈值；后续应增加 chunk/page 级证据标注与更多语义负例，再评估分数据域阈值或独立 answerability verifier。本轮实现与记录后的完整离线验证通过 Ruff check/format、457 个 pytest、sdist/wheel build 和 4 个离线 E2E。
