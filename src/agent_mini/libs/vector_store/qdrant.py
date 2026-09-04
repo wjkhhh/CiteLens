@@ -37,8 +37,11 @@ class QdrantVectorStore(BaseVectorStore):
         self.api_key = api_key or ""
         self.timeout = timeout
         self.http = http or JsonHttpClient()
+        self._collection_ready = False
 
     def ensure_collection(self) -> None:
+        if self._collection_ready:
+            return
         try:
             self.http.request_json(
                 "GET",
@@ -46,16 +49,17 @@ class QdrantVectorStore(BaseVectorStore):
                 headers=self._headers(),
                 timeout=self.timeout,
             )
-            return
-        except JsonHttpError:
-            pass
-        self.http.request_json(
-            "PUT",
-            self._collection_url(),
-            headers=self._headers(),
-            payload={"vectors": {"size": self.vector_size, "distance": self.distance}},
-            timeout=self.timeout,
-        )
+        except JsonHttpError as exc:
+            if exc.status_code != 404:
+                raise
+            self.http.request_json(
+                "PUT",
+                self._collection_url(),
+                headers=self._headers(),
+                payload={"vectors": {"size": self.vector_size, "distance": self.distance}},
+                timeout=self.timeout,
+            )
+        self._collection_ready = True
 
     def upsert(self, records: list[ChunkRecord]) -> int:
         if not records:
@@ -73,6 +77,7 @@ class QdrantVectorStore(BaseVectorStore):
             )
         if not points:
             return 0
+        self.ensure_collection()
         self.http.request_json(
             "PUT",
             self._points_url("?wait=true"),
@@ -130,18 +135,23 @@ class QdrantVectorStore(BaseVectorStore):
         if not ids:
             return 0
         requested_point_ids = [_qdrant_point_id(item) for item in ids]
-        response = self.http.request_json(
-            "POST",
-            self._points_url("/scroll"),
-            headers=self._headers(),
-            payload={
-                "filter": {"must": [{"has_id": requested_point_ids}]},
-                "limit": len(requested_point_ids),
-                "with_payload": True,
-                "with_vector": False,
-            },
-            timeout=self.timeout,
-        )
+        try:
+            response = self.http.request_json(
+                "POST",
+                self._points_url("/scroll"),
+                headers=self._headers(),
+                payload={
+                    "filter": {"must": [{"has_id": requested_point_ids}]},
+                    "limit": len(requested_point_ids),
+                    "with_payload": True,
+                    "with_vector": False,
+                },
+                timeout=self.timeout,
+            )
+        except JsonHttpError as exc:
+            if exc.status_code == 404:
+                return 0
+            raise
         result = response.get("result", {})
         if not isinstance(result, dict):
             raise ValueError("Qdrant scroll response result must be an object.")

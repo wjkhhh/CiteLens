@@ -252,10 +252,14 @@ powershell -ExecutionPolicy Bypass -File scripts/verify.ps1
 - [x] Golden schema 向后兼容地支持可选 `expected_evidence_texts` 与一基 `expected_pages`；无证据正文的旧用例保持原输出，不进入 evidence 平均值。
 - [x] FinanceBench 转换保留 5/5 条上游证据正文并将零基页码规范化为一基；MMLLongBench-Doc 保留 11 条可回答用例的上游页码，不伪造不存在的证据正文。
 - [x] 轻量评分器按全部 Top-K 文本计算确定性 `evidence_text_recall`；FinanceBench 5 例真实平均为 `0.3528`，四个有结果用例平均为 `0.4409`。
-- [x] `pdf.parser` 支持 `markitdown|pymupdf`，默认行为保持 MarkItDown-first fallback；安全 `.env` allowlist 接受 `AGENT_MINI_PDF_PARSER`，非法值在 provider 工厂明确失败。
+- [x] `pdf.parser` 支持 `markitdown|pymupdf|hybrid`，默认行为保持 MarkItDown-first fallback；安全 `.env` allowlist 接受 `AGENT_MINI_PDF_PARSER`，非法值在 provider 工厂明确失败。
 - [x] 显式 PyMuPDF 模式只使用 PyMuPDF，文档记录 `pdf-loader-v3:pymupdf`、真实 `page_count` 与 chunk 页码；切回默认版本也会使索引版本变化。
 - [x] Golden 有 `expected_pages` 时输出 `page_hit/page_rank/page_mrr`，旧用例不输出页码指标；MMLLongBench/FinanceBench 的隔离真实 A/B 已完成。
 - [x] A/B 后保持默认 MarkItDown：PyMuPDF 的 MML page hit/MRR 为 `0.8182/0.5606`，Finance page hit/MRR 为 `0.2/0.1` 且 evidence recall 降至 `0.2989`；正式 Qdrant 集合仍为 56 points。
+- [x] 实验性 hybrid 以 MarkItDown 正文映射 PyMuPDF 物理页，写入 `pdf-loader-v4:hybrid` 与映射诊断 metadata；任一后端失败或返回不可用文本时可结构化降级，空物理页不会导致后续页码前移。
+- [x] hybrid 隔离 A/B 完成：MML 77 chunks，page hit/MRR 为 `0.8182/0.7121`；Finance 1,825 chunks，page hit/MRR 为 `0/0`、evidence recall 为 `0.2819`。默认 parser 不变，财务表格证据排序继续留在 backlog。
+- [x] Qdrant upsert 会先探测并仅在 404 时创建 collection；401 等错误不再被误当成缺库，缺失 collection 上的按 ID 补偿删除返回 0，首次摄取与 WAL 恢复已实机覆盖。
+- [x] 2026-09-04 收口验证通过 Ruff check/format（153 files）、469 个 pytest、sdist/wheel build 和 4 个离线 E2E。
 
 当前剩余风险：当前公开检索基线仅 18 个用例；FinanceBench 已保留证据正文，但 MMLLongBench-Doc 仍只有来源和页码。`min_rerank_score=-3.0` 是 MMARCO 模型专属 logit 阈值，在新数据域已出现正例误拒和语义负例误放，扩充业务语料或更换模型后必须重跑校准。Embedding 重试只能降低瞬时网络故障影响，持续故障下单批最坏等待约 93 秒。一次性 CLI 的 CrossEncoder 实机冷启动约 95 秒。视觉基线的概念覆盖率和整例通过率仅为 `0.7000/0.5556`，P95 为 53.55 秒，尚未达到可定义的生产 SLA；fixture 不能代表真实业务图表，且当前只记录 token、没有可靠单价，不能给出货币成本。本机 `.env` 仍不是生产 Secret Manager。OCR、视觉重试/批量并发/缓存、出站网络策略、部署/认证/多租户仍在 backlog，未进入阶段 I。
 

@@ -137,6 +137,15 @@ class HybridPdfParser:
     def parse(self, path: Path) -> PdfParserOutput:
         markdown_text, markdown_error = _try_parse_text(self._markdown_parser, path)
         page_text, page_error = _try_parse_text(self._page_parser, path)
+        quality_policy = PdfTextQualityPolicy()
+        if markdown_text is not None and not quality_policy.evaluate(markdown_text).acceptable:
+            markdown_text = None
+            markdown_error = PdfParserConversionError(
+                "Hybrid Markdown parser returned unusable text."
+            )
+        if page_text is not None and not quality_policy.evaluate(page_text).acceptable:
+            page_text = None
+            page_error = PdfParserConversionError("Hybrid page parser returned unusable text.")
 
         if markdown_text is None and page_text is None:
             if isinstance(markdown_error, PdfParserDependencyError) and isinstance(

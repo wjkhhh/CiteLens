@@ -6,7 +6,7 @@ agent-mini 是一个本地优先的 Python RAG MCP Server 项目。阶段 H（M2
 
 - Python 包结构：`src/agent_mini/`、`tests/`、`pyproject.toml`
 - 配置加载：`Settings.load()` 支持 YAML 和环境变量覆盖
-- PDF 摄取：MarkItDown first，PyMuPDF fallback，输出 canonical Markdown
+- PDF 摄取：MarkItDown first、PyMuPDF fallback；可选 hybrid 将 Markdown 结构映射到物理页
 - 文件完整性：SHA256 + SQLite 摄取历史，支持重复文件跳过
 - Chunking：保留 `source`、`page`、`chunk_index`、offset metadata
 - Dense 索引：当前本地 JSON 版 `ChromaStore`
@@ -74,10 +74,10 @@ powershell -ExecutionPolicy Bypass -File scripts\verify.ps1
 
 说明：
 
-- `pdf.parser` 支持 `markitdown`（默认，保留 Markdown 表格结构并在失败时回退 PyMuPDF）和 `pymupdf`（只使用 PyMuPDF，保留真实页边界且通常更快）；也可用 allowlist 中的 `AGENT_MINI_PDF_PARSER` 覆盖。切换到 PyMuPDF 会写入 `pdf-loader-v3:pymupdf`，使文档版本变化可触发重建。
-- 成功结果会保留 `parser`、`page_count`、`fallback_used`、`parser_attempts` 和 `pdf_quality` metadata；摄取 trace 的 `load` 阶段也会记录 parser、fallback 和质量结果。
+- `pdf.parser` 支持 `markitdown`（默认，保留 Markdown 表格结构并在失败时回退 PyMuPDF）、`pymupdf`（只使用 PyMuPDF，保留真实页边界且通常更快）和实验性的 `hybrid`（以 MarkItDown 为正文、用 PyMuPDF 映射物理页）；也可用 allowlist 中的 `AGENT_MINI_PDF_PARSER` 覆盖。显式模式分别写入 `pdf-loader-v3:pymupdf` 或 `pdf-loader-v4:hybrid`，使文档版本变化可触发重建。
+- 成功结果会保留 `parser`、`page_count`、`fallback_used`、`parser_attempts` 和 `pdf_quality` metadata；hybrid 还记录 `hybrid_mode`、物理页数、成功映射块数和低置信块数。摄取 trace 的 `load` 阶段也会记录 parser、fallback 和质量结果。
 - 扫描件尚未接入 OCR；当所有 parser 只能得到不可用文本时，会明确提示可能需要 OCR。
-- 复杂表格、页眉页脚和版面还原不属于当前质量基准，仍需后续增强。
+- hybrid 不改变默认模式：它已改善叙述型 PDF 页定位，但财务表格的证据召回仍取决于检索排序；扫描表格、页眉页脚和高级版面还原仍需后续增强。
 - 项目不进行商业发布，因此 PyMuPDF 的商业许可证不是当前项目风险；若未来改为商业分发，需重新复核适用许可。
 - 当前 CLI 支持单文件摄取，目录批量摄取后续扩展。
 
@@ -246,7 +246,7 @@ Dashboard 是可选的本地单用户管理台，不包含登录、权限、多�
 - AGENT_MINI_SETTINGS
 - AGENT_MINI_DATA_DIR
 - AGENT_MINI_LOG_DIR
-- AGENT_MINI_PDF_PARSER（`markitdown` 或 `pymupdf`）
+- AGENT_MINI_PDF_PARSER（`markitdown`、`pymupdf` 或实验性的 `hybrid`）
 - AGENT_MINI_EMBEDDING_PROVIDER / AGENT_MINI_VECTOR_STORE_PROVIDER / AGENT_MINI_SPARSE_STORE_PROVIDER
 - EMBED_MODEL_TYPE / EMBED_MODEL_NAME / EMBED_BASE_URL / EMBED_API_KEY / EMBED_BATCH_SIZE / EMBED_TIMEOUT / EMBED_MAX_RETRIES / EMBED_RETRY_BACKOFF_SECONDS
 - QDRANT_URL / QDRANT_API_KEY / QDRANT_COLLECTION / QDRANT_VECTOR_SIZE
@@ -469,5 +469,7 @@ Dense confidence 的正例最低 `0.49345` 与负例最高 `0.50195` 重叠，�
 同日完成公开 PDF 真实检索基线：MMLLongBench-Doc 的 2 份 PDF 共 76 chunks、13 个用例，Hit@3/MRR/source coverage 为 `0.9231/0.9231/0.9231`，no-answer accuracy 为 `0.7692`；FinanceBench 的 2 份 PDF 共 1,816 chunks、5 个用例，对应指标为 `0.8000/0.8000/0.8000/0.8000`。合并 18 个用例为 Hit@3/MRR/source coverage `0.8889/0.8889/0.8889`、no-answer accuracy `0.7778`。18/18 条 trace 均为 CrossEncoder `ready`，没有 fallback、超时或错误；正式集合仍保持 56 points，公开数据分别写入独立 Qdrant collection。这里的 hit/MRR 只按来源文件匹配，不能替代答案证据或最终回答正确率。
 
 同日完成 MarkItDown/PyMuPDF 隔离 A/B：PyMuPDF 的 MMLLongBench 为 96 chunks，Hit@3/MRR/no-answer 与 MarkItDown 相同，page hit/MRR 从 `0/0` 提升到 `0.8182/0.5606`；FinanceBench 为 2,056 chunks，来源级指标与拒答准确率保持 `0.8`，page hit/MRR 为 `0.2/0.1`，但 evidence recall 从 `0.3528` 降至 `0.2989`。四份 PDF 的纯解析探针中 PyMuPDF 约快 12 倍且能保留物理页边界，但不保留 MarkItDown 的 Markdown 表格管道结构。因此默认继续使用 MarkItDown；页码优先的叙述型文档可显式选择 PyMuPDF，复杂财务表格仍优先 MarkItDown。FinanceBench 证据文本在 golden 指定物理页可完整离线匹配，低 page hit 属于检索排序问题，不是页码偏移。
+
+2026-09-04 完成实验性 hybrid 解析器与真实隔离 A/B。MMLLongBench 为 77 chunks，来源 Hit@3/MRR/no-answer 与默认模式保持 `0.9231/0.9231/0.7692`，page hit/MRR 为 `0.8182/0.7121`，页级 MRR 高于纯 PyMuPDF 的 `0.5606`；FinanceBench 为 1,825 chunks，来源 Hit@3/MRR/no-answer 均为 `0.8`，但 page hit/MRR 为 `0/0`、evidence recall 为 `0.2819`。离线证据核对确认黄金证据仍存在于 60、58、27、25 等目标页附近，主要瓶颈是候选召回/排序而非正文丢失。hybrid 因此保持 opt-in，不替换默认 MarkItDown。本轮实机还暴露并修复了新 Qdrant collection 首次 upsert 前未建库、以及缺失 collection 上事务补偿删除不幂等的问题。独立复核补充了两个子解析结果的质量检查：异常或不可用文本都能安全单侧降级。最终完整离线验证通过 Ruff、469 个 pytest、sdist/wheel build 和 4 个离线 E2E。
 
 公开样本暴露了阈值外推边界：两个正例被 `min_rerank_score=-3.0` 拒绝（MML `-3.0318`、Finance `-5.8116`），同时 MML 的两个难负例因与正文高度相似而被放行（`1.6995/1.1555`）。因此不直接下调生产阈值；后续应增加 chunk/page 级证据标注与更多语义负例，再评估分数据域阈值或独立 answerability verifier。本轮实现与记录后的完整离线验证通过 Ruff check/format、457 个 pytest、sdist/wheel build 和 4 个离线 E2E。

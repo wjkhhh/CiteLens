@@ -205,6 +205,32 @@ def test_hybrid_parser_falls_back_to_page_text_when_markdown_parser_fails(tmp_pa
     assert result.metadata["physical_page_count"] == 2
 
 
+def test_hybrid_parser_falls_back_to_page_text_when_markdown_text_is_unusable(tmp_path):
+    parser = HybridPdfParser(
+        markdown_parser=StubParser("markitdown", text=" \n\t"),
+        page_parser=StubParser("pymupdf", text="page one\fpage two"),
+    )
+
+    result = parser.parse(tmp_path / "report.pdf")
+
+    assert result.text == "page one\fpage two"
+    assert result.metadata["hybrid_mode"] == "pymupdf_fallback"
+    assert result.metadata["physical_page_count"] == 2
+
+
+def test_hybrid_parser_falls_back_to_markdown_when_page_text_is_unusable(tmp_path):
+    parser = HybridPdfParser(
+        markdown_parser=StubParser("markitdown", text="# Table\n\n| A | B |"),
+        page_parser=StubParser("pymupdf", text="\f \n"),
+    )
+
+    result = parser.parse(tmp_path / "report.pdf")
+
+    assert result.text == "# Table\n\n| A | B |"
+    assert result.metadata["hybrid_mode"] == "markitdown_fallback"
+    assert result.metadata["physical_page_count"] is None
+
+
 def test_hybrid_parser_raises_normalized_error_when_both_parsers_fail(tmp_path):
     parser = HybridPdfParser(
         markdown_parser=StubParser(

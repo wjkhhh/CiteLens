@@ -222,7 +222,9 @@ rebuild-by-source 不承担首次摄取；source_missing 返回后不改变存�
 - [x] 完成公开样本失败诊断：两个正例被 rerank 阈值拒绝，两个语义相似难负例被放行；不以来源级指标为由下调生产阈值。
 - [x] 扩展 GoldenCase 与公开转换器：可选保留 `expected_evidence_texts` 和一基 `expected_pages`，旧 JSONL 保持兼容；FinanceBench 5/5 例有证据正文，MML 11 个可回答用例保留页码。
 - [x] 增加 Top-K 确定性 `evidence_text_recall` 并完成真实 FinanceBench 复核：5 例平均 `0.3528`，有结果四例平均 `0.4409`，确认来源级命中高估实际证据覆盖。
-- [x] 增加 `pdf.parser=markitdown|pymupdf` 和安全 env 覆盖，PyMuPDF 模式写入独立 parser version 并保留真实页；轻量评测增加向后兼容的 `page_hit/page_rank/page_mrr`。
+- [x] 增加 `pdf.parser=markitdown|pymupdf|hybrid` 和安全 env 覆盖，显式模式写入独立 parser version；轻量评测增加向后兼容的 `page_hit/page_rank/page_mrr`。
 - [x] 完成隔离真实 A/B：PyMuPDF 在 MMLLongBench 的 page hit/MRR 为 `0.8182/0.5606`，但 FinanceBench 仅 `0.2/0.1` 且 evidence recall 从 `0.3528` 降为 `0.2989`，因此不修改全局默认 parser。
-- [ ] 后续质量边界：设计“MarkItDown 表格结构 + PyMuPDF 页定位”的混合解析/页映射，优化证据页排序，补充更多语义负例和真实业务语料，再重新校准 Dense/rerank 双阈值。
+- [x] 完成 opt-in `hybrid`：保留 MarkItDown 正文并用 PyMuPDF 做单调物理页映射，记录映射模式/物理页数/置信块统计，双后端单侧失败可降级；MML page MRR 提升至 `0.7121`。
+- [x] 修复真实隔离摄取暴露的 Qdrant 首次写入缺库和缺库补偿删除问题；只对 404 建库，其他 HTTP 错误保持失败可见。
+- [ ] 后续质量边界：优化 FinanceBench 候选召回与证据页排序，补充更多语义负例和真实业务语料，再重新校准 Dense/rerank 双阈值；hybrid 在 Finance evidence recall 达标前不切换为默认。
 - [ ] 剩余性能优化：一次性 CLI 的 CrossEncoder 冷启动约 95 秒；只有出现严格启动 SLA 时才实施进程隔离预热或常驻模型服务。
