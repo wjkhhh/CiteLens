@@ -7,7 +7,7 @@ paths:
 collections:
   default: agent-mini-real-validation
 pdf:
-  # 可改为 pymupdf 以保留真实页码；切换后会因 parser_version 变化而重建文档索引。
+  # 可改为 pymupdf，或用实验性 hybrid 同时保留 Markdown 结构和物理页映射；切换会触发重建。
   parser: markitdown
 providers:
   embedding: dashscope

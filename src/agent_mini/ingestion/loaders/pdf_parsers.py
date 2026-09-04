@@ -1,17 +1,25 @@
 # 功能：定义 PDF parser adapter、可选依赖边界和文本质量评估。
 from __future__ import annotations
 
+import re
 import unicodedata
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Protocol
 
 
+@dataclass(frozen=True)
+class PdfParserOutput:
+    text: str
+    metadata: dict[str, object]
+
+
 class PdfParser(Protocol):
     name: str
 
-    def parse(self, path: Path) -> str: ...
+    def parse(self, path: Path) -> str | PdfParserOutput: ...
 
 
 class PdfParserError(RuntimeError):
@@ -112,3 +120,145 @@ class PyMuPdfParser:
                 return "\f".join(page.get_text("text", sort=True) for page in document)
         except Exception as exc:
             raise PdfParserConversionError("PyMuPDF failed to convert the PDF.") from exc
+
+
+class HybridPdfParser:
+    name = "hybrid"
+
+    def __init__(
+        self,
+        *,
+        markdown_parser: PdfParser | None = None,
+        page_parser: PdfParser | None = None,
+    ) -> None:
+        self._markdown_parser = markdown_parser or MarkItDownPdfParser()
+        self._page_parser = page_parser or PyMuPdfParser()
+
+    def parse(self, path: Path) -> PdfParserOutput:
+        markdown_text, markdown_error = _try_parse_text(self._markdown_parser, path)
+        page_text, page_error = _try_parse_text(self._page_parser, path)
+
+        if markdown_text is None and page_text is None:
+            if isinstance(markdown_error, PdfParserDependencyError) and isinstance(
+                page_error, PdfParserDependencyError
+            ):
+                raise PdfParserDependencyError(
+                    "Hybrid PDF parser dependencies are unavailable."
+                ) from markdown_error
+            raise PdfParserConversionError("Hybrid PDF parsing failed.") from (
+                markdown_error or page_error
+            )
+
+        if markdown_text is None:
+            assert page_text is not None
+            return PdfParserOutput(
+                text=page_text,
+                metadata={
+                    "hybrid_mode": "pymupdf_fallback",
+                    "physical_page_count": len(page_text.split("\f")),
+                    "mapped_blocks": 0,
+                    "low_confidence_blocks": 0,
+                },
+            )
+
+        if page_text is None:
+            return PdfParserOutput(
+                text=markdown_text,
+                metadata={
+                    "hybrid_mode": "markitdown_fallback",
+                    "physical_page_count": None,
+                    "mapped_blocks": 0,
+                    "low_confidence_blocks": 0,
+                },
+            )
+
+        merged_text, mapped_blocks, low_confidence_blocks = _map_markdown_to_pages(
+            markdown_text,
+            page_text.split("\f"),
+        )
+        return PdfParserOutput(
+            text=merged_text,
+            metadata={
+                "hybrid_mode": "mapped",
+                "physical_page_count": len(page_text.split("\f")),
+                "mapped_blocks": mapped_blocks,
+                "low_confidence_blocks": low_confidence_blocks,
+            },
+        )
+
+
+def _try_parse_text(parser: PdfParser, path: Path) -> tuple[str | None, PdfParserError | None]:
+    try:
+        result = parser.parse(path)
+    except PdfParserError as exc:
+        return None, exc
+    except Exception as exc:
+        error = PdfParserConversionError("PDF parser failed.")
+        error.__cause__ = exc
+        return None, error
+    if isinstance(result, PdfParserOutput):
+        return result.text, None
+    if not isinstance(result, str):
+        return None, PdfParserConversionError("PDF parser returned non-text content.")
+    return result, None
+
+
+def _map_markdown_to_pages(markdown_text: str, physical_pages: list[str]) -> tuple[str, int, int]:
+    if not physical_pages:
+        physical_pages = [""]
+    blocks = [
+        block.strip() for block in re.split(r"\n[ \t]*\n+", markdown_text.strip()) if block.strip()
+    ]
+    if not blocks:
+        return "\f".join("" for _ in physical_pages), 0, 0
+
+    page_tokens = [_token_counts(page) for page in physical_pages]
+    scores = [
+        [_token_recall(_token_counts(block), tokens) for tokens in page_tokens] for block in blocks
+    ]
+    best_pages = [max(range(len(physical_pages)), key=lambda page: row[page]) for row in scores]
+    confident = [row[page] >= 0.2 for row, page in zip(scores, best_pages, strict=True)]
+
+    last_page = 0
+    for index, is_confident in enumerate(confident):
+        if is_confident:
+            best_pages[index] = max(last_page, best_pages[index])
+            last_page = best_pages[index]
+
+    for index, is_confident in enumerate(confident):
+        if is_confident:
+            continue
+        previous = next(
+            (best_pages[pos] for pos in range(index - 1, -1, -1) if confident[pos]),
+            None,
+        )
+        following = next(
+            (best_pages[pos] for pos in range(index + 1, len(blocks)) if confident[pos]),
+            None,
+        )
+        best_pages[index] = previous if previous is not None else following or 0
+
+    for index in range(1, len(best_pages)):
+        best_pages[index] = max(best_pages[index - 1], best_pages[index])
+
+    mapped_pages: list[list[str]] = [[] for _ in physical_pages]
+    for block, page in zip(blocks, best_pages, strict=True):
+        mapped_pages[min(page, len(mapped_pages) - 1)].append(block)
+    return (
+        "\f".join("\n\n".join(page_blocks) for page_blocks in mapped_pages),
+        sum(confident),
+        len(blocks) - sum(confident),
+    )
+
+
+def _token_counts(text: str) -> Counter[str]:
+    normalized = unicodedata.normalize("NFKC", text).casefold()
+    return Counter(re.findall(r"[a-z0-9]+|[\u3400-\u9fff]", normalized))
+
+
+def _token_recall(source: Counter[str], target: Counter[str]) -> float:
+    total = sum(source.values())
+    if total == 0:
+        return 0.0
+    overlap = sum((source & target).values())
+    return overlap / total

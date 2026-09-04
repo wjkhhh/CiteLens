@@ -7,7 +7,11 @@ from agent_mini.ingestion.document_manager import DocumentManager
 from agent_mini.ingestion.file_integrity import SQLiteFileIntegrityStore
 from agent_mini.ingestion.image_caption_service import PdfImageCaptionService
 from agent_mini.ingestion.loaders.pdf import PdfLoader
-from agent_mini.ingestion.loaders.pdf_parsers import MarkItDownPdfParser, PyMuPdfParser
+from agent_mini.ingestion.loaders.pdf_parsers import (
+    HybridPdfParser,
+    MarkItDownPdfParser,
+    PyMuPdfParser,
+)
 from agent_mini.ingestion.manifest import JsonIndexManifestStore
 from agent_mini.ingestion.pdf_images import PyMuPdfImageExtractor
 from agent_mini.ingestion.pipeline import IngestionPipeline
@@ -197,6 +201,9 @@ def create_pdf_loader(settings: Settings) -> PdfLoader:
     elif parser == "pymupdf":
         parsers = [PyMuPdfParser()]
         parser_version = "pdf-loader-v3:pymupdf"
+    elif parser == "hybrid":
+        parsers = [HybridPdfParser()]
+        parser_version = "pdf-loader-v4:hybrid"
     else:
         raise ProviderConfigError(f"Unsupported PDF parser: {settings.pdf_parser}")
 

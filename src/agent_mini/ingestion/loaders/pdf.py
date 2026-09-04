@@ -22,6 +22,7 @@ from agent_mini.ingestion.loaders.pdf_parsers import (
     PdfParser,
     PdfParserConversionError,
     PdfParserDependencyError,
+    PdfParserOutput,
     PdfTextQualityPolicy,
     PdfTextQualityReport,
     PyMuPdfParser,
@@ -88,7 +89,14 @@ class PdfLoader(BaseLoader):
         if not pdf_path.exists():
             raise FileNotFoundError(pdf_path)
 
-        raw_text, parser_name, fallback_used, attempts, quality_report = self._convert(pdf_path)
+        (
+            raw_text,
+            parser_name,
+            fallback_used,
+            attempts,
+            quality_report,
+            parser_details,
+        ) = self._convert(pdf_path)
         pages = _split_pages(raw_text)
         markdown = _to_canonical_markdown(title=pdf_path.stem, pages=pages)
         file_hash = compute_file_sha256(pdf_path)
@@ -107,6 +115,8 @@ class PdfLoader(BaseLoader):
         }
         if image_caption_report is not None:
             metadata["image_caption_report"] = image_caption_report.to_dict()
+        if parser_details:
+            metadata["parser_details"] = parser_details
 
         return Document(
             id=file_hash,
@@ -148,11 +158,18 @@ class PdfLoader(BaseLoader):
 
     def _convert(
         self, path: Path
-    ) -> tuple[str, str, bool, list[ParserAttempt], PdfTextQualityReport]:
+    ) -> tuple[
+        str,
+        str,
+        bool,
+        list[ParserAttempt],
+        PdfTextQualityReport,
+        dict[str, object],
+    ]:
         attempts: list[ParserAttempt] = []
         for index, parser in enumerate(self._parsers):
             try:
-                text = parser.parse(path)
+                output = parser.parse(path)
             except PdfParserDependencyError:
                 attempts.append(
                     {"parser": parser.name, "status": "dependency_missing", "reason": None}
@@ -165,6 +182,12 @@ class PdfLoader(BaseLoader):
                 attempts.append({"parser": parser.name, "status": "parser_error", "reason": None})
                 continue
 
+            if isinstance(output, PdfParserOutput):
+                text = output.text
+                parser_details = output.metadata
+            else:
+                text = output
+                parser_details = {}
             quality = self._quality_policy.evaluate(text)
             if not quality.acceptable:
                 attempts.append(
@@ -177,7 +200,7 @@ class PdfLoader(BaseLoader):
                 continue
 
             attempts.append({"parser": parser.name, "status": "accepted", "reason": None})
-            return text, parser.name, index > 0, attempts, quality
+            return text, parser.name, index > 0, attempts, quality, parser_details
 
         attempts_text = _format_attempts(attempts)
         if all(attempt["status"] == "dependency_missing" for attempt in attempts):
@@ -203,7 +226,6 @@ def _format_attempts(attempts: Sequence[ParserAttempt]) -> str:
 
 def _split_pages(text: str) -> list[str]:
     pages = [page.strip() for page in text.split("\f")]
-    pages = [page for page in pages if page]
     return pages or [""]
 
 

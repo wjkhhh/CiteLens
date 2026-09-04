@@ -3,7 +3,7 @@ project:
   name: agent-mini-volcengine
 
 pdf:
-  # markitdown 保留 Markdown 表格；pymupdf 保留真实页码且通常更快。
+  # markitdown 默认保留表格；pymupdf 保留真实页码；hybrid 实验性合并表格结构与物理页映射。
   parser: markitdown
 
 providers:

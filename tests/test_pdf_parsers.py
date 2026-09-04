@@ -8,12 +8,26 @@ import pytest
 
 from agent_mini.ingestion.loaders.pdf_parsers import (
     CallablePdfParser,
+    HybridPdfParser,
     MarkItDownPdfParser,
     PdfParserConversionError,
     PdfParserDependencyError,
+    PdfParserOutput,
     PdfTextQualityPolicy,
     PyMuPdfParser,
 )
+
+
+class StubParser:
+    def __init__(self, name: str, *, text: str = "", error: Exception | None = None):
+        self.name = name
+        self.text = text
+        self.error = error
+
+    def parse(self, _path):
+        if self.error is not None:
+            raise self.error
+        return self.text
 
 
 @pytest.mark.parametrize(
@@ -130,3 +144,80 @@ def test_pymupdf_parser_maps_conversion_failure(monkeypatch, tmp_path):
 
     with pytest.raises(PdfParserConversionError, match="PyMuPDF"):
         PyMuPdfParser().parse(tmp_path / "guide.pdf")
+
+
+def test_hybrid_parser_preserves_markdown_while_mapping_physical_pages(tmp_path):
+    markdown = (
+        "# Revenue\n\n"
+        "| Year | Value |\n"
+        "| --- | --- |\n"
+        "| 2024 | 42 |\n\n"
+        "# Risks\n\n"
+        "Supply chain pressure remains elevated."
+    )
+    page_text = "Revenue Year Value 2024 42\fRisks Supply chain pressure remains elevated."
+    parser = HybridPdfParser(
+        markdown_parser=StubParser("markitdown", text=markdown),
+        page_parser=StubParser("pymupdf", text=page_text),
+    )
+
+    result = parser.parse(tmp_path / "report.pdf")
+
+    assert isinstance(result, PdfParserOutput)
+    pages = result.text.split("\f")
+    assert len(pages) == 2
+    assert "| Year | Value |" in pages[0]
+    assert "Supply chain pressure" in pages[1]
+    assert result.metadata["hybrid_mode"] == "mapped"
+    assert result.metadata["physical_page_count"] == 2
+    assert result.metadata["low_confidence_blocks"] >= 0
+
+
+def test_hybrid_parser_falls_back_to_markdown_when_page_parser_fails(tmp_path):
+    parser = HybridPdfParser(
+        markdown_parser=StubParser("markitdown", text="# Table\n\n| A | B |"),
+        page_parser=StubParser(
+            "pymupdf",
+            error=PdfParserConversionError("page extraction failed"),
+        ),
+    )
+
+    result = parser.parse(tmp_path / "report.pdf")
+
+    assert result.text == "# Table\n\n| A | B |"
+    assert result.metadata["hybrid_mode"] == "markitdown_fallback"
+    assert result.metadata["physical_page_count"] is None
+
+
+def test_hybrid_parser_falls_back_to_page_text_when_markdown_parser_fails(tmp_path):
+    parser = HybridPdfParser(
+        markdown_parser=StubParser(
+            "markitdown",
+            error=PdfParserConversionError("markdown failed"),
+        ),
+        page_parser=StubParser("pymupdf", text="page one\fpage two"),
+    )
+
+    result = parser.parse(tmp_path / "report.pdf")
+
+    assert result.text == "page one\fpage two"
+    assert result.metadata["hybrid_mode"] == "pymupdf_fallback"
+    assert result.metadata["physical_page_count"] == 2
+
+
+def test_hybrid_parser_raises_normalized_error_when_both_parsers_fail(tmp_path):
+    parser = HybridPdfParser(
+        markdown_parser=StubParser(
+            "markitdown",
+            error=PdfParserConversionError("markdown secret"),
+        ),
+        page_parser=StubParser(
+            "pymupdf",
+            error=PdfParserConversionError("page secret"),
+        ),
+    )
+
+    with pytest.raises(PdfParserConversionError, match="Hybrid PDF parsing failed") as exc_info:
+        parser.parse(tmp_path / "report.pdf")
+
+    assert "secret" not in str(exc_info.value)

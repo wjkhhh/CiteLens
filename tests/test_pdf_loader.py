@@ -12,6 +12,7 @@ from agent_mini.ingestion.loaders import PdfLoader, PdfLoaderError
 from agent_mini.ingestion.loaders.pdf_parsers import (
     PdfParserConversionError,
     PdfParserDependencyError,
+    PdfParserOutput,
 )
 from agent_mini.libs.splitter.recursive import RecursiveSplitter
 
@@ -65,6 +66,44 @@ def test_pdf_loader_uses_injected_parser_version(tmp_path: Path) -> None:
     ).load(pdf_path)
 
     assert document.parser_version == "pdf-loader-v3:custom"
+
+
+def test_pdf_loader_preserves_empty_physical_pages(tmp_path: Path) -> None:
+    pdf_path = tmp_path / "guide.pdf"
+    pdf_path.write_bytes(b"%PDF-1.4 fake")
+
+    document = PdfLoader(converter=lambda _: "first\f\fthird").load(pdf_path)
+
+    assert document.metadata["page_count"] == 3
+    assert "<!-- page: 2 -->" in document.text
+    assert "<!-- page: 3 -->" in document.text
+
+
+def test_pdf_loader_exposes_parser_output_metadata(tmp_path: Path) -> None:
+    pdf_path = tmp_path / "guide.pdf"
+    pdf_path.write_bytes(b"%PDF-1.4 fake")
+
+    class OutputParser:
+        name = "hybrid"
+
+        def parse(self, _path: Path) -> PdfParserOutput:
+            return PdfParserOutput(
+                text="first\fsecond",
+                metadata={
+                    "hybrid_mode": "mapped",
+                    "physical_page_count": 2,
+                    "low_confidence_blocks": 1,
+                },
+            )
+
+    document = PdfLoader(parsers=[OutputParser()]).load(pdf_path)
+
+    assert document.metadata["parser"] == "hybrid"
+    assert document.metadata["parser_details"] == {
+        "hybrid_mode": "mapped",
+        "physical_page_count": 2,
+        "low_confidence_blocks": 1,
+    }
 
 
 def test_pdf_loader_rejects_non_pdf_path(tmp_path: Path) -> None:
