@@ -144,6 +144,14 @@ def test_retrieval_pipeline_receives_optional_rerank_no_answer_threshold(tmp_pat
     assert pipeline.min_rerank_score == -3.0
 
 
+def test_retrieval_pipeline_receives_reranker_fusion_rank_weight(tmp_path):
+    settings = Settings(data_dir=tmp_path, reranker_fusion_rank_weight=0.6)
+
+    pipeline = create_retrieval_pipeline(settings)
+
+    assert pipeline.reranker_fusion_rank_weight == 0.6
+
+
 def test_retrieval_pipeline_creates_llm_when_answer_synthesis_is_enabled(tmp_path):
     settings = Settings(
         data_dir=tmp_path,

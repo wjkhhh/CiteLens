@@ -29,6 +29,7 @@ class Settings:
     retrieval_sparse_weight: float = 0.3
     reranker_provider: str = "none"
     reranker_top_m: int = 8
+    reranker_fusion_rank_weight: float = 0.0
     reranker_timeout_seconds: int = 20
     reranker_failure_threshold: int = 2
     reranker_cooldown_seconds: int = 60
@@ -125,6 +126,15 @@ class Settings:
                 _env("AGENT_MINI_RERANKER_PROVIDER", _get(raw, "providers.reranker", "none"))
             ),
             reranker_top_m=int(_env("AGENT_MINI_RERANKER_TOP_M", _get(raw, "reranker.top_m", 8))),
+            reranker_fusion_rank_weight=_bounded_float(
+                _env(
+                    "AGENT_MINI_RERANKER_FUSION_RANK_WEIGHT",
+                    _get(raw, "reranker.fusion_rank_weight", 0.0),
+                ),
+                name="reranker.fusion_rank_weight",
+                minimum=0.0,
+                maximum=1.0,
+            ),
             reranker_timeout_seconds=int(
                 _env(
                     "AGENT_MINI_RERANKER_TIMEOUT_SECONDS", _get(raw, "reranker.timeout_seconds", 20)
@@ -374,6 +384,13 @@ def _non_negative_float(value: Any, *, name: str) -> float:
     parsed = float(value)
     if not math.isfinite(parsed) or parsed < 0:
         raise ValueError(f"{name} must be a finite non-negative number.")
+    return parsed
+
+
+def _bounded_float(value: Any, *, name: str, minimum: float, maximum: float) -> float:
+    parsed = float(value)
+    if not math.isfinite(parsed) or not minimum <= parsed <= maximum:
+        raise ValueError(f"{name} must be between {minimum} and {maximum}.")
     return parsed
 
 

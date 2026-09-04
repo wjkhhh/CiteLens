@@ -101,6 +101,7 @@
 - [x] 接入 LLM Top-M provider：独立超时、严格 JSON 校验、Trace、失败回退和进程内熔断。
 - [x] 接入可选本地 Cross-Encoder provider：延迟加载 `sentence-transformers`，默认关闭；默认模型采用约 471 MB 的多语言 MMARCO MiniLM，并通过后台预热、`warming_up` RRF 回退、Trace 契约和显式预热命令治理首次加载。
 - [x] 修复真实 PDF baseline CLI 的 `--case-index` 参数转发，并完成中英文目标用例和完整 18 用例 Cross-Encoder 验证。
+- [x] 增加 fusion/reranker 排名加权 RRF、完整排名 Trace 和安全配置入口；默认权重为 `0.0`，不改变既有纯重排路径。
 - [x] 将 Ragas / DeepEval 作为 optional evaluator 接入：独立 extras、懒加载、逐 case 降级和 CLI opt-in。
 - [x] 增强 Image Caption 字段、配置和返回能力：外部 extractor、独立 index text、citation/MCP 输出和旧索引兼容。
 - [x] 完成本地 `0.2` / 真实 DashScope `0.53` 阈值分离、非隔离离线 build 和 Phase H 跨模块 E2E。
@@ -226,5 +227,7 @@ rebuild-by-source 不承担首次摄取；source_missing 返回后不改变存�
 - [x] 完成隔离真实 A/B：PyMuPDF 在 MMLLongBench 的 page hit/MRR 为 `0.8182/0.5606`，但 FinanceBench 仅 `0.2/0.1` 且 evidence recall 从 `0.3528` 降为 `0.2989`，因此不修改全局默认 parser。
 - [x] 完成 opt-in `hybrid`：保留 MarkItDown 正文并用 PyMuPDF 做单调物理页映射，记录映射模式/物理页数/置信块统计，双后端单侧失败可降级；MML page MRR 提升至 `0.7121`。
 - [x] 修复真实隔离摄取暴露的 Qdrant 首次写入缺库和缺库补偿删除问题；只对 404 建库，其他 HTTP 错误保持失败可见。
+- [x] 修复真实 PDF baseline 构造 RetrievalPipeline 时遗漏候选倍数、RRF 权重、重排权重及治理参数的问题；定向测试验证两条评估管线均使用 Settings。
+- [x] 只读现有 56-chunk 正式索引完成排序复测：当前 `3/0.0` 保持 `0.8333/0.7963/1.0` 与拒答 `1.0`；实验 `20/1.0` 严重退化，保持本地配置不变。
 - [ ] 后续质量边界：优化 FinanceBench 候选召回与证据页排序，补充更多语义负例和真实业务语料，再重新校准 Dense/rerank 双阈值；hybrid 在 Finance evidence recall 达标前不切换为默认。
 - [ ] 剩余性能优化：一次性 CLI 的 CrossEncoder 冷启动约 95 秒；只有出现严格启动 SLA 时才实施进程隔离预热或常驻模型服务。

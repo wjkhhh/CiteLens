@@ -29,6 +29,8 @@ retrieval:
 
 reranker:
   top_m: 8
+  # 0.0 仅使用 reranker 排名；1.0 仅保留原 fusion 排名；中间值按加权 RRF 混合。
+  fusion_rank_weight: 0.0
   timeout_seconds: 20
   failure_threshold: 2
   cooldown_seconds: 60

@@ -1,16 +1,20 @@
 # 功能：验证外部配置密钥拒绝和 env 白名单加载。
 import os
 import traceback
+from pathlib import Path
 
 import pytest
 
 from agent_mini.external_config import load_external_env_file, validate_external_url
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_external_env_loader_ignores_unknown_keys(tmp_path, monkeypatch):
     env_file = tmp_path / ".env"
     env_file.write_text(
         "AGENT_MINI_PDF_PARSER=pymupdf\n"
+        "AGENT_MINI_RERANKER_FUSION_RANK_WEIGHT=0.6\n"
         "EMBED_API_KEY=embed-secret\n"
         "EMBED_MAX_RETRIES=4\n"
         "EMBED_RETRY_BACKOFF_SECONDS=0.25\n"
@@ -19,6 +23,7 @@ def test_external_env_loader_ignores_unknown_keys(tmp_path, monkeypatch):
     )
     monkeypatch.delenv("EMBED_API_KEY", raising=False)
     monkeypatch.delenv("AGENT_MINI_PDF_PARSER", raising=False)
+    monkeypatch.delenv("AGENT_MINI_RERANKER_FUSION_RANK_WEIGHT", raising=False)
     monkeypatch.delenv("EMBED_MAX_RETRIES", raising=False)
     monkeypatch.delenv("EMBED_RETRY_BACKOFF_SECONDS", raising=False)
     monkeypatch.delenv("UNRELATED_SECRET", raising=False)
@@ -27,6 +32,7 @@ def test_external_env_loader_ignores_unknown_keys(tmp_path, monkeypatch):
 
     assert report.loaded_keys == (
         "AGENT_MINI_PDF_PARSER",
+        "AGENT_MINI_RERANKER_FUSION_RANK_WEIGHT",
         "EMBED_API_KEY",
         "EMBED_MAX_RETRIES",
         "EMBED_RETRY_BACKOFF_SECONDS",
@@ -34,9 +40,18 @@ def test_external_env_loader_ignores_unknown_keys(tmp_path, monkeypatch):
     assert report.ignored_keys == ("UNRELATED_SECRET",)
     assert os.environ["EMBED_API_KEY"] == "embed-secret"
     assert os.environ["AGENT_MINI_PDF_PARSER"] == "pymupdf"
+    assert os.environ["AGENT_MINI_RERANKER_FUSION_RANK_WEIGHT"] == "0.6"
     assert os.environ["EMBED_MAX_RETRIES"] == "4"
     assert os.environ["EMBED_RETRY_BACKOFF_SECONDS"] == "0.25"
     assert "UNRELATED_SECRET" not in os.environ
+
+
+def test_external_verification_wrapper_allows_fusion_rank_weight():
+    wrapper = (ROOT / "scripts" / "verify_external_qdrant_embedding.ps1").read_text(
+        encoding="utf-8"
+    )
+
+    assert "AGENT_MINI_RERANKER_FUSION_RANK_WEIGHT" in wrapper
 
 
 @pytest.mark.parametrize(

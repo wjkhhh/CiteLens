@@ -70,12 +70,29 @@ def test_verify_fixture_pdf_baseline_uses_isolated_components_and_cleans_vectors
         qdrant_url="http://localhost:6333",
         qdrant_collection="agent-mini-fixture-test",
         qdrant_vector_size=8,
-        no_answer_min_score=0.0,
+        retrieval_candidate_multiplier=4,
+        retrieval_rrf_rank_constant=30,
+        retrieval_dense_weight=0.6,
+        retrieval_sparse_weight=0.4,
+        reranker_top_m=5,
+        reranker_fusion_rank_weight=0.7,
+        reranker_timeout_seconds=11,
+        reranker_failure_threshold=3,
+        reranker_cooldown_seconds=7,
+        no_answer_min_score=0.42,
+        no_answer_min_rerank_score=-2.5,
     )
+    retrieval_kwargs: list[dict[str, object]] = []
+    original_retrieval_pipeline = module.RetrievalPipeline
+
+    def recording_retrieval_pipeline(**kwargs):
+        retrieval_kwargs.append(kwargs)
+        return original_retrieval_pipeline(**kwargs)
 
     monkeypatch.setattr(module, "create_embedding", lambda _: HashEmbedding(dimension=8))
     monkeypatch.setattr(module, "create_vector_store", lambda _: vector_store)
     monkeypatch.setattr(module, "create_bm25", lambda _: bm25)
+    monkeypatch.setattr(module, "RetrievalPipeline", recording_retrieval_pipeline)
     original_loader = module.PdfLoader
     monkeypatch.setattr(
         module,
@@ -94,6 +111,27 @@ def test_verify_fixture_pdf_baseline_uses_isolated_components_and_cleans_vectors
     assert result.chunk_count >= result.document_count
     assert result.metrics["case_count"] == len(module.FIXTURE_CASE_SPECS)
     assert result.answerability_metrics["case_count"] == len(module.FIXTURE_CASE_SPECS)
+    assert retrieval_kwargs[0]["candidate_multiplier"] == 4
+    assert retrieval_kwargs[0]["rrf_rank_constant"] == 30
+    assert retrieval_kwargs[0]["dense_weight"] == 0.6
+    assert retrieval_kwargs[0]["sparse_weight"] == 0.4
+    assert retrieval_kwargs[0]["rerank_top_m"] == 5
+    assert retrieval_kwargs[0]["reranker_fusion_rank_weight"] == 0.7
+    assert retrieval_kwargs[0]["rerank_timeout_seconds"] == 11
+    assert retrieval_kwargs[0]["rerank_failure_threshold"] == 3
+    assert retrieval_kwargs[0]["rerank_cooldown_seconds"] == 7
+    assert retrieval_kwargs[1]["min_score"] == 0.42
+    assert retrieval_kwargs[1]["min_rerank_score"] == -2.5
+    assert retrieval_kwargs[1]["candidate_multiplier"] == 4
+    assert retrieval_kwargs[1]["rrf_rank_constant"] == 30
+    assert retrieval_kwargs[1]["dense_weight"] == 0.6
+    assert retrieval_kwargs[1]["sparse_weight"] == 0.4
+    assert retrieval_kwargs[1]["reranker"] is retrieval_kwargs[0]["reranker"]
+    assert retrieval_kwargs[1]["rerank_top_m"] == 5
+    assert retrieval_kwargs[1]["reranker_fusion_rank_weight"] == 0.7
+    assert retrieval_kwargs[1]["rerank_timeout_seconds"] == 11
+    assert retrieval_kwargs[1]["rerank_failure_threshold"] == 3
+    assert retrieval_kwargs[1]["rerank_cooldown_seconds"] == 7
     assert result.cleanup_deleted == result.chunk_count
     assert len(result.diagnostics) == len(module.FIXTURE_CASE_SPECS)
     assert result.diagnostics[0]["expected_source"] == "simple.pdf"

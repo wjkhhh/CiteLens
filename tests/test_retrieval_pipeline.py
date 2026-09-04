@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 
+import pytest
+
 from agent_mini.core.types import ChunkRecord, Citation, ImageCaption, RetrievalResult
 from agent_mini.ingestion.storage.bm25 import BM25Indexer
 from agent_mini.ingestion.trace import JsonlTraceLogger
@@ -288,6 +290,15 @@ class ReverseReranker:
         return list(reversed(candidates))
 
 
+class ScoredReverseReranker:
+    def rerank(self, query, candidates, trace=None):
+        del query, trace
+        return [
+            replace(candidate, rerank_score=float(rank))
+            for rank, candidate in enumerate(reversed(candidates), start=1)
+        ]
+
+
 class FailingReranker:
     def rerank(self, query, candidates, trace=None):
         raise RuntimeError("provider unavailable")
@@ -323,6 +334,101 @@ def test_retrieval_pipeline_reranks_before_final_top_k(tmp_path):
     response = pipeline.query("question", top_k=2, collection="manuals")
 
     assert [item.chunk_id for item in response.results] == ["gamma", "beta"]
+
+
+def test_retrieval_pipeline_can_blend_fusion_and_reranker_ranks(tmp_path):
+    trace_path = tmp_path / "query_trace.jsonl"
+    pipeline = _pipeline_with_fixed_candidates(tmp_path, dense_score=0.8, candidate_multiplier=2)
+    pipeline.reranker = ReverseReranker()
+    pipeline.rerank_top_m = 3
+    pipeline.reranker_fusion_rank_weight = 0.6
+    pipeline.trace_logger = JsonlTraceLogger(trace_path)
+
+    def dense_retrieve(*args, **kwargs):
+        del args, kwargs
+        return [
+            RetrievalResult(
+                chunk_id=chunk_id,
+                text=f"{chunk_id} content",
+                metadata={"source": f"{chunk_id}.pdf", "collection": "manuals"},
+                dense_score=0.8 - index * 0.1,
+            )
+            for index, chunk_id in enumerate(["alpha", "beta", "gamma"])
+        ]
+
+    pipeline.dense_retriever.retrieve = dense_retrieve
+    pipeline.sparse_retriever.retrieve = lambda *args, **kwargs: []
+
+    response = pipeline.query("question", top_k=3, collection="manuals")
+
+    assert [item.chunk_id for item in response.results] == ["alpha", "beta", "gamma"]
+    trace = json.loads(trace_path.read_text(encoding="utf-8"))
+    rerank_stage = next(stage for stage in trace["stages"] if stage["stage"] == "rerank")
+    assert rerank_stage["details"]["ordering_method"] == "rank_blend"
+    assert rerank_stage["details"]["fusion_rank_weight"] == 0.6
+    assert [
+        (item["chunk_id"], item["fusion_rank"], item["rerank_rank"], item["final_rank"])
+        for item in rerank_stage["details"]["rankings"]
+    ] == [
+        ("alpha", 1, 3, 1),
+        ("beta", 2, 2, 2),
+        ("gamma", 3, 1, 3),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("weight", "expected_ids", "ordering_method"),
+    [
+        (0.0, ["gamma", "beta"], "rerank"),
+        (0.5, ["alpha", "gamma"], "rank_blend"),
+        (1.0, ["alpha", "beta"], "rank_blend"),
+    ],
+)
+def test_retrieval_pipeline_blend_boundaries_preserve_scores_and_top_k(
+    tmp_path, weight, expected_ids, ordering_method
+):
+    trace_path = tmp_path / f"query_trace_{weight}.jsonl"
+    pipeline = _pipeline_with_fixed_candidates(tmp_path, dense_score=0.8, candidate_multiplier=2)
+    pipeline.reranker = ScoredReverseReranker()
+    pipeline.rerank_top_m = 3
+    pipeline.reranker_fusion_rank_weight = weight
+    pipeline.trace_logger = JsonlTraceLogger(trace_path)
+    pipeline.dense_retriever.retrieve = lambda *args, **kwargs: [
+        RetrievalResult(
+            chunk_id=chunk_id,
+            text=f"{chunk_id} content",
+            metadata={"source": f"{chunk_id}.pdf", "collection": "manuals"},
+            dense_score=0.8 - index * 0.1,
+        )
+        for index, chunk_id in enumerate(["alpha", "beta", "gamma"])
+    ]
+    pipeline.sparse_retriever.retrieve = lambda *args, **kwargs: []
+
+    response = pipeline.query("question", top_k=2, collection="manuals")
+
+    assert [item.chunk_id for item in response.results] == expected_ids
+    assert len(response.results) == 2
+    assert all(item.rerank_score is not None for item in response.results)
+    trace = json.loads(trace_path.read_text(encoding="utf-8"))
+    rerank_stage = next(stage for stage in trace["stages"] if stage["stage"] == "rerank")
+    assert rerank_stage["details"]["ordering_method"] == ordering_method
+    assert len(rerank_stage["details"]["rankings"]) == 3
+    assert [item["final_rank"] for item in rerank_stage["details"]["rankings"]] == [1, 2, 3]
+    assert all(item["rerank_score"] is not None for item in rerank_stage["details"]["rankings"])
+
+
+@pytest.mark.parametrize("weight", [-0.1, 1.1])
+def test_retrieval_pipeline_rejects_invalid_reranker_fusion_rank_weight(tmp_path, weight):
+    with pytest.raises(
+        ValueError,
+        match="reranker_fusion_rank_weight must be between zero and one",
+    ):
+        RetrievalPipeline(
+            embedding=HashEmbedding(dimension=16),
+            vector_store=ChromaStore(tmp_path / "chroma"),
+            bm25=BM25Indexer(tmp_path / "bm25"),
+            reranker_fusion_rank_weight=weight,
+        )
 
 
 def test_retrieval_pipeline_falls_back_to_fusion_when_reranker_fails(tmp_path):

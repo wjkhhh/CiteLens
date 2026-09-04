@@ -31,6 +31,7 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(settings.pdf_parser, "markitdown")
         self.assertEqual(settings.reranker_provider, "none")
         self.assertEqual(settings.reranker_top_m, 8)
+        self.assertEqual(settings.reranker_fusion_rank_weight, 0.0)
         self.assertEqual(settings.reranker_timeout_seconds, 20)
         self.assertEqual(settings.reranker_failure_threshold, 2)
         self.assertEqual(
@@ -78,6 +79,7 @@ class SettingsTests(unittest.TestCase):
                         "  reranker: llm",
                         "reranker:",
                         "  top_m: 6",
+                        "  fusion_rank_weight: 0.6",
                         "  timeout_seconds: 11",
                         "  failure_threshold: 3",
                         "  cooldown_seconds: 120",
@@ -99,6 +101,7 @@ class SettingsTests(unittest.TestCase):
                 {
                     "AGENT_MINI_DATA_DIR": "custom-data",
                     "AGENT_MINI_LOG_DIR": "custom-logs",
+                    "AGENT_MINI_RERANKER_FUSION_RANK_WEIGHT": "0.4",
                 }
             )
             try:
@@ -116,6 +119,7 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(settings.retrieval_sparse_weight, 0.2)
         self.assertEqual(settings.reranker_provider, "llm")
         self.assertEqual(settings.reranker_top_m, 6)
+        self.assertEqual(settings.reranker_fusion_rank_weight, 0.4)
         self.assertEqual(settings.reranker_timeout_seconds, 11)
         self.assertEqual(settings.reranker_failure_threshold, 3)
         self.assertEqual(settings.reranker_cooldown_seconds, 120)
@@ -126,6 +130,26 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(settings.no_answer_min_sources, 2)
         self.assertFalse(settings.citation_required)
         self.assertTrue(settings.llm_answer_enabled)
+
+    def test_reranker_fusion_rank_weight_rejects_out_of_range_yaml(self) -> None:
+        from agent_mini.config import Settings
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "settings.yaml"
+            path.write_text("reranker:\n  fusion_rank_weight: 1.1\n", encoding="utf-8")
+
+            with self.assertRaisesRegex(ValueError, "reranker.fusion_rank_weight"):
+                Settings.load(path)
+
+    def test_reranker_fusion_rank_weight_rejects_non_finite_environment(self) -> None:
+        from agent_mini.config import Settings
+
+        old_env = _set_env({"AGENT_MINI_RERANKER_FUSION_RANK_WEIGHT": "nan"})
+        try:
+            with self.assertRaisesRegex(ValueError, "reranker.fusion_rank_weight"):
+                Settings.load(path="missing-settings.yaml")
+        finally:
+            _restore_env(old_env)
 
     def test_environment_can_enable_llm_answer_synthesis(self) -> None:
         from agent_mini.config import Settings

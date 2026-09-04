@@ -17,6 +17,8 @@
 
 - 已完成：BM25 使用确定性的 CJK 双字词兜底和英文停用词过滤；持久化索引写入 `tokenizer_version`，读取旧索引时基于已保存的 chunk 文本自动重建词项，无需重新生成 embedding 或重新摄取。
 - 已完成：Dense 与 Sparse 都扩大到 `candidate_multiplier * top_k` 后再执行加权 RRF；`candidate_multiplier`、`rrf_rank_constant`、`dense_weight`、`sparse_weight` 可通过 `retrieval` 配置控制。Query Trace 的 fusion 阶段记录候选池大小、参数及每个返回 chunk 的 dense/sparse/fusion 排名。
+- 已完成：新增 `reranker.fusion_rank_weight`，用加权 RRF 混合原 fusion 与 CrossEncoder/LLM reranker 排名；默认 `0.0` 保持旧行为，Trace 记录 fusion/rerank/final rank。真实 PDF baseline 现会完整透传 retrieval/reranker 配置，避免 A/B 实际仍使用构造函数默认值。
+- 真实否决证据：只读 qwen3.7 正式索引复测中，当前候选倍数/融合权重 `3/0.0` 保持 Hit@3/MRR/source coverage `0.8333/0.7963/1.0`、answerability `1.0`；扩大为 `20` 且权重 `1.0` 后降至 `0.4444/0.4444/0.5333/0.8333`。因此该参数仅作为数据域级调优能力，不修改当前本地配置。
 - 真实验证：DashScope + Qdrant 的 7 PDF、56 chunks、10 用例基线在默认 `0.7/0.3` 权重下为 Hit@3 `0.6`、MRR `0.5333`、answerability no-answer accuracy `1.0`。试验 `0.9/0.1` 权重得到相同结果，未固化为新的默认值。
 - 剩余风险：英文问题到中文语料的词法通道无法自行翻译，表格文档仍未进 Top-3；需要扩充跨语言评测集，并在候选已召回但排序仍不足时进入 M2 reranker，而不是继续盲调 RRF 权重。
 

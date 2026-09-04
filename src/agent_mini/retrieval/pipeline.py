@@ -65,6 +65,7 @@ class RetrievalPipeline:
         sparse_weight: float = 0.3,
         reranker: BaseReranker | None = None,
         rerank_top_m: int = 8,
+        reranker_fusion_rank_weight: float = 0.0,
         rerank_timeout_seconds: int = 20,
         rerank_failure_threshold: int = 2,
         rerank_cooldown_seconds: int = 60,
@@ -85,6 +86,8 @@ class RetrievalPipeline:
             raise ValueError("Dense and sparse weights must be non-negative with a positive total.")
         if rerank_top_m < 1:
             raise ValueError("rerank_top_m must be greater than or equal to 1.")
+        if not 0.0 <= reranker_fusion_rank_weight <= 1.0:
+            raise ValueError("reranker_fusion_rank_weight must be between zero and one.")
         if rerank_timeout_seconds < 1:
             raise ValueError("rerank_timeout_seconds must be greater than or equal to 1.")
         if rerank_failure_threshold < 1:
@@ -97,6 +100,7 @@ class RetrievalPipeline:
         self.fusion_weights = [dense_weight, sparse_weight]
         self.reranker = reranker or NoneReranker()
         self.rerank_top_m = rerank_top_m
+        self.reranker_fusion_rank_weight = reranker_fusion_rank_weight
         self.rerank_timeout_seconds = rerank_timeout_seconds
         self.rerank_failure_threshold = rerank_failure_threshold
         self.rerank_cooldown_seconds = rerank_cooldown_seconds
@@ -253,14 +257,29 @@ class RetrievalPipeline:
             elapsed_ms = (time.perf_counter() - started) * 1000
             self._rerank_failure_count = 0
             self._rerank_circuit_open_until = 0.0
-            ordered_results = reranked + candidates[rerank_count:]
+            final_reranked = _blend_reranked_candidates(
+                rerank_candidates,
+                reranked,
+                fusion_rank_weight=self.reranker_fusion_rank_weight,
+                rank_constant=self.rrf_rank_constant,
+            )
+            ordered_results = final_reranked + candidates[rerank_count:]
             details: dict[str, object] = {
                 "input_count": rerank_count,
                 "rerank_top_m": self.rerank_top_m,
+                "ordering_method": (
+                    "rank_blend" if self.reranker_fusion_rank_weight > 0 else "rerank"
+                ),
+                "fusion_rank_weight": self.reranker_fusion_rank_weight,
+                "rerank_rank_weight": 1.0 - self.reranker_fusion_rank_weight,
                 "timeout_seconds": self.rerank_timeout_seconds,
                 "soft_timeout_exceeded": elapsed_ms > self.rerank_timeout_seconds * 1000,
                 "fallback": False,
-                "rankings": _rerank_rankings(rerank_candidates, reranked),
+                "rankings": _rerank_rankings(
+                    rerank_candidates,
+                    reranked,
+                    final_reranked,
+                ),
             }
             if hasattr(self.reranker, "warmup_state"):
                 details["warmup_state"] = self.reranker.warmup_state
@@ -464,18 +483,51 @@ def _validate_reranked_candidates(
         raise ValueError("Reranker returned duplicate chunk_ids.")
 
 
+def _blend_reranked_candidates(
+    original: list[RetrievalResult],
+    reranked: list[RetrievalResult],
+    *,
+    fusion_rank_weight: float,
+    rank_constant: int,
+) -> list[RetrievalResult]:
+    if fusion_rank_weight <= 0.0:
+        return reranked
+    if fusion_rank_weight >= 1.0:
+        reranked_by_id = {result.chunk_id: result for result in reranked}
+        return [reranked_by_id[result.chunk_id] for result in original]
+
+    rerank_rank_weight = 1.0 - fusion_rank_weight
+    rerank_ranks = {result.chunk_id: rank for rank, result in enumerate(reranked, start=1)}
+    reranked_by_id = {result.chunk_id: result for result in reranked}
+    scored = [
+        (
+            fusion_rank_weight / (rank_constant + fusion_rank)
+            + rerank_rank_weight / (rank_constant + rerank_ranks[result.chunk_id]),
+            fusion_rank,
+            reranked_by_id[result.chunk_id],
+        )
+        for fusion_rank, result in enumerate(original, start=1)
+    ]
+    scored.sort(key=lambda item: (-item[0], item[1]))
+    return [result for _, _, result in scored]
+
+
 def _rerank_rankings(
-    original: list[RetrievalResult], reranked: list[RetrievalResult]
+    original: list[RetrievalResult],
+    reranked: list[RetrievalResult],
+    final: list[RetrievalResult],
 ) -> list[dict[str, int | float | str | None]]:
     fusion_ranks = {result.chunk_id: rank for rank, result in enumerate(original, start=1)}
+    rerank_ranks = {result.chunk_id: rank for rank, result in enumerate(reranked, start=1)}
     return [
         {
             "chunk_id": result.chunk_id,
             "fusion_rank": fusion_ranks[result.chunk_id],
-            "rerank_rank": rank,
+            "rerank_rank": rerank_ranks[result.chunk_id],
+            "final_rank": rank,
             "rerank_score": result.rerank_score,
         }
-        for rank, result in enumerate(reranked, start=1)
+        for rank, result in enumerate(final, start=1)
     ]
 
 

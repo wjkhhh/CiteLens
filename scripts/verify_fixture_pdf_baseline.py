@@ -17,7 +17,7 @@ from agent_mini.ingestion.manifest import JsonIndexManifestStore
 from agent_mini.ingestion.pipeline import IngestionPipeline
 from agent_mini.ingestion.temp_cleanup import temporary_directory_with_retry
 from agent_mini.ingestion.trace import JsonlTraceLogger
-from agent_mini.libs.reranker import BaseReranker, NoneReranker
+from agent_mini.libs.reranker import BaseReranker
 from agent_mini.libs.splitter.recursive import RecursiveSplitter
 from agent_mini.providers import (
     create_bm25,
@@ -213,8 +213,16 @@ def verify_fixture_pdf_baseline(
             min_score=local_settings.no_answer_min_score,
             min_sources=local_settings.no_answer_min_sources,
             citation_required=local_settings.citation_required,
+            candidate_multiplier=local_settings.retrieval_candidate_multiplier,
+            rrf_rank_constant=local_settings.retrieval_rrf_rank_constant,
+            dense_weight=local_settings.retrieval_dense_weight,
+            sparse_weight=local_settings.retrieval_sparse_weight,
             reranker=reranker,
             rerank_top_m=local_settings.reranker_top_m,
+            reranker_fusion_rank_weight=local_settings.reranker_fusion_rank_weight,
+            rerank_timeout_seconds=local_settings.reranker_timeout_seconds,
+            rerank_failure_threshold=local_settings.reranker_failure_threshold,
+            rerank_cooldown_seconds=local_settings.reranker_cooldown_seconds,
             trace_logger=JsonlTraceLogger(query_trace_path),
         )
         answerability_retrieval = RetrievalPipeline(
@@ -222,10 +230,19 @@ def verify_fixture_pdf_baseline(
             vector_store=vector_store,
             bm25=bm25,
             min_score=settings.no_answer_min_score,
+            min_rerank_score=settings.no_answer_min_rerank_score,
             min_sources=local_settings.no_answer_min_sources,
             citation_required=local_settings.citation_required,
-            reranker=NoneReranker(),
+            candidate_multiplier=local_settings.retrieval_candidate_multiplier,
+            rrf_rank_constant=local_settings.retrieval_rrf_rank_constant,
+            dense_weight=local_settings.retrieval_dense_weight,
+            sparse_weight=local_settings.retrieval_sparse_weight,
+            reranker=reranker,
             rerank_top_m=local_settings.reranker_top_m,
+            reranker_fusion_rank_weight=local_settings.reranker_fusion_rank_weight,
+            rerank_timeout_seconds=local_settings.reranker_timeout_seconds,
+            rerank_failure_threshold=local_settings.reranker_failure_threshold,
+            rerank_cooldown_seconds=local_settings.reranker_cooldown_seconds,
         )
         ingestion_results = []
         cleanup_deleted = 0

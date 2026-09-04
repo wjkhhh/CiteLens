@@ -116,7 +116,7 @@ M2 用于增强可视化、评估和检索质量：
 - SparseRetriever 通过 BM25 查询关键词候选，并能根据 chunk id 回查文本和 metadata。
 - Fusion 使用 RRF（Reciprocal Rank Fusion）融合 Dense 与 Sparse 结果。
 - MVP 默认策略为 hybrid；dense only、sparse only、hybrid + rerank 可配置预留。
-- Rerank 支持三种模式：none、Cross-Encoder、LLM Rerank；MVP 可先使用 none，后续接入 provider。
+- Rerank 支持三种模式：none、Cross-Encoder、LLM Rerank；可配置原 fusion 与 reranker 排名的加权 RRF，默认权重 `0.0` 保持纯 reranker 兼容行为。
 - Rerank 失败、超时或未配置时，应回退到 Fusion 排名。
 - 查询结果必须包含可追溯引用，至少包括 source、chunk id、page 或等价定位信息、score。
 - no-answer 判定必须配置化，至少包含 `min_score`、`min_sources`、`citation_required`。

@@ -27,6 +27,8 @@ retrieval:
   sparse_weight: 0.3
 reranker:
   top_m: 8
+  # 默认保持纯 reranker；变更后必须针对当前语料重新评测。
+  fusion_rank_weight: 0.0
   timeout_seconds: 20
   failure_threshold: 2
   cooldown_seconds: 60

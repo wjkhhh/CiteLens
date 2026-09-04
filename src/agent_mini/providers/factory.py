@@ -315,6 +315,7 @@ def create_retrieval_pipeline(settings: Settings) -> RetrievalPipeline:
         sparse_weight=settings.retrieval_sparse_weight,
         reranker=reranker,
         rerank_top_m=settings.reranker_top_m,
+        reranker_fusion_rank_weight=settings.reranker_fusion_rank_weight,
         rerank_timeout_seconds=settings.reranker_timeout_seconds,
         rerank_failure_threshold=settings.reranker_failure_threshold,
         rerank_cooldown_seconds=settings.reranker_cooldown_seconds,

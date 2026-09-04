@@ -13,6 +13,7 @@ providers:
   vector_store: local_chroma
   sparse_store: bm25
   vision: openai_compatible
+  reranker: none
 
 embedding:
   base_url: https://ark.cn-beijing.volces.com/api/v3
@@ -22,6 +23,16 @@ embedding:
   # 每批请求在 timeout/url_error/HTTP 408、429、5xx 时最多额外重试 2 次，退避 1s、2s。
   max_retries: 2
   retry_backoff_seconds: 1.0
+
+reranker:
+  top_m: 8
+  # 0.0 仅使用 reranker 排名；1.0 仅保留 Dense+BM25 fusion 排名。
+  fusion_rank_weight: 0.0
+  timeout_seconds: 20
+  failure_threshold: 2
+  cooldown_seconds: 60
+  model: cross-encoder/mmarco-mMiniLMv2-L12-H384-v1
+  max_length: 512
 
 vision:
   enabled: true

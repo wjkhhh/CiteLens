@@ -99,16 +99,17 @@ powershell -ExecutionPolicy Bypass -File scripts\verify.ps1
 
 ## 可选精排
 
-默认 `providers.reranker=none`，检索结果保持原 RRF 顺序，不产生额外网络调用。配置为 `llm` 后，管线先生成 `candidate_multiplier * top_k` 的融合候选，再只对其中 Top-M 调用已配置的 OpenAI-compatible LLM；模型必须返回完整且无重复的 `chunk_id` JSON 排序。响应格式错误、超时或服务异常时会写入 Query Trace，并自动回退到原 RRF 排序。
+默认 `providers.reranker=none`，检索结果保持原 RRF 顺序，不产生额外网络调用。配置为 `llm` 后，管线先生成 `candidate_multiplier * top_k` 的融合候选，再只对其中 Top-M 调用已配置的 OpenAI-compatible LLM；模型必须返回完整且无重复的 `chunk_id` JSON 排序。响应格式错误、超时或服务异常时会写入 Query Trace，并自动回退到原 RRF 排序。对 Cross-Encoder 或 LLM 精排，可用 `reranker.fusion_rank_weight` 在原 fusion 排名与 reranker 排名之间做加权 RRF：`0.0` 为纯重排（兼容既有默认），`1.0` 为纯 fusion，中间值为混合排序。
 
 ```yaml
 providers:
   reranker: llm
 reranker:
   top_m: 8
+  fusion_rank_weight: 0.0
 ```
 
-也可使用 `AGENT_MINI_RERANKER_PROVIDER=llm` 和 `AGENT_MINI_RERANKER_TOP_M=8` 覆盖。真实 LLM 连通性与输出约束可显式验证：
+也可使用 `AGENT_MINI_RERANKER_PROVIDER=llm`、`AGENT_MINI_RERANKER_TOP_M=8` 和 `AGENT_MINI_RERANKER_FUSION_RANK_WEIGHT=0.0` 覆盖。权重必须在 `[0, 1]`；Query Trace 会记录 `fusion_rank`、`rerank_rank`、`final_rank`、两侧权重和最终排序方法。真实 LLM 连通性与输出约束可显式验证：
 
 ```powershell
 .\.venv\Scripts\python.exe scripts\verify_real_reranker.py --settings config\settings.real-services.local.yaml
@@ -471,5 +472,7 @@ Dense confidence 的正例最低 `0.49345` 与负例最高 `0.50195` 重叠，�
 同日完成 MarkItDown/PyMuPDF 隔离 A/B：PyMuPDF 的 MMLLongBench 为 96 chunks，Hit@3/MRR/no-answer 与 MarkItDown 相同，page hit/MRR 从 `0/0` 提升到 `0.8182/0.5606`；FinanceBench 为 2,056 chunks，来源级指标与拒答准确率保持 `0.8`，page hit/MRR 为 `0.2/0.1`，但 evidence recall 从 `0.3528` 降至 `0.2989`。四份 PDF 的纯解析探针中 PyMuPDF 约快 12 倍且能保留物理页边界，但不保留 MarkItDown 的 Markdown 表格管道结构。因此默认继续使用 MarkItDown；页码优先的叙述型文档可显式选择 PyMuPDF，复杂财务表格仍优先 MarkItDown。FinanceBench 证据文本在 golden 指定物理页可完整离线匹配，低 page hit 属于检索排序问题，不是页码偏移。
 
 2026-09-04 完成实验性 hybrid 解析器与真实隔离 A/B。MMLLongBench 为 77 chunks，来源 Hit@3/MRR/no-answer 与默认模式保持 `0.9231/0.9231/0.7692`，page hit/MRR 为 `0.8182/0.7121`，页级 MRR 高于纯 PyMuPDF 的 `0.5606`；FinanceBench 为 1,825 chunks，来源 Hit@3/MRR/no-answer 均为 `0.8`，但 page hit/MRR 为 `0/0`、evidence recall 为 `0.2819`。离线证据核对确认黄金证据仍存在于 60、58、27、25 等目标页附近，主要瓶颈是候选召回/排序而非正文丢失。hybrid 因此保持 opt-in，不替换默认 MarkItDown。本轮实机还暴露并修复了新 Qdrant collection 首次 upsert 前未建库、以及缺失 collection 上事务补偿删除不幂等的问题。独立复核补充了两个子解析结果的质量检查：异常或不可用文本都能安全单侧降级。最终完整离线验证通过 Ruff、469 个 pytest、sdist/wheel build 和 4 个离线 E2E。
+
+同日新增 `reranker.fusion_rank_weight` 并修复真实 PDF baseline 未透传 retrieval/reranker 参数的问题。只读现有 56-chunk 正式索引的同口径复测确认：当前 `candidate_multiplier=3`、`fusion_rank_weight=0.0` 的 Hit@3/MRR/正例 source coverage 为 `0.8333/0.7963/1.0`，answerability accuracy 为 `1.0`；实验性 `20/1.0` 分别退化为 `0.4444/0.4444/0.5333/0.8333`，因此本地正式参数保持不变。该复测只向阿里云发送固定测试问题并只读既有索引，没有重新外发 PDF 正文、调用 LLM/视觉或改写 Qdrant。
 
 公开样本暴露了阈值外推边界：两个正例被 `min_rerank_score=-3.0` 拒绝（MML `-3.0318`、Finance `-5.8116`），同时 MML 的两个难负例因与正文高度相似而被放行（`1.6995/1.1555`）。因此不直接下调生产阈值；后续应增加 chunk/page 级证据标注与更多语义负例，再评估分数据域阈值或独立 answerability verifier。本轮实现与记录后的完整离线验证通过 Ruff check/format、457 个 pytest、sdist/wheel build 和 4 个离线 E2E。

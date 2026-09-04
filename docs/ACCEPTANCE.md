@@ -122,6 +122,7 @@
 - [x] LLM provider 仅对融合候选 Top-M 精排，并在最终 Top-K 截断前生效。
 - [x] 模型返回的 `ranked_chunk_ids` 必须完整、无重复且与候选集合一致。
 - [x] 重排调用失败时自动回退 RRF；Query Trace 记录输入数、排名或错误和回退标记。
+- [x] `reranker.fusion_rank_weight` 支持 `[0,1]`，默认 `0.0` 保持原纯重排行为；Trace 记录 fusion/rerank/final 三类排名及两侧权重。
 - [x] 提供独立 `verify_real_reranker.py`，不纳入默认离线验证。
 - [x] LLM 精排使用独立超时配置；连续失败达到阈值后，冷却窗口内直接回退 RRF。
 - [x] `cross_encoder` provider 延迟加载可选 `sentence-transformers` 模型，未安装依赖或加载失败时回退 RRF。
@@ -260,6 +261,8 @@ powershell -ExecutionPolicy Bypass -File scripts/verify.ps1
 - [x] hybrid 隔离 A/B 完成：MML 77 chunks，page hit/MRR 为 `0.8182/0.7121`；Finance 1,825 chunks，page hit/MRR 为 `0/0`、evidence recall 为 `0.2819`。默认 parser 不变，财务表格证据排序继续留在 backlog。
 - [x] Qdrant upsert 会先探测并仅在 404 时创建 collection；401 等错误不再被误当成缺库，缺失 collection 上的按 ID 补偿删除返回 0，首次摄取与 WAL 恢复已实机覆盖。
 - [x] 2026-09-04 收口验证通过 Ruff check/format（153 files）、469 个 pytest、sdist/wheel build 和 4 个离线 E2E。
+- [x] 2026-09-04 排序诊断增加 fusion/reranker 加权 RRF，并修复真实 PDF 基线未透传 retrieval/reranker 配置的问题；安全 `.env` 与 PowerShell 包装器均允许新增权重变量。
+- [x] 只读正式索引复测确认当前 `candidate_multiplier=3`、`fusion_rank_weight=0.0` 仍为 Hit@3/MRR/正例 source coverage `0.8333/0.7963/1.0`、answerability accuracy `1.0`；`20/1.0` 退化到 `0.4444/0.4444/0.5333/0.8333`，因此不修改本地生产参数。
 
 当前剩余风险：当前公开检索基线仅 18 个用例；FinanceBench 已保留证据正文，但 MMLLongBench-Doc 仍只有来源和页码。`min_rerank_score=-3.0` 是 MMARCO 模型专属 logit 阈值，在新数据域已出现正例误拒和语义负例误放，扩充业务语料或更换模型后必须重跑校准。Embedding 重试只能降低瞬时网络故障影响，持续故障下单批最坏等待约 93 秒。一次性 CLI 的 CrossEncoder 实机冷启动约 95 秒。视觉基线的概念覆盖率和整例通过率仅为 `0.7000/0.5556`，P95 为 53.55 秒，尚未达到可定义的生产 SLA；fixture 不能代表真实业务图表，且当前只记录 token、没有可靠单价，不能给出货币成本。本机 `.env` 仍不是生产 Secret Manager。OCR、视觉重试/批量并发/缓存、出站网络策略、部署/认证/多租户仍在 backlog，未进入阶段 I。
 
