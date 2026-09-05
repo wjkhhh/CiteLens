@@ -29,6 +29,8 @@ class Settings:
     retrieval_sparse_weight: float = 0.3
     retrieval_query_expansion_profile: str = "none"
     retrieval_query_expansion_collections: tuple[str, ...] = ()
+    retrieval_candidate_selection_profile: str = "none"
+    retrieval_candidate_selection_collections: tuple[str, ...] = ()
     reranker_provider: str = "none"
     reranker_top_m: int = 8
     reranker_fusion_rank_weight: float = 0.0
@@ -130,6 +132,13 @@ class Settings:
             retrieval_query_expansion_collections=_string_tuple(
                 _get(raw, "retrieval.query_expansion_collections", []),
                 name="retrieval.query_expansion_collections",
+            ),
+            retrieval_candidate_selection_profile=_candidate_selection_profile(
+                _get(raw, "retrieval.candidate_selection_profile", "none")
+            ),
+            retrieval_candidate_selection_collections=_string_tuple(
+                _get(raw, "retrieval.candidate_selection_collections", []),
+                name="retrieval.candidate_selection_collections",
             ),
             reranker_provider=str(
                 _env("AGENT_MINI_RERANKER_PROVIDER", _get(raw, "providers.reranker", "none"))
@@ -424,4 +433,13 @@ def _query_expansion_profile(value: Any) -> str:
     profile = str(value).strip().lower()
     if profile not in {"none", "finance"}:
         raise ValueError("retrieval.query_expansion_profile must be 'none' or 'finance'.")
+    return profile
+
+
+def _candidate_selection_profile(value: Any) -> str:
+    profile = str(value).strip().lower()
+    if profile not in {"none", "finance_period"}:
+        raise ValueError(
+            "retrieval.candidate_selection_profile must be 'none' or 'finance_period'."
+        )
     return profile

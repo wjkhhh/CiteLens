@@ -315,6 +315,8 @@ def create_retrieval_pipeline(settings: Settings) -> RetrievalPipeline:
         sparse_weight=settings.retrieval_sparse_weight,
         query_expansion_profile=settings.retrieval_query_expansion_profile,
         query_expansion_collections=settings.retrieval_query_expansion_collections,
+        candidate_selection_profile=settings.retrieval_candidate_selection_profile,
+        candidate_selection_collections=settings.retrieval_candidate_selection_collections,
         reranker=reranker,
         rerank_top_m=settings.reranker_top_m,
         reranker_fusion_rank_weight=settings.reranker_fusion_rank_weight,

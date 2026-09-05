@@ -165,6 +165,19 @@ def test_retrieval_pipeline_receives_scoped_query_expansion_settings(tmp_path):
     assert pipeline.query_expansion_collections == ("public-financebench",)
 
 
+def test_retrieval_pipeline_receives_scoped_candidate_selection_settings(tmp_path):
+    settings = Settings(
+        data_dir=tmp_path,
+        retrieval_candidate_selection_profile="finance_period",
+        retrieval_candidate_selection_collections=("public-financebench",),
+    )
+
+    pipeline = create_retrieval_pipeline(settings)
+
+    assert pipeline.candidate_selection_profile == "finance_period"
+    assert pipeline.candidate_selection_collections == ("public-financebench",)
+
+
 def test_retrieval_pipeline_creates_llm_when_answer_synthesis_is_enabled(tmp_path):
     settings = Settings(
         data_dir=tmp_path,

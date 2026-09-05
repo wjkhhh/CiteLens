@@ -240,6 +240,103 @@ def test_retrieval_pipeline_uses_expanded_candidate_pool_before_fusion(tmp_path)
     assert requested_top_ks == [6, 6]
 
 
+def test_finance_candidate_selection_requests_minimum_pool_and_reorders(tmp_path):
+    pipeline, dense, sparse = pipeline_with_fixed_retrievers(
+        tmp_path,
+        profile="finance_period",
+        collections=("public-financebench",),
+    )
+
+    response = pipeline.query(
+        "What was FY2018 net PP&E?", top_k=3, collection="public-financebench"
+    )
+
+    assert dense.requested_top_k == [15]
+    assert sparse.requested_top_k == [15]
+    assert response.results[0].metadata["source"] == "3M_2018_10K.pdf"
+    trace = json.loads((tmp_path / "query_trace.jsonl").read_text(encoding="utf-8").splitlines()[0])
+    selection = next(stage for stage in trace["stages"] if stage["stage"] == "candidate_selection")
+    assert selection["details"]["applied"] is True
+    assert selection["details"]["matched_count"] == 2
+
+
+def test_candidate_selection_default_preserves_pool_size(tmp_path):
+    pipeline, dense, sparse = pipeline_with_fixed_retrievers(tmp_path)
+
+    pipeline.query("FY2018 net PP&E", top_k=3, collection="public-financebench")
+
+    assert dense.requested_top_k == [9]
+    assert sparse.requested_top_k == [9]
+
+
+def test_candidate_selection_respects_collection_whitelist(tmp_path):
+    pipeline, dense, sparse = pipeline_with_fixed_retrievers(
+        tmp_path,
+        profile="finance_period",
+        collections=("public-financebench",),
+    )
+
+    pipeline.query("FY2018 net PP&E", top_k=3, collection="manuals")
+
+    assert dense.requested_top_k == [9]
+    assert sparse.requested_top_k == [9]
+
+
+class FixedRetriever:
+    def __init__(self, results: list[RetrievalResult]) -> None:
+        self.results = results
+        self.requested_top_k: list[int] = []
+
+    def retrieve(self, query, *, top_k, filters=None):
+        del query, filters
+        self.requested_top_k.append(top_k)
+        return self.results[:top_k]
+
+
+def pipeline_with_fixed_retrievers(
+    tmp_path, *, profile: str = "none", collections: tuple[str, ...] = ()
+) -> tuple[RetrievalPipeline, FixedRetriever, FixedRetriever]:
+    embedding = HashEmbedding(dimension=16)
+    pipeline = RetrievalPipeline(
+        embedding=embedding,
+        vector_store=ChromaStore(tmp_path / "chroma"),
+        bm25=BM25Indexer(tmp_path / "bm25"),
+        min_score=0.0,
+        min_sources=1,
+        candidate_selection_profile=profile,
+        candidate_selection_collections=collections,
+        trace_logger=JsonlTraceLogger(tmp_path / "query_trace.jsonl"),
+    )
+    results = [
+        RetrievalResult(
+            chunk_id="2022",
+            text="2022 net PP&E",
+            metadata={"source": "3M_2022_10K.pdf", "collection": "public-financebench"},
+            dense_score=0.9,
+            sparse_score=0.8,
+        ),
+        RetrievalResult(
+            chunk_id="2018-first",
+            text="2018 net PP&E first",
+            metadata={"source": "3M_2018_10K.pdf", "collection": "public-financebench"},
+            dense_score=0.8,
+            sparse_score=0.7,
+        ),
+        RetrievalResult(
+            chunk_id="2018-second",
+            text="2018 net PP&E second",
+            metadata={"source": "3M_2018_10K.pdf", "collection": "public-financebench"},
+            dense_score=0.7,
+            sparse_score=0.6,
+        ),
+    ]
+    dense = FixedRetriever(results)
+    sparse = FixedRetriever(results)
+    pipeline.dense_retriever = dense
+    pipeline.sparse_retriever = sparse
+    return pipeline, dense, sparse
+
+
 def test_retrieval_pipeline_uses_finance_query_variants_only_for_configured_collection(tmp_path):
     """Finance 配置档只应在显式集合内补充同义检索式。"""
     pipeline = _pipeline_with_fixed_candidates(tmp_path, dense_score=0.8)

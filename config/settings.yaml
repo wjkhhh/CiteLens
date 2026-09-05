@@ -29,6 +29,9 @@ retrieval:
   # 仅在显式集合中启用确定性领域别名；默认关闭，保持通用检索行为。
   query_expansion_profile: none
   query_expansion_collections: ""
+  # 财务期间候选重排仅在显式集合中启用；默认关闭。
+  candidate_selection_profile: none
+  candidate_selection_collections: ""
 
 reranker:
   top_m: 8

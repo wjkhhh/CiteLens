@@ -25,6 +25,9 @@ retrieval:
   rrf_rank_constant: 60
   dense_weight: 0.7
   sparse_weight: 0.3
+  # 财务期间候选重排仅在显式集合中启用；默认关闭。
+  candidate_selection_profile: none
+  candidate_selection_collections: ""
 reranker:
   top_m: 8
   # 默认保持纯 reranker；变更后必须针对当前语料重新评测。

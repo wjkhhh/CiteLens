@@ -30,6 +30,8 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(settings.retrieval_sparse_weight, 0.3)
         self.assertEqual(settings.retrieval_query_expansion_profile, "none")
         self.assertEqual(settings.retrieval_query_expansion_collections, ())
+        self.assertEqual(settings.retrieval_candidate_selection_profile, "none")
+        self.assertEqual(settings.retrieval_candidate_selection_collections, ())
         self.assertEqual(settings.pdf_parser, "markitdown")
         self.assertEqual(settings.reranker_provider, "none")
         self.assertEqual(settings.reranker_top_m, 8)
@@ -80,6 +82,8 @@ class SettingsTests(unittest.TestCase):
                         "  query_expansion_profile: finance",
                         "  query_expansion_collections:",
                         "    - public-financebench",
+                        "  candidate_selection_profile: finance_period",
+                        "  candidate_selection_collections: public-financebench, finance-archive",
                         "providers:",
                         "  reranker: llm",
                         "reranker:",
@@ -127,6 +131,11 @@ class SettingsTests(unittest.TestCase):
             settings.retrieval_query_expansion_collections,
             ("public-financebench",),
         )
+        self.assertEqual(settings.retrieval_candidate_selection_profile, "finance_period")
+        self.assertEqual(
+            settings.retrieval_candidate_selection_collections,
+            ("public-financebench", "finance-archive"),
+        )
         self.assertEqual(settings.reranker_provider, "llm")
         self.assertEqual(settings.reranker_top_m, 6)
         self.assertEqual(settings.reranker_fusion_rank_weight, 0.4)
@@ -162,6 +171,19 @@ class SettingsTests(unittest.TestCase):
             )
 
             with self.assertRaisesRegex(ValueError, "retrieval.query_expansion_profile"):
+                Settings.load(path)
+
+    def test_candidate_selection_profile_rejects_unsupported_value(self) -> None:
+        from agent_mini.config import Settings
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "settings.yaml"
+            path.write_text(
+                "retrieval:\n  candidate_selection_profile: unknown\n",
+                encoding="utf-8",
+            )
+
+            with self.assertRaisesRegex(ValueError, "retrieval.candidate_selection_profile"):
                 Settings.load(path)
 
     def test_query_expansion_collections_accept_comma_separated_fallback_format(self) -> None:
