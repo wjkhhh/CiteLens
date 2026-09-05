@@ -18,10 +18,13 @@ def evaluate_reranker_strategy(
     reranker: BaseReranker | None,
     top_k: int,
     score_threshold_supported: bool,
+    rerank_top_m: int | None = None,
 ) -> dict[str, Any]:
     """Evaluate one ranking strategy without changing the fixed candidate snapshot."""
     if top_k < 1:
         raise ValueError("top_k must be greater than zero.")
+    if rerank_top_m is not None and rerank_top_m < 1:
+        raise ValueError("rerank_top_m must be greater than zero.")
     evaluator = LightweightEvaluator()
     case_metrics: list[dict[str, Any]] = []
     latencies_ms: list[float] = []
@@ -30,10 +33,13 @@ def evaluate_reranker_strategy(
 
     for item in snapshot.cases:
         started_at = time.perf_counter()
+        candidates = list(item.candidates)
+        rerank_count = min(rerank_top_m or len(candidates), len(candidates))
         ranked = (
-            list(item.candidates)
+            candidates
             if reranker is None
-            else reranker.rerank(item.case.query, list(item.candidates))
+            else reranker.rerank(item.case.query, candidates[:rerank_count])
+            + candidates[rerank_count:]
         )
         elapsed_ms = (time.perf_counter() - started_at) * 1000
         latencies_ms.append(elapsed_ms)

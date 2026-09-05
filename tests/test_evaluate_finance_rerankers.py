@@ -210,6 +210,38 @@ def test_finance_period_requires_an_explicit_candidate_pool(tmp_path, capsys):
     assert json.loads(capsys.readouterr().out)["error"] == "ValueError"
 
 
+def test_finance_period_bakeoff_rejects_llm_without_creating_a_reranker(tmp_path, monkeypatch):
+    module = _load_script()
+    snapshot_path = tmp_path / "snapshot.jsonl"
+    write_candidate_snapshot(
+        snapshot_path,
+        CandidateSnapshot(
+            candidate_limit=20,
+            cases=[CandidateSnapshotCase(case=_case(), candidates=[_candidate()])],
+        ),
+    )
+    created = []
+    monkeypatch.setattr(module, "create_reranker", lambda *args, **kwargs: created.append(True))
+
+    assert (
+        module.main(
+            [
+                "evaluate",
+                "--snapshot",
+                str(snapshot_path),
+                "--candidate-selection-profile",
+                "finance_period",
+                "--candidate-pool",
+                "15",
+                "--include-llm",
+            ]
+        )
+        == 1
+    )
+
+    assert created == []
+
+
 def test_evaluate_shares_one_transformed_snapshot_and_records_selection_metadata(
     tmp_path, monkeypatch
 ):
@@ -247,7 +279,6 @@ def test_evaluate_shares_one_transformed_snapshot_and_records_selection_metadata
     monkeypatch.setattr(module, "evaluate_reranker_strategy", evaluate)
     monkeypatch.setattr(module, "CrossEncoderReranker", _CrossEncoder)
     monkeypatch.setattr(module, "load_runtime_settings", lambda *args, **kwargs: Settings())
-    monkeypatch.setattr(module, "create_reranker", lambda *args, **kwargs: object())
 
     assert (
         module.main(
@@ -265,13 +296,12 @@ def test_evaluate_shares_one_transformed_snapshot_and_records_selection_metadata
                 "60",
                 "--cross-encoder-model",
                 "local-model",
-                "--include-llm",
             ]
         )
         == 0
     )
 
-    assert len(evaluated_snapshots) == 3
+    assert len(evaluated_snapshots) == 2
     assert all(item is evaluated_snapshots[0] for item in evaluated_snapshots)
     assert evaluated_snapshots[0].candidate_limit == 15
     report = json.loads(output_path.read_text(encoding="utf-8"))

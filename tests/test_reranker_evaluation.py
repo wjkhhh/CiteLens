@@ -98,6 +98,46 @@ def test_fusion_strategy_preserves_snapshot_order_and_skips_score_calibration():
     assert summary["threshold_calibration"]["status"] == "unsupported"
 
 
+def test_strategy_evaluation_reranks_only_top_m_and_preserves_remaining_order():
+    received: list[list[str]] = []
+
+    class _RecordingReranker:
+        def rerank(self, query, candidates, trace=None):
+            del query, trace
+            received.append([candidate.chunk_id for candidate in candidates])
+            return list(reversed(candidates))
+
+    candidates = [
+        RetrievalResult(
+            chunk_id=f"candidate-{index}",
+            text=f"candidate {index}",
+            metadata={"source": "3M_2018_10K.pdf", "page": index},
+        )
+        for index in range(1, 16)
+    ]
+    snapshot = CandidateSnapshot(
+        candidate_limit=15,
+        cases=[
+            CandidateSnapshotCase(
+                case=replace(_case(), expected_pages=[9]),
+                candidates=candidates,
+            )
+        ],
+    )
+
+    summary = evaluate_reranker_strategy(
+        snapshot,
+        strategy_name="cross_encoder:test",
+        reranker=_RecordingReranker(),
+        top_k=10,
+        score_threshold_supported=True,
+        rerank_top_m=8,
+    )
+
+    assert received == [[f"candidate-{index}" for index in range(1, 9)]]
+    assert summary["cases"][0]["page_rank"] == 9
+
+
 def test_threshold_calibration_recommends_midpoint_only_for_separable_scores():
     result = calibrate_score_threshold(
         [(True, 0.8), (True, 0.6), (False, 0.1), (False, 0.4)],

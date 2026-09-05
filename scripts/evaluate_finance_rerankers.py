@@ -126,6 +126,8 @@ def _evaluate(args: argparse.Namespace) -> dict[str, Any]:
         candidate_pool=candidate_pool,
         rank_constant=args.rank_constant,
     )
+    if args.include_llm and args.candidate_selection_profile != "none":
+        raise ValueError("LLM strategy is disabled for local candidate-selection bakeoffs.")
     strategies = [
         evaluate_reranker_strategy(
             snapshot,
@@ -147,6 +149,7 @@ def _evaluate(args: argparse.Namespace) -> dict[str, Any]:
                 reranker=reranker,
                 top_k=args.top_k,
                 score_threshold_supported=True,
+                rerank_top_m=8,
             )
         )
     if args.include_llm:
