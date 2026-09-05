@@ -240,6 +240,66 @@ def test_retrieval_pipeline_uses_expanded_candidate_pool_before_fusion(tmp_path)
     assert requested_top_ks == [6, 6]
 
 
+def test_retrieval_pipeline_uses_finance_query_variants_only_for_configured_collection(tmp_path):
+    """Finance 配置档只应在显式集合内补充同义检索式。"""
+    pipeline = _pipeline_with_fixed_candidates(tmp_path, dense_score=0.8)
+    pipeline.query_expansion_profile = "finance"
+    pipeline.query_expansion_collections = ("public-financebench",)
+    dense_queries: list[str] = []
+    sparse_queries: list[str] = []
+
+    def capture_dense(query, **kwargs):
+        del kwargs
+        dense_queries.append(query)
+        return []
+
+    def capture_sparse(query, **kwargs):
+        del kwargs
+        sparse_queries.append(query)
+        return []
+
+    pipeline.dense_retriever.retrieve = capture_dense
+    pipeline.sparse_retriever.retrieve = capture_sparse
+
+    query = "What was FY2018 capital expenditure for 3M?"
+    pipeline.query(query, top_k=1, collection="public-financebench")
+    pipeline.query(query, top_k=1, collection="manuals")
+
+    assert dense_queries[0] == query
+    assert "purchases of property, plant and equipment" in dense_queries[1].lower()
+    assert dense_queries[2:] == [query]
+    assert sparse_queries[0] == query
+    assert "purchases of property, plant and equipment" in sparse_queries[1].lower()
+    assert sparse_queries[2:] == [query]
+
+
+def test_retrieval_pipeline_keeps_candidate_found_only_by_finance_variant(tmp_path):
+    pipeline = _pipeline_with_fixed_candidates(tmp_path, dense_score=0.8)
+    pipeline.query_expansion_profile = "finance"
+    pipeline.query_expansion_collections = ("public-financebench",)
+    candidate = RetrievalResult(
+        chunk_id="finance-evidence",
+        text="Purchases of property, plant and equipment were reported.",
+        metadata={"source": "finance.pdf", "collection": "public-financebench"},
+        dense_score=0.8,
+    )
+
+    def dense_retrieve(query, **kwargs):
+        del kwargs
+        return [candidate] if "purchases of property" in query.lower() else []
+
+    pipeline.dense_retriever.retrieve = dense_retrieve
+    pipeline.sparse_retriever.retrieve = lambda *args, **kwargs: []
+
+    response = pipeline.query(
+        "What was capital expenditure?",
+        top_k=1,
+        collection="public-financebench",
+    )
+
+    assert [result.chunk_id for result in response.results] == ["finance-evidence"]
+
+
 def _pipeline_with_fixed_candidates(
     tmp_path, *, dense_score: float, candidate_multiplier: int = 1
 ) -> RetrievalPipeline:
@@ -288,6 +348,32 @@ def _pipeline_with_fixed_candidates(
 class ReverseReranker:
     def rerank(self, query, candidates, trace=None):
         return list(reversed(candidates))
+
+
+class RecordingQueryReranker:
+    def __init__(self) -> None:
+        self.queries: list[str] = []
+
+    def rerank(self, query, candidates, trace=None):
+        del trace
+        self.queries.append(query)
+        return list(candidates)
+
+
+def test_retrieval_pipeline_reranks_with_finance_variant_only_in_configured_collection(tmp_path):
+    pipeline = _pipeline_with_fixed_candidates(tmp_path, dense_score=0.8)
+    reranker = RecordingQueryReranker()
+    pipeline.reranker = reranker
+    pipeline.query_expansion_profile = "finance"
+    pipeline.query_expansion_collections = ("public-financebench",)
+    query = "What drove operating margin change?"
+
+    pipeline.query(query, top_k=1, collection="public-financebench")
+    pipeline.query(query, top_k=1, collection="manuals")
+
+    assert query in reranker.queries[0]
+    assert "selling, general and administrative" in reranker.queries[0].lower()
+    assert reranker.queries[1] == query
 
 
 class ScoredReverseReranker:

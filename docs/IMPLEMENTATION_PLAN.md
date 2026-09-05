@@ -229,5 +229,9 @@ rebuild-by-source 不承担首次摄取；source_missing 返回后不改变存�
 - [x] 修复真实隔离摄取暴露的 Qdrant 首次写入缺库和缺库补偿删除问题；只对 404 建库，其他 HTTP 错误保持失败可见。
 - [x] 修复真实 PDF baseline 构造 RetrievalPipeline 时遗漏候选倍数、RRF 权重、重排权重及治理参数的问题；定向测试验证两条评估管线均使用 Settings。
 - [x] 只读现有 56-chunk 正式索引完成排序复测：当前 `3/0.0` 保持 `0.8333/0.7963/1.0` 与拒答 `1.0`；实验 `20/1.0` 严重退化，保持本地配置不变。
-- [ ] 后续质量边界：优化 FinanceBench 候选召回与证据页排序，补充更多语义负例和真实业务语料，再重新校准 Dense/rerank 双阈值；hybrid 在 Finance evidence recall 达标前不切换为默认。
+- [x] FinanceBench 候选召回优化：增加默认关闭、collection 白名单控制的确定性 `finance` 查询扩展；正式 MarkItDown evidence recall 从 `0.3528` 提升到 `0.4422`，hybrid 从 `0.2819` 提升到 `0.4235`，不修改全局阈值和默认 parser。
+- [x] 修复页码与集合过滤正确性：跨页 chunk 记录 `pages`，评测同时匹配来源并兼容旧页标记，hybrid page hit/MRR 从误报的 `0/0` 修正为 `0.2/0.2`；BM25 在 collection 内计算统计、评分与 Top-K。
+- [x] 完成候选策略否决实验：纯别名查询使 hybrid evidence recall 降至 `0.3837`；全候选 ±1 相邻块扩展将每例精排池扩大到约 24–27 且 PPNE 仍未进 Top-3，两者均不固化。
+- [x] 页码/BM25 收口验证：`scripts/verify.ps1` 通过 Ruff check/format（155 files）、496 个 pytest、sdist/wheel build；4 个离线 E2E 复核通过。
+- [ ] 后续质量边界：继续优化 FinanceBench 证据页排序，补充更多语义负例和真实业务语料，再重新校准数据域 Dense/rerank 双阈值；hybrid 在 page hit 达标前不切换为默认。
 - [ ] 剩余性能优化：一次性 CLI 的 CrossEncoder 冷启动约 95 秒；只有出现严格启动 SLA 时才实施进程隔离预热或常驻模型服务。

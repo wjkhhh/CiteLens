@@ -313,6 +313,8 @@ def create_retrieval_pipeline(settings: Settings) -> RetrievalPipeline:
         rrf_rank_constant=settings.retrieval_rrf_rank_constant,
         dense_weight=settings.retrieval_dense_weight,
         sparse_weight=settings.retrieval_sparse_weight,
+        query_expansion_profile=settings.retrieval_query_expansion_profile,
+        query_expansion_collections=settings.retrieval_query_expansion_collections,
         reranker=reranker,
         rerank_top_m=settings.reranker_top_m,
         reranker_fusion_rank_weight=settings.reranker_fusion_rank_weight,

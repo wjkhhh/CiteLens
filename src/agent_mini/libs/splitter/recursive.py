@@ -36,11 +36,8 @@ class RecursiveSplitter(BaseSplitter):
             end = min(start + self.chunk_size, len(document.text))
             chunk_text = document.text[start:end]
             metadata = dict(document.metadata)
-            page = (
-                _page_for_chunk(page_markers, start=start, end=end)
-                if page_markers
-                else metadata.get("page")
-            )
+            pages = _pages_for_chunk(page_markers, start=start, end=end)
+            page = pages[0] if pages else metadata.get("page")
             metadata.update(
                 {
                     "source": document.source,
@@ -51,6 +48,8 @@ class RecursiveSplitter(BaseSplitter):
                     "page": page,
                 }
             )
+            if pages:
+                metadata["pages"] = pages
             if "image_captions" in metadata:
                 metadata["image_captions"] = [
                     caption.to_dict() for caption in captions_for_chunk(metadata)
@@ -89,12 +88,14 @@ def _page_for_offset(markers: list[tuple[int, str]], offset: int) -> str | None:
     return page
 
 
-def _page_for_chunk(markers: list[tuple[int, str]], *, start: int, end: int) -> str | None:
-    page = _page_for_offset(markers, start)
-    if page is not None:
-        return page
+def _pages_for_chunk(markers: list[tuple[int, str]], *, start: int, end: int) -> list[str]:
+    pages: list[str] = []
+    start_page = _page_for_offset(markers, start)
+    if start_page is not None:
+        pages.append(start_page)
     for marker_offset, marker_page in markers:
-        if marker_offset < end:
-            return marker_page
-        break
-    return None
+        if marker_offset >= end:
+            break
+        if marker_offset > start and marker_page not in pages:
+            pages.append(marker_page)
+    return pages

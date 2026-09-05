@@ -115,6 +115,77 @@ class LibInterfaceTests(unittest.TestCase):
         self.assertEqual(metrics["page_rank"], 2)
         self.assertEqual(metrics["page_mrr"], 0.5)
 
+    def test_lightweight_evaluator_matches_any_page_covered_by_a_chunk(self) -> None:
+        from agent_mini.core.types import RetrievalResult
+        from agent_mini.libs.evaluator import LightweightEvaluator
+
+        results = [
+            RetrievalResult(
+                chunk_id="cross-page",
+                text="",
+                metadata={"source": "expected.pdf", "page": "26", "pages": ["26", "27"]},
+            )
+        ]
+
+        metrics = LightweightEvaluator().evaluate(
+            query="Which page?",
+            results=results,
+            expected_sources=["expected.pdf"],
+            expected_pages=[27],
+        )
+
+        self.assertEqual(metrics["page_hit"], 1.0)
+        self.assertEqual(metrics["page_rank"], 1)
+
+    def test_lightweight_evaluator_reads_page_markers_from_legacy_chunks(self) -> None:
+        from agent_mini.core.types import RetrievalResult
+        from agent_mini.libs.evaluator import LightweightEvaluator
+
+        results = [
+            RetrievalResult(
+                chunk_id="legacy-cross-page",
+                text="end of page 26 <!-- page: 27 --> target evidence",
+                metadata={"source": "expected.pdf", "page": "26"},
+            )
+        ]
+
+        metrics = LightweightEvaluator().evaluate(
+            query="Which page?",
+            results=results,
+            expected_sources=["expected.pdf"],
+            expected_pages=[27],
+        )
+
+        self.assertEqual(metrics["page_hit"], 1.0)
+        self.assertEqual(metrics["page_rank"], 1)
+
+    def test_lightweight_evaluator_requires_source_match_for_page_metrics(self) -> None:
+        from agent_mini.core.types import RetrievalResult
+        from agent_mini.libs.evaluator import LightweightEvaluator
+
+        results = [
+            RetrievalResult(
+                chunk_id="wrong-source",
+                text="",
+                metadata={"source": "other.pdf", "page": 5},
+            ),
+            RetrievalResult(
+                chunk_id="right-source",
+                text="",
+                metadata={"source": "expected.pdf", "page": 5},
+            ),
+        ]
+
+        metrics = LightweightEvaluator().evaluate(
+            query="Which page?",
+            results=results,
+            expected_sources=["expected.pdf"],
+            expected_pages=[5],
+        )
+
+        self.assertEqual(metrics["page_rank"], 2)
+        self.assertEqual(metrics["page_mrr"], 0.5)
+
     def test_lightweight_evaluator_omits_page_metrics_without_expected_pages(self) -> None:
         from agent_mini.libs.evaluator import LightweightEvaluator
 
@@ -152,6 +223,21 @@ class LibInterfaceTests(unittest.TestCase):
         self.assertEqual(chunks[0].start_offset, 0)
         self.assertEqual(chunks[1].start_offset, 2)
         self.assertEqual(chunks[0].metadata["page"], 1)
+
+    def test_recursive_splitter_records_every_page_covered_by_a_chunk(self) -> None:
+        from agent_mini.core.types import Document
+        from agent_mini.libs.splitter import RecursiveSplitter
+
+        document = Document(
+            id="doc",
+            source="doc.pdf",
+            text="<!-- page: 26 -->first<!-- page: 27 -->second",
+        )
+
+        chunks = RecursiveSplitter(chunk_size=100, chunk_overlap=0).split(document)
+
+        self.assertEqual(chunks[0].metadata["page"], "26")
+        self.assertEqual(chunks[0].metadata["pages"], ["26", "27"])
 
 
 if __name__ == "__main__":

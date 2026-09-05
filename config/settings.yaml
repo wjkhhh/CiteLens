@@ -26,6 +26,9 @@ retrieval:
   rrf_rank_constant: 60
   dense_weight: 0.7
   sparse_weight: 0.3
+  # 仅在显式集合中启用确定性领域别名；默认关闭，保持通用检索行为。
+  query_expansion_profile: none
+  query_expansion_collections: ""
 
 reranker:
   top_m: 8

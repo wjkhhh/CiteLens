@@ -24,6 +24,11 @@ embedding:
   max_retries: 2
   retry_backoff_seconds: 1.0
 
+retrieval:
+  # Finance 模式仅向所列集合发送原问题及一条确定性别名查询；不会外发 PDF 正文。
+  query_expansion_profile: none
+  query_expansion_collections: ""
+
 reranker:
   top_m: 8
   # 0.0 仅使用 reranker 排名；1.0 仅保留 Dense+BM25 fusion 排名。

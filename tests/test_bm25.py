@@ -3,8 +3,11 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from agent_mini.core.types import ChunkRecord
 from agent_mini.ingestion.storage.bm25 import BM25Indexer
+from agent_mini.retrieval.retrievers import SparseRetriever
 
 
 def _record(chunk_id: str, text: str) -> ChunkRecord:
@@ -78,4 +81,69 @@ def test_bm25_indexes_caption_text_but_returns_original_chunk_text(tmp_path):
     assert results[0].text == "原始正文"
     assert BM25Indexer(tmp_path / "bm25").get_by_ids(["captioned"])[0].index_text == (
         "原始正文\n\n[Image caption] 涡轮泵结构示意图"
+    )
+
+
+def test_sparse_retriever_filters_collection_before_top_k_cutoff(tmp_path):
+    indexer = BM25Indexer(tmp_path / "bm25")
+    records = [
+        ChunkRecord(
+            chunk_id=f"other-{index}",
+            text="needle needle needle",
+            metadata={"source": f"other-{index}.pdf", "collection": "other"},
+        )
+        for index in range(4)
+    ]
+    records.append(
+        ChunkRecord(
+            chunk_id="wanted",
+            text="needle " + "filler " * 100,
+            metadata={"source": "wanted.pdf", "collection": "wanted"},
+        )
+    )
+    indexer.upsert(records)
+
+    results = SparseRetriever(indexer).retrieve(
+        "needle",
+        top_k=1,
+        filters={"collection": "wanted"},
+    )
+
+    assert [result.chunk_id for result in results] == ["wanted"]
+
+
+def test_bm25_filtered_scores_match_an_isolated_collection(tmp_path):
+    target_records = [
+        ChunkRecord(
+            chunk_id="target-a",
+            text="alpha beta",
+            metadata={"source": "a.pdf", "collection": "target"},
+        ),
+        ChunkRecord(
+            chunk_id="target-b",
+            text="alpha alpha",
+            metadata={"source": "b.pdf", "collection": "target"},
+        ),
+    ]
+    mixed = BM25Indexer(tmp_path / "mixed")
+    mixed.upsert(
+        target_records
+        + [
+            ChunkRecord(
+                chunk_id=f"other-{index}",
+                text="beta " * 50,
+                metadata={"source": f"other-{index}.pdf", "collection": "other"},
+            )
+            for index in range(10)
+        ]
+    )
+    isolated = BM25Indexer(tmp_path / "isolated")
+    isolated.upsert(target_records)
+
+    actual = mixed.query("alpha beta", top_k=2, filters={"collection": "target"})
+    expected = isolated.query("alpha beta", top_k=2)
+
+    assert [result.chunk_id for result in actual] == [result.chunk_id for result in expected]
+    assert [result.sparse_score for result in actual] == pytest.approx(
+        [result.sparse_score for result in expected]
     )

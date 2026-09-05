@@ -10,8 +10,11 @@
 - 验证设计：真实 PDF 基线的 recall 模式固定 `0.0`，answerability 模式使用真实配置，二者分别输出，避免召回指标与拒答指标互相污染。
 - 公开样本复核：MMLLongBench-Doc 与 FinanceBench 共 18 例的 no-answer accuracy 为 `0.7778`。两个正例 rerank 分数为 `-3.0318/-5.8116` 并被拒绝，两个 MML 难负例为 `1.6995/1.1555` 并被放行，证明 fixture 上的 `-3.0` 不能直接外推到新数据域。
 - 证据级进展：FinanceBench 已保留上游证据正文和一基页码，并以 Top-K 词元多重集覆盖计算 `evidence_text_recall`；5 例真实平均为 `0.3528`，有结果四例平均为 `0.4409`。MMLLongBench-Doc 仅有上游页码，没有证据正文。
-- 页码进展：`pdf.parser` 已支持默认 MarkItDown、显式 PyMuPDF 与实验性 hybrid。hybrid 在 MMLLongBench 将 page hit/MRR 提升到 `0.8182/0.7121`，但 FinanceBench 仍为 `0/0`；黄金证据离线核对表明目标页正文仍在索引中，当前主要问题是证据候选召回和排序。
-- 剩余风险：Dense 与 rerank 阈值仅对对应 embedding、reranker、chunking 和语料有效；FinanceBench 的词元覆盖仍不能证明最终答案正确，MML 的来源命中也不能证明候选块包含答案。下一步应优化表格查询的候选召回/证据页排序、补充更多语义负例，并评估分数据域阈值或独立语义拒答模型，而不是直接放宽全局阈值。
+- 页码进展：`pdf.parser` 已支持默认 MarkItDown、显式 PyMuPDF 与实验性 hybrid。hybrid 在 MMLLongBench 将 page hit/MRR 提升到 `0.8182/0.7121`；FinanceBench 的原始单值页码口径为 `0/0`，经跨页与来源修复后为 `0.2/0.2`。黄金证据离线核对表明目标页正文仍在索引中，其余主要问题是证据候选召回和排序。
+- 候选召回优化已完成：新增默认关闭、按 collection 白名单启用的 `finance` 查询扩展 profile；正式 MarkItDown evidence recall 从 `0.3528` 提升到 `0.4422`，recall 模式为 `0.4896`；hybrid 从 `0.2819` 提升到 `0.4235`。
+- 页码修复：跨页 chunk 现记录 `pages`，评测同时匹配来源并兼容旧索引正文页标记；hybrid FinanceBench 有一例 Top-1 实际覆盖目标页，page hit/MRR 从误报的 `0/0` 修正为 `0.2/0.2`。其余四例仍是实际候选或排序缺口。
+- 候选实验：纯别名查询使 hybrid evidence recall 从 `0.4235` 退化到 `0.3837`，已撤销；对全部融合候选做 ±1 相邻块扩展会把每例精排池从 9 放大到约 24–27，PPNE 正确页仍未进入 Top-3，未固化。
+- 剩余风险：第二条 PPNE 正例仍会被 fixture 校准的 `min_rerank_score=-3.0` 误拒；正确表格块在扩展 BM25 中为第 14，且 MMARCO 对正确块/直接答案块的分数仍低于阈值。词元覆盖也不能证明最终答案正确。下一步应以受控候选配额或表格/财务专用 reranker 优化证据页排序，补充语义负例，并评估分数据域阈值或独立语义拒答模型，而不是放宽全局阈值。
 
 ## P0.1 语言感知稀疏检索与混合融合
 
@@ -37,7 +40,7 @@
 ## 1. PDF 解析增强与质量基准
 
 - 当前状态：已完成 MarkItDown-first fallback、显式 `pymupdf`、实验性 `hybrid`、动态 parser version、真实页码指标和四份公开 PDF 隔离 A/B；不代表复杂 PDF 解析能力已全部完成。
-- A/B 证据：hybrid 在 MMLLongBench 以 77 chunks 达到 page hit/MRR `0.8182/0.7121`，优于纯 PyMuPDF 的页级 MRR；FinanceBench 以 1,825 chunks 得到 evidence recall `0.2819`、page hit/MRR `0/0`，未达到默认 MarkItDown 的证据覆盖。默认继续 MarkItDown，页码优先的叙述型 PDF 可显式试用 hybrid。
+- A/B 证据：hybrid 在 MMLLongBench 以 77 chunks 达到 page hit/MRR `0.8182/0.7121`，优于纯 PyMuPDF 的页级 MRR；FinanceBench 以 1,825 chunks 得到 evidence recall `0.2819`，原始单值页码口径 `0/0` 后修正为 `0.2/0.2`，仍未达到默认 MarkItDown 的证据覆盖。默认继续 MarkItDown，页码优先的叙述型 PDF 可显式试用 hybrid。
 - 建议内容：优先优化表格查询的候选召回与证据页排序，再接入 OCR，并为复杂表格、页眉页脚、阅读顺序和版面还原定义质量基准；必要时评估 pdfplumber 等专用 parser。
 - 何时修改：扫描件或复杂版面成为真实数据源，且有可复现样例可作为验收集时修改。
 - 修改位置：`docs/SPEC.md` 的数据摄取链路、`docs/ACCEPTANCE.md` 的 M1 验收、后续实施计划。

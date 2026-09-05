@@ -11,6 +11,8 @@ from typing import Any
 from agent_mini.core.types import RetrievalResult
 from agent_mini.libs.evaluator.base import BaseEvaluator
 
+_PAGE_MARKER_PATTERN = re.compile(r"<!--\s*page:\s*([^>]+?)\s*-->")
+
 
 class LightweightEvaluator(BaseEvaluator):
     """Computes dependency-free retrieval metrics for golden test sets."""
@@ -58,7 +60,11 @@ class LightweightEvaluator(BaseEvaluator):
             metrics["evidence_text_recall"] = evidence_recall
 
         if expected_pages:
-            page_rank = _first_matching_page_rank(results, expected_pages)
+            page_rank = _first_matching_page_rank(
+                results,
+                expected_pages,
+                expected_sources or [],
+            )
             metrics["page_hit"] = 1.0 if page_rank is not None else 0.0
             metrics["page_rank"] = page_rank
             metrics["page_mrr"] = 1.0 / page_rank if page_rank is not None else 0.0
@@ -109,16 +115,33 @@ def _evidence_text_recall(
 
 
 def _first_matching_page_rank(
-    results: list[RetrievalResult], expected_pages: list[int]
+    results: list[RetrievalResult],
+    expected_pages: list[int],
+    expected_sources: list[str],
 ) -> int | None:
     expected = {page for page in expected_pages if page > 0}
+    expected_source_set = set(expected_sources)
     if not expected:
         return None
     for index, result in enumerate(results, start=1):
-        page = _positive_page(result.metadata.get("page"))
-        if page in expected:
+        if (
+            expected_source_set
+            and str(result.metadata.get("source", "")) not in expected_source_set
+        ):
+            continue
+        pages = _result_pages(result)
+        if expected & pages:
             return index
     return None
+
+
+def _result_pages(result: RetrievalResult) -> set[int]:
+    raw_pages = result.metadata.get("pages")
+    values = raw_pages if isinstance(raw_pages, list | tuple | set) else []
+    pages = {_positive_page(value) for value in values}
+    pages.add(_positive_page(result.metadata.get("page")))
+    pages.update(_positive_page(value) for value in _PAGE_MARKER_PATTERN.findall(result.text))
+    return {page for page in pages if page is not None}
 
 
 def _positive_page(value: object) -> int | None:

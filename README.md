@@ -109,6 +109,16 @@ reranker:
   fusion_rank_weight: 0.0
 ```
 
+FinanceBench 等财务表格集合可显式启用确定性查询扩展。管线会保留原问题，并最多增加一条包含财务同义词的检索式；两条检索式分别进入 Dense/BM25，通道内先做 RRF，再按既有权重融合，Cross-Encoder/LLM reranker 使用扩展检索式。只有白名单 collection 生效，其他集合仍只执行原问题：
+
+```yaml
+retrieval:
+  query_expansion_profile: finance
+  query_expansion_collections: public-financebench
+```
+
+默认 `query_expansion_profile=none`、collection 列表为空。使用外部 Embedding 时，启用集合会额外发送一条由原问题确定性生成的查询文本；不会发送 PDF 正文，也不会自动调用 LLM 或视觉服务。
+
 也可使用 `AGENT_MINI_RERANKER_PROVIDER=llm`、`AGENT_MINI_RERANKER_TOP_M=8` 和 `AGENT_MINI_RERANKER_FUSION_RANK_WEIGHT=0.0` 覆盖。权重必须在 `[0, 1]`；Query Trace 会记录 `fusion_rank`、`rerank_rank`、`final_rank`、两侧权重和最终排序方法。真实 LLM 连通性与输出约束可显式验证：
 
 ```powershell
@@ -147,7 +157,7 @@ golden JSONL case 示例：
 
 评估输出包含 case 明细和平均指标，例如 `hit`、`mrr`、`no_answer_correct`、`source_coverage`。Golden case 可选提供 `expected_evidence_texts`；存在该字段时还会输出 `evidence_text_recall`，它对全部 Top-K chunk 与每条上游证据正文做 NFKC/casefold 词元多重集覆盖，再对多条证据取平均。没有证据正文的 case 不输出该指标，也不进入其平均值。当使用支持预热的本地 reranker 时，`evaluate.py` 会在第一条 case 前同步等待模型 ready，确保整批用例使用一致的精排路径；因此 CrossEncoder 冷启动会增加评测启动时间。
 
-Golden case 提供一基 `expected_pages` 时，还会输出 `page_hit`、`page_rank` 和 `page_mrr`；未提供页码的旧用例不输出这些字段，也不进入页码平均值。`page_rank` 的平均只覆盖命中页，整体页级质量应优先看 `page_hit/page_mrr`。
+Golden case 提供一基 `expected_pages` 时，还会输出 `page_hit`、`page_rank` 和 `page_mrr`；未提供页码的旧用例不输出这些字段，也不进入页码平均值。存在 `expected_sources` 时，页命中必须同时匹配来源。新摄取的跨页 chunk 在兼容的单值 `page` 外还会记录 `pages`；评测旧索引时也会识别正文中的页标记，避免把跨页证据误记为未命中。`page_rank` 的平均只覆盖命中页，整体页级质量应优先看 `page_hit/page_mrr`。
 
 ### 可选生成质量评估
 
@@ -328,7 +338,7 @@ powershell -ExecutionPolicy Bypass -File scripts\verify_external_qdrant_embeddin
 
 命令完成后会输出逐用例诊断（期望来源、实际首位来源、命中名次、最佳分数和可回答判断），用于定位回归。基线分为 recall（固定 min_score=0.0）与 answerability（使用真实配置）两部分，避免关闭拒答时的结果被误读。P0 已将 min_score 的比较对象改为 dense 检索的最高置信度，不再比较 RRF 排名分数。本地 HashEmbedding 默认值保持 `0.2`；只有真实服务示例中的 DashScope + Qdrant 使用初始校准值 `0.53`。初始校准基线的 7 份样本、56 chunks、7 个正例和 3 个难负例的 answerability no-answer accuracy 为 1.0。该阈值依赖当前模型与语料，变更 embedding、chunking 或语料后必须重新校准。
 
-BM25 现使用 CJK 双字词兜底与英文停用词过滤。已有 BM25 索引在首次读取时会根据 `tokenizer_version` 从保存的 chunk 文本自动重建词项，不需要重建向量或重新摄取。混合检索可通过 `retrieval.candidate_multiplier`、`retrieval.rrf_rank_constant`、`retrieval.dense_weight` 与 `retrieval.sparse_weight` 调整；Query Trace 的 fusion 阶段记录最终 Top-K 和完整候选池的 Dense、Sparse 与最终排名。
+BM25 现使用 CJK 双字词兜底与英文停用词过滤。metadata/collection 过滤会在 BM25 统计、评分与 Top-K 截断之前执行，避免其他集合占满预取结果。已有 BM25 索引在首次读取时会根据 `tokenizer_version` 从保存的 chunk 文本自动重建词项，不需要重建向量或重新摄取。混合检索可通过 `retrieval.candidate_multiplier`、`retrieval.rrf_rank_constant`、`retrieval.dense_weight` 与 `retrieval.sparse_weight` 调整；Query Trace 的 fusion 阶段记录最终 Top-K 和完整候选池的 Dense、Sparse 与最终排名。
 
 真实基线现有 18 个用例（15 个正例，含中英文和 2 个表格事实；3 个难负例）。当前结果为 Hit@3 `0.7222`、MRR `0.5833`、正例 source coverage `0.8667`、answerability no-answer accuracy `1.0`。两条未命中正例的目标文档均已进入 Dense 候选池：中文图片问题为 Dense 第 1，英文表格问题为 Dense 第 2，却被 Sparse 命中的其他文档挤出 RRF Top-3。`0.9/0.1` 权重未带来收益；下一步应以 Top-M reranker 验证精排收益，而不是继续盲调融合权重。
 
@@ -449,6 +459,8 @@ JSONL 与 A/B 扩展的完整离线验证通过 Ruff（149 files）、432 个 py
 
 2026-09-03 的 FinanceBench 证据级复核保留了 5/5 条上游证据正文和一基页码。在相同 Top-3、Embedding、Qdrant 与 CrossEncoder 配置下，`evidence_text_recall` 平均为 `0.3528`；排除被拒答且无结果的一例后，其余四例平均为 `0.4409`。来源级 Hit@3 `0.8000` 因此不能替代证据覆盖率；该指标是确定性词元覆盖，也不等同于最终答案正确率。
 
+2026-09-05 增加仅对白名单集合生效的 `finance` 查询扩展 profile。相同正式 MarkItDown 索引、Top-3、qwen3.7 Embedding、MMARCO CrossEncoder 和既有拒答阈值下，FinanceBench 5 例 `evidence_text_recall` 从 `0.3528` 提升到 `0.4422`，Hit/MRR/source coverage 维持 `0.8/0.8/0.8`；关闭阈值的 recall 模式为 `0.4896`。现有 hybrid 索引的 recall 模式 evidence recall 从 `0.2819` 提升到 `0.4235`。修复跨页与来源匹配后，确认其中一例 Top-1 已覆盖目标页，page hit/MRR 从误报的 `0/0` 修正为 `0.2/0.2`。BM25 collection 过滤也已下沉到评分和截断之前；正式指标保持 `0.4422/0.8/0.8/0.8`，未产生回归。纯别名查询和粗放的全候选相邻块扩展未通过真实 A/B，均未固化。PPNE 正例及其数据域拒答阈值仍需专门解决。
+
 2026-08-29 的聚焦离线回归通过 Ruff check/format 和 154 个测试（13 subtests）。完整 `scripts/verify.ps1` 在项目 Python 3.11.7 下通过：依赖安装因无 lockfile 明确 `SKIP`，Ruff 检查 140 个文件通过，pytest 为 355 passed，非隔离 sdist/wheel build 成功，4 个离线 E2E 通过。该记录不包含任何火山 live 调用；真实服务仍须由用户按上面的显式 wrapper 命令验收。
 
 2026-08-30 已补齐正式入口的安全 runtime loader，并重新验收当前本机配置：阿里云百炼兼容 Embedding 返回 1024 维（约 653 ms），本地 Qdrant 写/查/删通过，火山 LLM 返回有效结果，火山视觉 Caption 返回 60 字符（约 13.94 s），本地 Cross-Encoder 缓存预热约 11.20 s。完整默认验证在主动清空外部禁用标志后仍通过 Ruff、398 个 pytest、sdist/wheel build 和 4 个离线 E2E；测试进程会隔离宿主真实服务变量，live 请求仍只由显式验证脚本发起。
@@ -471,7 +483,7 @@ Dense confidence 的正例最低 `0.49345` 与负例最高 `0.50195` 重叠，�
 
 同日完成 MarkItDown/PyMuPDF 隔离 A/B：PyMuPDF 的 MMLLongBench 为 96 chunks，Hit@3/MRR/no-answer 与 MarkItDown 相同，page hit/MRR 从 `0/0` 提升到 `0.8182/0.5606`；FinanceBench 为 2,056 chunks，来源级指标与拒答准确率保持 `0.8`，page hit/MRR 为 `0.2/0.1`，但 evidence recall 从 `0.3528` 降至 `0.2989`。四份 PDF 的纯解析探针中 PyMuPDF 约快 12 倍且能保留物理页边界，但不保留 MarkItDown 的 Markdown 表格管道结构。因此默认继续使用 MarkItDown；页码优先的叙述型文档可显式选择 PyMuPDF，复杂财务表格仍优先 MarkItDown。FinanceBench 证据文本在 golden 指定物理页可完整离线匹配，低 page hit 属于检索排序问题，不是页码偏移。
 
-2026-09-04 完成实验性 hybrid 解析器与真实隔离 A/B。MMLLongBench 为 77 chunks，来源 Hit@3/MRR/no-answer 与默认模式保持 `0.9231/0.9231/0.7692`，page hit/MRR 为 `0.8182/0.7121`，页级 MRR 高于纯 PyMuPDF 的 `0.5606`；FinanceBench 为 1,825 chunks，来源 Hit@3/MRR/no-answer 均为 `0.8`，但 page hit/MRR 为 `0/0`、evidence recall 为 `0.2819`。离线证据核对确认黄金证据仍存在于 60、58、27、25 等目标页附近，主要瓶颈是候选召回/排序而非正文丢失。hybrid 因此保持 opt-in，不替换默认 MarkItDown。本轮实机还暴露并修复了新 Qdrant collection 首次 upsert 前未建库、以及缺失 collection 上事务补偿删除不幂等的问题。独立复核补充了两个子解析结果的质量检查：异常或不可用文本都能安全单侧降级。最终完整离线验证通过 Ruff、469 个 pytest、sdist/wheel build 和 4 个离线 E2E。
+2026-09-04 完成实验性 hybrid 解析器与真实隔离 A/B。MMLLongBench 为 77 chunks，来源 Hit@3/MRR/no-answer 与默认模式保持 `0.9231/0.9231/0.7692`，page hit/MRR 为 `0.8182/0.7121`，页级 MRR 高于纯 PyMuPDF 的 `0.5606`；FinanceBench 为 1,825 chunks，来源 Hit@3/MRR/no-answer 均为 `0.8`，原始单值页码口径的 page hit/MRR 为 `0/0`、evidence recall 为 `0.2819`，后续跨页与来源修复将页指标修正为 `0.2/0.2`。离线证据核对确认黄金证据仍存在于 60、58、27、25 等目标页附近，主要瓶颈是候选召回/排序而非正文丢失。hybrid 因此保持 opt-in，不替换默认 MarkItDown。本轮实机还暴露并修复了新 Qdrant collection 首次 upsert 前未建库、以及缺失 collection 上事务补偿删除不幂等的问题。独立复核补充了两个子解析结果的质量检查：异常或不可用文本都能安全单侧降级。最终完整离线验证通过 Ruff、469 个 pytest、sdist/wheel build 和 4 个离线 E2E。
 
 同日新增 `reranker.fusion_rank_weight` 并修复真实 PDF baseline 未透传 retrieval/reranker 参数的问题。只读现有 56-chunk 正式索引的同口径复测确认：当前 `candidate_multiplier=3`、`fusion_rank_weight=0.0` 的 Hit@3/MRR/正例 source coverage 为 `0.8333/0.7963/1.0`，answerability accuracy 为 `1.0`；实验性 `20/1.0` 分别退化为 `0.4444/0.4444/0.5333/0.8333`，因此本地正式参数保持不变。该复测只向阿里云发送固定测试问题并只读既有索引，没有重新外发 PDF 正文、调用 LLM/视觉或改写 Qdrant。
 

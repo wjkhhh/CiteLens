@@ -19,6 +19,7 @@ from agent_mini.libs.reranker import (
 )
 from agent_mini.libs.vector_store.base import BaseVectorStore
 from agent_mini.retrieval.fusion import reciprocal_rank_fusion
+from agent_mini.retrieval.query_expansion import expand_query
 from agent_mini.retrieval.retrievers import DenseRetriever, SparseRetriever
 
 T = TypeVar("T")
@@ -63,6 +64,8 @@ class RetrievalPipeline:
         rrf_rank_constant: int = 60,
         dense_weight: float = 0.7,
         sparse_weight: float = 0.3,
+        query_expansion_profile: str = "none",
+        query_expansion_collections: tuple[str, ...] = (),
         reranker: BaseReranker | None = None,
         rerank_top_m: int = 8,
         reranker_fusion_rank_weight: float = 0.0,
@@ -84,6 +87,9 @@ class RetrievalPipeline:
             raise ValueError("rrf_rank_constant must be greater than or equal to 1.")
         if dense_weight < 0 or sparse_weight < 0 or dense_weight + sparse_weight <= 0:
             raise ValueError("Dense and sparse weights must be non-negative with a positive total.")
+        normalized_query_expansion_profile = query_expansion_profile.strip().lower()
+        if normalized_query_expansion_profile not in {"none", "finance"}:
+            raise ValueError("query_expansion_profile must be 'none' or 'finance'.")
         if rerank_top_m < 1:
             raise ValueError("rerank_top_m must be greater than or equal to 1.")
         if not 0.0 <= reranker_fusion_rank_weight <= 1.0:
@@ -98,6 +104,8 @@ class RetrievalPipeline:
         self.candidate_multiplier = candidate_multiplier
         self.rrf_rank_constant = rrf_rank_constant
         self.fusion_weights = [dense_weight, sparse_weight]
+        self.query_expansion_profile = normalized_query_expansion_profile
+        self.query_expansion_collections = tuple(query_expansion_collections)
         self.reranker = reranker or NoneReranker()
         self.rerank_top_m = rerank_top_m
         self.reranker_fusion_rank_weight = reranker_fusion_rank_weight
@@ -120,24 +128,43 @@ class RetrievalPipeline:
         trace = TraceContext.start("query")
         filters = {"collection": collection} if collection else None
         candidate_top_k = max(top_k * self.candidate_multiplier, top_k)
+        query_variants = self._query_variants(query, collection)
         try:
             dense_results = self._timed(
                 trace,
                 "dense_retrieve",
                 self.dense_retriever.__class__.__name__,
-                lambda: self.dense_retriever.retrieve(
-                    query, top_k=candidate_top_k, filters=filters
+                lambda: _retrieve_query_variants(
+                    self.dense_retriever.retrieve,
+                    query_variants,
+                    top_k=candidate_top_k,
+                    filters=filters,
+                    rank_constant=self.rrf_rank_constant,
                 ),
-                details={"requested_top_k": candidate_top_k, "final_top_k": top_k},
+                details={
+                    "requested_top_k": candidate_top_k,
+                    "final_top_k": top_k,
+                    "query_variant_count": len(query_variants),
+                    "query_expansion_profile": self.query_expansion_profile,
+                },
             )
             sparse_results = self._timed(
                 trace,
                 "sparse_retrieve",
                 self.sparse_retriever.__class__.__name__,
-                lambda: self.sparse_retriever.retrieve(
-                    query, top_k=candidate_top_k, filters=filters
+                lambda: _retrieve_query_variants(
+                    self.sparse_retriever.retrieve,
+                    query_variants,
+                    top_k=candidate_top_k,
+                    filters=filters,
+                    rank_constant=self.rrf_rank_constant,
                 ),
-                details={"requested_top_k": candidate_top_k, "final_top_k": top_k},
+                details={
+                    "requested_top_k": candidate_top_k,
+                    "final_top_k": top_k,
+                    "query_variant_count": len(query_variants),
+                    "query_expansion_profile": self.query_expansion_profile,
+                },
             )
             fused_candidates = self._timed(
                 trace,
@@ -162,7 +189,7 @@ class RetrievalPipeline:
                 },
             )
             results = self._rerank_then_limit(
-                query=query,
+                query=query_variants[-1],
                 candidates=fused_candidates,
                 top_k=top_k,
                 trace=trace,
@@ -220,6 +247,11 @@ class RetrievalPipeline:
             )
             self._finish_trace(trace)
             raise
+
+    def _query_variants(self, query: str, collection: str | None) -> list[str]:
+        if collection is None or collection not in self.query_expansion_collections:
+            return [query]
+        return expand_query(query, profile=self.query_expansion_profile)
 
     def _rerank_then_limit(
         self,
@@ -447,6 +479,26 @@ def _fusion_rankings(
         }
         for rank, result in enumerate(fused_results, start=1)
     ]
+
+
+def _retrieve_query_variants(
+    retrieve: Callable[..., list[RetrievalResult]],
+    query_variants: list[str],
+    *,
+    top_k: int,
+    filters: dict[str, object] | None,
+    rank_constant: int,
+) -> list[RetrievalResult]:
+    result_lists = [
+        retrieve(query_variant, top_k=top_k, filters=filters) for query_variant in query_variants
+    ]
+    if len(result_lists) == 1:
+        return result_lists[0]
+    return reciprocal_rank_fusion(
+        result_lists,
+        top_k=top_k,
+        rank_constant=rank_constant,
+    )
 
 
 def _candidate_rankings(

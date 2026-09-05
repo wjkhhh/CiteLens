@@ -5,6 +5,7 @@ import json
 import math
 import re
 from collections import Counter
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -68,15 +69,26 @@ class BM25Indexer:
         self._persist()
         return len(records)
 
-    def query(self, text: str, *, top_k: int) -> list[RetrievalResult]:
+    def query(
+        self,
+        text: str,
+        *,
+        top_k: int,
+        filters: Mapping[str, Any] | None = None,
+    ) -> list[RetrievalResult]:
         if top_k <= 0 or not self._documents:
             return []
 
         query_terms = _tokenize(text)
-        avg_len = self._average_document_length()
+        documents = {
+            chunk_id: document
+            for chunk_id, document in self._documents.items()
+            if _metadata_matches(document.get("metadata", {}), filters)
+        }
+        avg_len = self._average_document_length(documents)
         scored: list[RetrievalResult] = []
-        for chunk_id, document in self._documents.items():
-            score = self._score(query_terms, document, avg_len)
+        for chunk_id, document in documents.items():
+            score = self._score(query_terms, document, avg_len, documents)
             if score <= 0:
                 continue
             scored.append(
@@ -121,7 +133,13 @@ class BM25Indexer:
             self._persist()
         return deleted
 
-    def _score(self, query_terms: list[str], document: dict[str, Any], avg_len: float) -> float:
+    def _score(
+        self,
+        query_terms: list[str],
+        document: dict[str, Any],
+        avg_len: float,
+        documents: Mapping[str, dict[str, Any]] | None = None,
+    ) -> float:
         k1 = 1.5
         b = 0.75
         terms = document.get("terms", {})
@@ -131,24 +149,29 @@ class BM25Indexer:
             frequency = float(terms.get(term, 0))
             if frequency == 0:
                 continue
-            score += self._idf(term) * (
+            score += self._idf(term, documents) * (
                 frequency * (k1 + 1) / (frequency + k1 * (1 - b + b * doc_len / max(avg_len, 1.0)))
             )
         return score
 
-    def _idf(self, term: str) -> float:
-        total = len(self._documents)
-        containing = sum(
-            1 for document in self._documents.values() if term in document.get("terms", {})
-        )
+    def _idf(
+        self,
+        term: str,
+        documents: Mapping[str, dict[str, Any]] | None = None,
+    ) -> float:
+        corpus = documents if documents is not None else self._documents
+        total = len(corpus)
+        containing = sum(1 for document in corpus.values() if term in document.get("terms", {}))
         return math.log(1 + (total - containing + 0.5) / (containing + 0.5))
 
-    def _average_document_length(self) -> float:
-        if not self._documents:
+    def _average_document_length(
+        self,
+        documents: Mapping[str, dict[str, Any]] | None = None,
+    ) -> float:
+        corpus = documents if documents is not None else self._documents
+        if not corpus:
             return 0.0
-        return sum(float(document.get("length", 0)) for document in self._documents.values()) / len(
-            self._documents
-        )
+        return sum(float(document.get("length", 0)) for document in corpus.values()) / len(corpus)
 
     def _load(self) -> tuple[dict[str, dict[str, Any]], bool]:
         if not self.index_path.exists():
@@ -191,3 +214,11 @@ def _cjk_bigrams(token: str) -> list[str]:
     if len(token) == 1:
         return [token]
     return [token[index : index + 2] for index in range(len(token) - 1)]
+
+
+def _metadata_matches(metadata: object, filters: Mapping[str, Any] | None) -> bool:
+    if not filters:
+        return True
+    if not isinstance(metadata, dict):
+        return False
+    return all(metadata.get(key) == value for key, value in filters.items())

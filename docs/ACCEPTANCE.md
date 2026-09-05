@@ -258,11 +258,18 @@ powershell -ExecutionPolicy Bypass -File scripts/verify.ps1
 - [x] Golden 有 `expected_pages` 时输出 `page_hit/page_rank/page_mrr`，旧用例不输出页码指标；MMLLongBench/FinanceBench 的隔离真实 A/B 已完成。
 - [x] A/B 后保持默认 MarkItDown：PyMuPDF 的 MML page hit/MRR 为 `0.8182/0.5606`，Finance page hit/MRR 为 `0.2/0.1` 且 evidence recall 降至 `0.2989`；正式 Qdrant 集合仍为 56 points。
 - [x] 实验性 hybrid 以 MarkItDown 正文映射 PyMuPDF 物理页，写入 `pdf-loader-v4:hybrid` 与映射诊断 metadata；任一后端失败或返回不可用文本时可结构化降级，空物理页不会导致后续页码前移。
-- [x] hybrid 隔离 A/B 完成：MML 77 chunks，page hit/MRR 为 `0.8182/0.7121`；Finance 1,825 chunks，page hit/MRR 为 `0/0`、evidence recall 为 `0.2819`。默认 parser 不变，财务表格证据排序继续留在 backlog。
+- [x] hybrid 隔离 A/B 完成：MML 77 chunks，page hit/MRR 为 `0.8182/0.7121`；Finance 1,825 chunks 的原始单值页码口径为 `0/0`、evidence recall 为 `0.2819`，后续页码正确性修复将前者修正为 `0.2/0.2`。默认 parser 不变，财务表格证据排序继续留在 backlog。
 - [x] Qdrant upsert 会先探测并仅在 404 时创建 collection；401 等错误不再被误当成缺库，缺失 collection 上的按 ID 补偿删除返回 0，首次摄取与 WAL 恢复已实机覆盖。
 - [x] 2026-09-04 收口验证通过 Ruff check/format（153 files）、469 个 pytest、sdist/wheel build 和 4 个离线 E2E。
 - [x] 2026-09-04 排序诊断增加 fusion/reranker 加权 RRF，并修复真实 PDF 基线未透传 retrieval/reranker 配置的问题；安全 `.env` 与 PowerShell 包装器均允许新增权重变量。
 - [x] 只读正式索引复测确认当前 `candidate_multiplier=3`、`fusion_rank_weight=0.0` 仍为 Hit@3/MRR/正例 source coverage `0.8333/0.7963/1.0`、answerability accuracy `1.0`；`20/1.0` 退化到 `0.4444/0.4444/0.5333/0.8333`，因此不修改本地生产参数。
+- [x] `retrieval.query_expansion_profile=finance` 仅对白名单 `query_expansion_collections` 生效；原问题始终保留，最多增加一条确定性财务别名查询，Dense/Sparse 通道内先融合多问句候选，reranker 使用扩展问句；默认 `none` 和空白名单保持旧路径。
+- [x] FinanceBench 正式只读 A/B 在相同 MarkItDown/Qdrant/qwen3.7/MMARCO/Top-3/拒答阈值下，将 evidence recall 从 `0.3528` 提升到 `0.4422`，Hit/MRR/source coverage 保持 `0.8/0.8/0.8`；recall 模式达到 `0.4896`。hybrid evidence recall 从 `0.2819` 提升到 `0.4235`，修复前的 page hit/MRR 为 `0/0`，不调整全局阈值或默认 parser。
+- [x] 2026-09-05 收口验证通过 Ruff check/format（155 files）、490 个 pytest、sdist/wheel build 和 4 个离线 E2E；默认验证未调用任何外部服务。
+- [x] 跨页 chunk 新增 `pages`，页码指标同时校验来源并兼容旧索引正文页标记；FinanceBench hybrid 中一例 Top-1 跨页证据由假阴性修正，page hit/MRR 为 `0.2/0.2`。
+- [x] BM25 metadata/collection 过滤下沉到范围内统计、评分和 Top-K 之前；回归覆盖目标集合候选原本会被其他集合挤出预取池的场景。
+- [x] 修复后正式 FinanceBench 指标保持 evidence recall/Hit/MRR/source coverage `0.4422/0.8/0.8/0.8`；纯别名查询由真实 A/B 证明退化到 `0.3837`，已撤销，粗放相邻块扩展未固化。
+- [x] 本轮完整 `scripts/verify.ps1` 通过 Ruff check/format（155 files）、496 个 pytest、sdist/wheel build；4 个离线 E2E 另行复核通过。
 
 当前剩余风险：当前公开检索基线仅 18 个用例；FinanceBench 已保留证据正文，但 MMLLongBench-Doc 仍只有来源和页码。`min_rerank_score=-3.0` 是 MMARCO 模型专属 logit 阈值，在新数据域已出现正例误拒和语义负例误放，扩充业务语料或更换模型后必须重跑校准。Embedding 重试只能降低瞬时网络故障影响，持续故障下单批最坏等待约 93 秒。一次性 CLI 的 CrossEncoder 实机冷启动约 95 秒。视觉基线的概念覆盖率和整例通过率仅为 `0.7000/0.5556`，P95 为 53.55 秒，尚未达到可定义的生产 SLA；fixture 不能代表真实业务图表，且当前只记录 token、没有可靠单价，不能给出货币成本。本机 `.env` 仍不是生产 Secret Manager。OCR、视觉重试/批量并发/缓存、出站网络策略、部署/认证/多租户仍在 backlog，未进入阶段 I。
 

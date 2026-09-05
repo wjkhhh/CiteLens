@@ -152,6 +152,19 @@ def test_retrieval_pipeline_receives_reranker_fusion_rank_weight(tmp_path):
     assert pipeline.reranker_fusion_rank_weight == 0.6
 
 
+def test_retrieval_pipeline_receives_scoped_query_expansion_settings(tmp_path):
+    settings = Settings(
+        data_dir=tmp_path,
+        retrieval_query_expansion_profile="finance",
+        retrieval_query_expansion_collections=("public-financebench",),
+    )
+
+    pipeline = create_retrieval_pipeline(settings)
+
+    assert pipeline.query_expansion_profile == "finance"
+    assert pipeline.query_expansion_collections == ("public-financebench",)
+
+
 def test_retrieval_pipeline_creates_llm_when_answer_synthesis_is_enabled(tmp_path):
     settings = Settings(
         data_dir=tmp_path,

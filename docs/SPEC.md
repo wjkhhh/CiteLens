@@ -169,6 +169,9 @@ M2 用于增强可视化、评估和检索质量：
 - 应提供 E2E recall 回归测试，防止检索质量退化。
 - 阶段 H 支持通过显式 CLI 受控获取 FinanceBench、MMLongBench-Doc、olmOCR-Bench 小样本；只允许固定官方 HTTPS 来源和重定向主机，要求容量上限、PDF 签名、原子落盘、SHA256 来源清单，并将第三方数据留在被 Git 忽略的 `data/benchmarks/`。
 - 公开问答可转换为现有 retrieval golden；视觉候选必须人工补充并复核 `concept_groups`，不得从答案自动编造视觉标签；olmOCR 原生评分器仍属后续工作。
+- 阶段 H 支持默认关闭、按 collection 白名单启用的确定性查询扩展 profile；`finance` profile 仅从原问题补充财务同义词，并在 Dense/Sparse 通道内先融合多问句候选，再使用扩展问句精排。未命中白名单的集合保持原单问句路径。
+- BM25 必须先应用 metadata/collection 过滤，再计算该范围内的统计量、相关性分数和 Top-K，禁止先截断全局结果再过滤。
+- 跨页 chunk 必须在兼容的 `page` 外记录全部覆盖页 `pages`；页码评测在提供预期来源时必须同时匹配来源，并兼容从旧索引正文页标记恢复覆盖页。
 
 ### 6.7 命令行入口
 
@@ -181,7 +184,7 @@ M2 用于增强可视化、评估和检索质量：
 
 ## 7. 非功能需求
 
-- 性能：摄取链路支持批处理；Rerank 仅对 Top-M 候选执行，避免成本和耗时失控。
+- 性能：摄取链路支持批处理；Rerank 仅对 Top-M 候选执行，避免成本和耗时失控；显式 Finance 查询扩展最多增加一条 Dense/Sparse 查询。
 - 可靠性：关键步骤失败应有明确错误信息；可选增强失败不应阻塞主链路；Rerank 应支持 fallback。
 - 幂等性：重复摄取相同文件时应基于 hash 跳过或幂等更新，避免重复索引。
 - 一致性：当前已记录 SQLite 摄取历史；涉及 ChromaStore、BM25、SQLite、图片文件的 manifest 与 reconcile 能力进入 M1。
@@ -255,6 +258,8 @@ M2 用于增强可视化、评估和检索质量：
 - `embedding`
 - `vector_store`
 - `retrieval`
+  - `query_expansion_profile`：`none|finance`，默认 `none`。
+  - `query_expansion_collections`：允许启用 profile 的 collection 列表或逗号分隔字符串，默认空字符串。
 - `no_answer`
 - `reranker`
 - `evaluation`

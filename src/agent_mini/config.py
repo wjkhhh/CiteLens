@@ -27,6 +27,8 @@ class Settings:
     retrieval_rrf_rank_constant: int = 60
     retrieval_dense_weight: float = 0.7
     retrieval_sparse_weight: float = 0.3
+    retrieval_query_expansion_profile: str = "none"
+    retrieval_query_expansion_collections: tuple[str, ...] = ()
     reranker_provider: str = "none"
     reranker_top_m: int = 8
     reranker_fusion_rank_weight: float = 0.0
@@ -122,6 +124,13 @@ class Settings:
             retrieval_rrf_rank_constant=int(_get(raw, "retrieval.rrf_rank_constant", 60)),
             retrieval_dense_weight=float(_get(raw, "retrieval.dense_weight", 0.7)),
             retrieval_sparse_weight=float(_get(raw, "retrieval.sparse_weight", 0.3)),
+            retrieval_query_expansion_profile=_query_expansion_profile(
+                _get(raw, "retrieval.query_expansion_profile", "none")
+            ),
+            retrieval_query_expansion_collections=_string_tuple(
+                _get(raw, "retrieval.query_expansion_collections", []),
+                name="retrieval.query_expansion_collections",
+            ),
             reranker_provider=str(
                 _env("AGENT_MINI_RERANKER_PROVIDER", _get(raw, "providers.reranker", "none"))
             ),
@@ -401,3 +410,18 @@ def _get(data: dict[str, Any], dotted_key: str, default: Any) -> Any:
             return default
         current = current[part]
     return current
+
+
+def _string_tuple(value: Any, *, name: str) -> tuple[str, ...]:
+    if isinstance(value, str):
+        return tuple(item.strip() for item in value.split(",") if item.strip())
+    if not isinstance(value, (list, tuple)) or any(not isinstance(item, str) for item in value):
+        raise ValueError(f"{name} must be a list or comma-separated string.")
+    return tuple(item.strip() for item in value if item.strip())
+
+
+def _query_expansion_profile(value: Any) -> str:
+    profile = str(value).strip().lower()
+    if profile not in {"none", "finance"}:
+        raise ValueError("retrieval.query_expansion_profile must be 'none' or 'finance'.")
+    return profile

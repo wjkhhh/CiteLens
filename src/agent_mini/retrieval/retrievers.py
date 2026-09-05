@@ -40,15 +40,4 @@ class SparseRetriever:
         top_k: int,
         filters: dict[str, Any] | None = None,
     ) -> list[RetrievalResult]:
-        candidates = self.bm25.query(query, top_k=max(top_k * 3, top_k))
-        if filters:
-            candidates = [
-                candidate
-                for candidate in candidates
-                if _metadata_matches(candidate.metadata, filters)
-            ]
-        return candidates[:top_k]
-
-
-def _metadata_matches(metadata: dict[str, Any], filters: dict[str, Any]) -> bool:
-    return all(metadata.get(key) == value for key, value in filters.items())
+        return self.bm25.query(query, top_k=top_k, filters=filters)
