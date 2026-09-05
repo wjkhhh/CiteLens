@@ -20,11 +20,20 @@ RERANK_SYSTEM_PROMPT = (
 class LLMListwiseReranker(BaseReranker):
     """Uses an LLM to reorder a small, already retrieved candidate set."""
 
-    def __init__(self, llm: BaseLLM, *, max_chunk_chars: int = 1200) -> None:
+    def __init__(
+        self,
+        llm: BaseLLM,
+        *,
+        max_chunk_chars: int = 1200,
+        max_format_retries: int = 1,
+    ) -> None:
         if max_chunk_chars < 1:
             raise ValueError("max_chunk_chars must be greater than zero.")
+        if max_format_retries < 0:
+            raise ValueError("max_format_retries must be non-negative.")
         self.llm = llm
         self.max_chunk_chars = max_chunk_chars
+        self.max_format_retries = max_format_retries
 
     def rerank(
         self,
@@ -39,11 +48,19 @@ class LLMListwiseReranker(BaseReranker):
         candidate_ids = [candidate.chunk_id for candidate in candidates]
         if len(set(candidate_ids)) != len(candidate_ids):
             raise ValueError("Reranker candidates must have unique chunk_ids.")
-        response = self.llm.generate(
-            _build_rerank_prompt(query, candidates, max_chunk_chars=self.max_chunk_chars),
-            system_prompt=RERANK_SYSTEM_PROMPT,
-        )
-        ranked_ids = _parse_ranked_chunk_ids(response, expected_ids=candidate_ids)
+        prompt = _build_rerank_prompt(query, candidates, max_chunk_chars=self.max_chunk_chars)
+        for attempt in range(self.max_format_retries + 1):
+            response = self.llm.generate(prompt, system_prompt=RERANK_SYSTEM_PROMPT)
+            try:
+                ranked_ids = _parse_ranked_chunk_ids(response, expected_ids=candidate_ids)
+                break
+            except ValueError:
+                if attempt >= self.max_format_retries:
+                    raise
+                prompt = (
+                    "Previous response was invalid. Return strict JSON with every candidate "
+                    "chunk_id exactly once and no explanation.\n\n" + prompt
+                )
         candidates_by_id = {candidate.chunk_id: candidate for candidate in candidates}
         count = len(ranked_ids)
         return [
