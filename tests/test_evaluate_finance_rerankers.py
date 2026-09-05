@@ -1,0 +1,175 @@
+# 功能：验证财务 reranker A/B CLI 的在线捕获与离线评估边界。
+from __future__ import annotations
+
+import importlib.util
+import json
+from pathlib import Path
+
+from agent_mini.config import Settings
+from agent_mini.core.types import RetrievalResult
+from agent_mini.evaluation.finance_calibration import FinanceCalibrationCase
+from agent_mini.evaluation.reranker_bakeoff import (
+    CandidateSnapshot,
+    CandidateSnapshotCase,
+    load_candidate_snapshot,
+    write_candidate_snapshot,
+)
+from agent_mini.retrieval.pipeline import RetrievalResponse
+
+SCRIPT_PATH = Path(__file__).resolve().parents[1] / "scripts" / "evaluate_finance_rerankers.py"
+
+
+def _load_script():
+    spec = importlib.util.spec_from_file_location("evaluate_finance_rerankers", SCRIPT_PATH)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _case() -> FinanceCalibrationCase:
+    return FinanceCalibrationCase(
+        case_id="finance-capex-original",
+        category="positive_original",
+        query="What was FY2018 capital expenditure?",
+        expected_answerable=True,
+        expected_sources=["3M_2018_10K.pdf"],
+        expected_pages=[60],
+    )
+
+
+def _candidate() -> RetrievalResult:
+    return RetrievalResult(
+        chunk_id="capex",
+        text="Purchases of PP&E were 1,577",
+        metadata={"source": "3M_2018_10K.pdf", "page": 60},
+        dense_score=0.8,
+        fusion_score=0.03,
+    )
+
+
+def _write_calibration(path: Path) -> None:
+    path.write_text(json.dumps(_case().to_payload()) + "\n", encoding="utf-8")
+
+
+class _Pipeline:
+    def query(self, query, *, top_k, collection):
+        del top_k, collection
+        return RetrievalResponse(
+            query=query,
+            answerable=True,
+            results=[_candidate()],
+            citations=[],
+        )
+
+
+def test_capture_forces_reranker_threshold_answer_and_vision_off(tmp_path, monkeypatch):
+    module = _load_script()
+    golden = tmp_path / "calibration.jsonl"
+    snapshot = tmp_path / "snapshot.jsonl"
+    _write_calibration(golden)
+    received_settings = []
+    source_settings = Settings(
+        reranker_provider="cross_encoder",
+        no_answer_min_score=0.45,
+        no_answer_min_rerank_score=-3.0,
+        llm_answer_enabled=True,
+        vision_enabled=True,
+    )
+    monkeypatch.setattr(module, "load_runtime_settings", lambda *args, **kwargs: source_settings)
+
+    def create_pipeline(settings):
+        received_settings.append(settings)
+        return _Pipeline()
+
+    monkeypatch.setattr(module, "create_retrieval_pipeline", create_pipeline)
+
+    result = module.main(
+        [
+            "capture",
+            "--golden",
+            str(golden),
+            "--snapshot",
+            str(snapshot),
+            "--candidate-limit",
+            "20",
+        ]
+    )
+
+    assert result == 0
+    assert received_settings[0].reranker_provider == "none"
+    assert received_settings[0].no_answer_min_score == 0.0
+    assert received_settings[0].no_answer_min_rerank_score is None
+    assert received_settings[0].llm_answer_enabled is False
+    assert received_settings[0].vision_enabled is False
+    assert load_candidate_snapshot(snapshot).cases[0].candidates[0].chunk_id == "capex"
+
+
+def test_fusion_evaluate_reads_snapshot_without_loading_settings_or_retrieval(
+    tmp_path, monkeypatch
+):
+    module = _load_script()
+    snapshot_path = tmp_path / "snapshot.jsonl"
+    output_path = tmp_path / "report.json"
+    write_candidate_snapshot(
+        snapshot_path,
+        CandidateSnapshot(
+            candidate_limit=20,
+            cases=[CandidateSnapshotCase(case=_case(), candidates=[_candidate()])],
+        ),
+    )
+    monkeypatch.setattr(
+        module,
+        "load_runtime_settings",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("settings loaded")),
+    )
+    monkeypatch.setattr(
+        module,
+        "create_retrieval_pipeline",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("retrieval created")),
+    )
+
+    result = module.main(
+        ["evaluate", "--snapshot", str(snapshot_path), "--output", str(output_path)]
+    )
+
+    assert result == 0
+    report = json.loads(output_path.read_text(encoding="utf-8"))
+    assert [strategy["strategy"] for strategy in report["strategies"]] == ["fusion"]
+
+
+def test_evaluate_does_not_create_llm_reranker_without_explicit_flag(tmp_path, monkeypatch):
+    module = _load_script()
+    snapshot_path = tmp_path / "snapshot.jsonl"
+    output_path = tmp_path / "report.json"
+    write_candidate_snapshot(
+        snapshot_path,
+        CandidateSnapshot(
+            candidate_limit=20,
+            cases=[CandidateSnapshotCase(case=_case(), candidates=[_candidate()])],
+        ),
+    )
+    monkeypatch.setattr(
+        module,
+        "create_reranker",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("LLM reranker created")),
+    )
+
+    assert (
+        module.main(["evaluate", "--snapshot", str(snapshot_path), "--output", str(output_path)])
+        == 0
+    )
+
+
+def test_cli_reports_error_type_without_exposing_exception_message(tmp_path, capsys):
+    module = _load_script()
+    missing = tmp_path / "secret-api-key-value.jsonl"
+
+    assert module.main(["evaluate", "--snapshot", str(missing)]) == 1
+
+    output = json.loads(capsys.readouterr().out)
+    assert output == {
+        "status": "fail",
+        "reason": "finance_reranker_evaluation_failed",
+        "error": "FileNotFoundError",
+    }
