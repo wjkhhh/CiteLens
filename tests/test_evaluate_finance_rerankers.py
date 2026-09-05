@@ -161,6 +161,127 @@ def test_evaluate_does_not_create_llm_reranker_without_explicit_flag(tmp_path, m
     )
 
 
+def test_evaluate_parser_accepts_literal_candidate_selection_controls():
+    module = _load_script()
+
+    args = module.build_parser().parse_args(
+        [
+            "evaluate",
+            "--snapshot",
+            "snapshot.jsonl",
+            "--candidate-selection-profile",
+            "finance_period",
+            "--candidate-pool",
+            "15",
+            "--rank-constant",
+            "60",
+        ]
+    )
+
+    assert args.candidate_selection_profile == "finance_period"
+    assert args.candidate_pool == 15
+    assert args.rank_constant == 60
+
+
+def test_finance_period_requires_an_explicit_candidate_pool(tmp_path, capsys):
+    module = _load_script()
+    snapshot_path = tmp_path / "snapshot.jsonl"
+    write_candidate_snapshot(
+        snapshot_path,
+        CandidateSnapshot(
+            candidate_limit=20,
+            cases=[CandidateSnapshotCase(case=_case(), candidates=[_candidate()])],
+        ),
+    )
+
+    assert (
+        module.main(
+            [
+                "evaluate",
+                "--snapshot",
+                str(snapshot_path),
+                "--candidate-selection-profile",
+                "finance_period",
+            ]
+        )
+        == 1
+    )
+
+    assert json.loads(capsys.readouterr().out)["error"] == "ValueError"
+
+
+def test_evaluate_shares_one_transformed_snapshot_and_records_selection_metadata(
+    tmp_path, monkeypatch
+):
+    module = _load_script()
+    snapshot_path = tmp_path / "snapshot.jsonl"
+    output_path = tmp_path / "report.json"
+    snapshot = CandidateSnapshot(
+        candidate_limit=20,
+        cases=[CandidateSnapshotCase(case=_case(), candidates=[_candidate()])],
+    )
+    write_candidate_snapshot(snapshot_path, snapshot)
+    evaluated_snapshots = []
+
+    def evaluate(snapshot, *, strategy_name, **kwargs):
+        del kwargs
+        evaluated_snapshots.append(snapshot)
+        return {
+            "strategy": strategy_name,
+            "case_count": len(snapshot.cases),
+            "averages": {},
+            "latency_ms": {},
+            "ppne_rank": None,
+            "threshold_calibration": {},
+            "cases": [],
+        }
+
+    class _CrossEncoder:
+        def __init__(self, **kwargs):
+            del kwargs
+
+        def warm_up(self, **kwargs):
+            del kwargs
+            return "ready"
+
+    monkeypatch.setattr(module, "evaluate_reranker_strategy", evaluate)
+    monkeypatch.setattr(module, "CrossEncoderReranker", _CrossEncoder)
+    monkeypatch.setattr(module, "load_runtime_settings", lambda *args, **kwargs: Settings())
+    monkeypatch.setattr(module, "create_reranker", lambda *args, **kwargs: object())
+
+    assert (
+        module.main(
+            [
+                "evaluate",
+                "--snapshot",
+                str(snapshot_path),
+                "--output",
+                str(output_path),
+                "--candidate-selection-profile",
+                "finance_period",
+                "--candidate-pool",
+                "15",
+                "--rank-constant",
+                "60",
+                "--cross-encoder-model",
+                "local-model",
+                "--include-llm",
+            ]
+        )
+        == 0
+    )
+
+    assert len(evaluated_snapshots) == 3
+    assert all(item is evaluated_snapshots[0] for item in evaluated_snapshots)
+    assert evaluated_snapshots[0].candidate_limit == 15
+    report = json.loads(output_path.read_text(encoding="utf-8"))
+    assert report["candidate_selection"] == {
+        "profile": "finance_period",
+        "candidate_pool": 15,
+        "rank_constant": 60,
+    }
+
+
 def test_cli_reports_error_type_without_exposing_exception_message(tmp_path, capsys):
     module = _load_script()
     missing = tmp_path / "secret-api-key-value.jsonl"

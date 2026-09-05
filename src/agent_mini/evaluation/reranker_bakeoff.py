@@ -9,6 +9,7 @@ from typing import Any
 
 from agent_mini.core.types import RetrievalResult
 from agent_mini.evaluation.finance_calibration import FinanceCalibrationCase
+from agent_mini.retrieval.candidate_selection import select_candidates
 
 SNAPSHOT_SCHEMA = "agent-mini-reranker-snapshot-v1"
 
@@ -24,6 +25,34 @@ class CandidateSnapshot:
     candidate_limit: int
     cases: list[CandidateSnapshotCase]
     created_at: str | None = None
+
+
+def apply_candidate_selection(
+    snapshot: CandidateSnapshot,
+    *,
+    profile: str,
+    candidate_pool: int,
+    rank_constant: int,
+) -> CandidateSnapshot:
+    """Return a new fixed snapshot with one local candidate-selection pass."""
+    if candidate_pool < 1 or candidate_pool > snapshot.candidate_limit:
+        raise ValueError("candidate_pool must be within the captured candidate limit.")
+    return CandidateSnapshot(
+        candidate_limit=candidate_pool,
+        created_at=snapshot.created_at,
+        cases=[
+            CandidateSnapshotCase(
+                case=item.case,
+                candidates=select_candidates(
+                    item.case.query,
+                    list(item.candidates[:candidate_pool]),
+                    profile=profile,
+                    rank_constant=rank_constant,
+                ).candidates,
+            )
+            for item in snapshot.cases
+        ],
+    )
 
 
 def capture_candidate_snapshot(

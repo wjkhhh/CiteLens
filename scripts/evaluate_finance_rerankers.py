@@ -17,6 +17,7 @@ harden_third_party_dotenv()
 
 from agent_mini.evaluation.finance_calibration import FinanceCalibrationCase  # noqa: E402
 from agent_mini.evaluation.reranker_bakeoff import (  # noqa: E402
+    apply_candidate_selection,
     capture_candidate_snapshot,
     load_candidate_snapshot,
     write_candidate_snapshot,
@@ -55,6 +56,13 @@ def build_parser() -> argparse.ArgumentParser:
     evaluate.add_argument("--cross-encoder-model", action="append", default=[])
     evaluate.add_argument("--max-length", type=_positive_int, default=512)
     evaluate.add_argument("--include-llm", action="store_true")
+    evaluate.add_argument(
+        "--candidate-selection-profile",
+        choices=("none", "finance_period"),
+        default="none",
+    )
+    evaluate.add_argument("--candidate-pool", type=_positive_int, default=None)
+    evaluate.add_argument("--rank-constant", type=_positive_int, default=60)
     return parser
 
 
@@ -109,6 +117,15 @@ def _capture(args: argparse.Namespace) -> dict[str, Any]:
 
 def _evaluate(args: argparse.Namespace) -> dict[str, Any]:
     snapshot = load_candidate_snapshot(args.snapshot)
+    if args.candidate_selection_profile == "finance_period" and args.candidate_pool is None:
+        raise ValueError("candidate_pool is required for finance_period.")
+    candidate_pool = args.candidate_pool or snapshot.candidate_limit
+    snapshot = apply_candidate_selection(
+        snapshot,
+        profile=args.candidate_selection_profile,
+        candidate_pool=candidate_pool,
+        rank_constant=args.rank_constant,
+    )
     strategies = [
         evaluate_reranker_strategy(
             snapshot,
@@ -148,6 +165,11 @@ def _evaluate(args: argparse.Namespace) -> dict[str, Any]:
         "schema": "agent-mini-reranker-bakeoff-v1",
         "snapshot": args.snapshot,
         "top_k": args.top_k,
+        "candidate_selection": {
+            "profile": args.candidate_selection_profile,
+            "candidate_pool": candidate_pool,
+            "rank_constant": args.rank_constant,
+        },
         "strategies": strategies,
     }
     if args.output:

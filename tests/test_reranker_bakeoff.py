@@ -51,6 +51,94 @@ def _candidates() -> list[RetrievalResult]:
     ]
 
 
+def _snapshot_for_candidate_selection() -> CandidateSnapshot:
+    return CandidateSnapshot(
+        candidate_limit=4,
+        created_at="2026-09-05T00:00:00+00:00",
+        cases=[
+            CandidateSnapshotCase(
+                case=_case(),
+                candidates=[
+                    RetrievalResult(
+                        "first-2017", "2017", {"source": "report-2017.pdf"}, sparse_score=4
+                    ),
+                    RetrievalResult(
+                        "target-2018", "2018", {"source": "report-2018.pdf"}, sparse_score=1
+                    ),
+                    RetrievalResult(
+                        "other-2019", "2019", {"source": "report-2019.pdf"}, sparse_score=3
+                    ),
+                    RetrievalResult(
+                        "other-2016", "2016", {"source": "report-2016.pdf"}, sparse_score=2
+                    ),
+                ],
+            ),
+            CandidateSnapshotCase(
+                case=FinanceCalibrationCase(
+                    case_id="finance-revenue-original",
+                    category="positive_original",
+                    query="What was FY2020 revenue?",
+                    expected_answerable=True,
+                ),
+                candidates=[
+                    RetrievalResult(
+                        "first-2021", "2021", {"source": "report-2021.pdf"}, sparse_score=4
+                    ),
+                    RetrievalResult(
+                        "target-2020", "2020", {"source": "report-2020.pdf"}, sparse_score=1
+                    ),
+                    RetrievalResult(
+                        "other-2019-b", "2019", {"source": "report-2019.pdf"}, sparse_score=3
+                    ),
+                    RetrievalResult(
+                        "other-2018-b", "2018", {"source": "report-2018.pdf"}, sparse_score=2
+                    ),
+                ],
+            ),
+        ],
+    )
+
+
+def test_apply_candidate_selection_reorders_a_fixed_pool_without_mutating_snapshot():
+    from agent_mini.evaluation.reranker_bakeoff import apply_candidate_selection
+
+    snapshot = _snapshot_for_candidate_selection()
+
+    selected = apply_candidate_selection(
+        snapshot,
+        profile="finance_period",
+        candidate_pool=3,
+        rank_constant=60,
+    )
+
+    assert selected is not snapshot
+    assert selected.candidate_limit == 3
+    assert selected.created_at == "2026-09-05T00:00:00+00:00"
+    assert [[candidate.chunk_id for candidate in item.candidates] for item in selected.cases] == [
+        ["target-2018", "first-2017", "other-2019"],
+        ["target-2020", "first-2021", "other-2019-b"],
+    ]
+    assert [[candidate.chunk_id for candidate in item.candidates] for item in snapshot.cases] == [
+        ["first-2017", "target-2018", "other-2019", "other-2016"],
+        ["first-2021", "target-2020", "other-2019-b", "other-2018-b"],
+    ]
+
+
+@pytest.mark.parametrize("candidate_pool", [0, 5])
+def test_apply_candidate_selection_rejects_pools_outside_captured_limit(candidate_pool):
+    from agent_mini.evaluation.reranker_bakeoff import apply_candidate_selection
+
+    with pytest.raises(
+        ValueError, match="candidate_pool must be within the captured candidate limit"
+    ):
+        apply_candidate_selection(
+            _snapshot_for_candidate_selection(),
+            profile="finance_period",
+            candidate_pool=candidate_pool,
+            rank_constant=60,
+        )
+
+
 class _Pipeline:
     def __init__(self) -> None:
         self.calls: list[tuple[str, int, str | None]] = []
