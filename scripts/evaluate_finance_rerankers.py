@@ -98,6 +98,8 @@ def _capture(args: argparse.Namespace) -> dict[str, Any]:
         no_answer_min_rerank_score=None,
         llm_answer_enabled=False,
         vision_enabled=False,
+        retrieval_candidate_selection_profile="none",
+        retrieval_candidate_selection_collections=(),
     )
     cases = _load_calibration_cases(args.golden)
     snapshot = capture_candidate_snapshot(

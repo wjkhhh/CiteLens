@@ -75,6 +75,8 @@ def test_capture_forces_reranker_threshold_answer_and_vision_off(tmp_path, monke
         no_answer_min_rerank_score=-3.0,
         llm_answer_enabled=True,
         vision_enabled=True,
+        retrieval_candidate_selection_profile="finance_period",
+        retrieval_candidate_selection_collections=("public-financebench",),
     )
     monkeypatch.setattr(module, "load_runtime_settings", lambda *args, **kwargs: source_settings)
 
@@ -102,6 +104,8 @@ def test_capture_forces_reranker_threshold_answer_and_vision_off(tmp_path, monke
     assert received_settings[0].no_answer_min_rerank_score is None
     assert received_settings[0].llm_answer_enabled is False
     assert received_settings[0].vision_enabled is False
+    assert received_settings[0].retrieval_candidate_selection_profile == "none"
+    assert received_settings[0].retrieval_candidate_selection_collections == ()
     assert load_candidate_snapshot(snapshot).cases[0].candidates[0].chunk_id == "capex"
 
 
