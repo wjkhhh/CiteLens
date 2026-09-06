@@ -7,7 +7,7 @@
 - 阶段名称：阶段 H 已完成；阶段 I 未开始
 - 目标：保持阶段 H 默认离线、可选依赖和安全降级边界，阶段 I 仅在明确授权后启动。
 - 状态：M2 Dashboard、高级评估、精排治理和 Image Caption 已完成，并通过跨模块离线 E2E 收口。
-- 最近完成：修复首个 PDF chunk 页码/caption 关联边界，稳定阈值与离线构建配置，并完成 Phase H 集成验收。
+- 最近完成：M2 财务期间候选选择和固定快照离线 A/B 已交付；selector 验收通过，联合 MMARCO 链路被上线门否决，生产 profile 继续关闭。
 
 ## 2. 执行原则
 
@@ -235,3 +235,14 @@ rebuild-by-source 不承担首次摄取；source_missing 返回后不改变存�
 - [x] 页码/BM25 收口验证：`scripts/verify.ps1` 通过 Ruff check/format（155 files）、496 个 pytest、sdist/wheel build；4 个离线 E2E 复核通过。
 - [ ] 后续质量边界：继续优化 FinanceBench 证据页排序，补充更多语义负例和真实业务语料，再重新校准数据域 Dense/rerank 双阈值；hybrid 在 page hit 达标前不切换为默认。
 - [ ] 剩余性能优化：一次性 CLI 的 CrossEncoder 冷启动约 95 秒；只有出现严格启动 SLA 时才实施进程隔离预热或常驻模型服务。
+
+## 12. 2026-09-06 M2 财务期间候选选择收口
+
+- [x] 完成确定性 selector、配置/工厂/管线接入和不可变固定快照 A/B。`retrieval.candidate_selection_profile=none|finance_period` 默认 `none`，`candidate_selection_collections` 默认空；仅显式白名单启用最小池 15，保留全部候选及安全回退。
+- [x] Trace `candidate_selection` 记录 `profile/applied/reason/query_year/input_count/matched_count/minimum_pool` 和逐候选 `chunk_id/fusion_rank/sparse_rank/selected_rank/year_match`。
+- [x] 离线 selector：10 正例 evidence recall/page hit/MRR 为 `0.6025238143100345/0.6/1.0`，两条 PPNE page rank `2/3`，通过独立验收门。
+- [x] 同一候选加缓存 MMARCO：正例 evidence recall/page hit/MRR `0.4732342684507923/0.3/0.95`，两条 PPNE page rank `3/null`（改写未进 Top-3），平均/P95 `778.9317100017797/942.543699988164 ms`。正负分数不可分，排序与 answerability 门失败，`accepted_strategies=[]`。
+- [x] 部署决策：不启用本机 profile，保持本地配置、`top_m=8`、`candidate_multiplier=3`、原 no-answer 阈值；回滚仅需 `candidate_selection_profile: none`。
+- [x] 复现：设置 `HF_HUB_OFFLINE=1`、`TRANSFORMERS_OFFLINE=1`，使用 `evaluate_finance_rerankers.py evaluate --candidate-selection-profile finance_period --candidate-pool 15 --rank-constant 60 --top-k 3`；完整两组命令和验收见 [财务校准记录](FINANCE_RERANKER_CALIBRATION.md#2026-09-06-财务期间候选选择m2)。固定快照只读，无下载、外部 API 或 Qdrant 写入。
+- [x] Python 3.11.7 下完整验证通过：Ruff check/format（178 files）、560 tests、sdist/wheel build 和 4 E2E 全通过。
+- [ ] 下一任务：评估财务/表格 reranker 并扩充公司、年份、表格及语义负例；当前小样本、来源年份偏差及词元覆盖指标不能保证最终答案正确，不据此放宽阈值。

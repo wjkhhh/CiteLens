@@ -118,6 +118,7 @@ M2 用于增强可视化、评估和检索质量：
 - MVP 默认策略为 hybrid；dense only、sparse only、hybrid + rerank 可配置预留。
 - Rerank 支持三种模式：none、Cross-Encoder、LLM Rerank；可配置原 fusion 与 reranker 排名的加权 RRF，默认权重 `0.0` 保持纯 reranker 兼容行为。
 - Rerank 失败、超时或未配置时，应回退到 Fusion 排名。
+- M2 可选 `finance_period` 在 Fusion 后、Rerank 前重排完整候选；生效时 Rerank fallback 使用选择后的顺序。
 - 查询结果必须包含可追溯引用，至少包括 source、chunk id、page 或等价定位信息、score。
 - no-answer 判定必须配置化，至少包含 `min_score`、`min_sources`、`citation_required`。
 - 当没有满足阈值的 citation 时，禁止生成确定性回答，应返回明确的 no-answer 响应和可诊断原因。
@@ -260,6 +261,8 @@ M2 用于增强可视化、评估和检索质量：
 - `retrieval`
   - `query_expansion_profile`：`none|finance`，默认 `none`。
   - `query_expansion_collections`：允许启用 profile 的 collection 列表或逗号分隔字符串，默认空字符串。
+  - `candidate_selection_profile`：`none|finance_period`，默认 `none`。
+  - `candidate_selection_collections`：候选选择的显式 collection 白名单，默认空字符串；未指定 collection 或未命中白名单时关闭。
 - `no_answer`
 - `reranker`
 - `evaluation`
@@ -320,6 +323,16 @@ M2 用于增强可视化、评估和检索质量：
 - Dashboard 已作为本地单用户 M2 能力交付；认证、远程部署、多租户和并发治理仍属于阶段 I/生产化议题。
 - 评估指标阈值需要基于实际 golden test set 再确定。
 
+
+## 13.1 M2 财务期间候选选择（2026-09-06）
+
+`finance_period` 只在请求显式命中 `candidate_selection_collections` 时生效。查询恰好一个年份且候选 `source`/`source_path` 有该年份时，先按年份匹配分组，再按 `0.25/(60+fusion_rank)+0.75/(60+sparse_rank)` 排序；所有候选均保留。无年份、多年份或无来源匹配时原样回退。启用 profile 的检索池至少 15，`top_m=8`、`candidate_multiplier=3` 和 no-answer 阈值不变。
+
+Query Trace 新增 `candidate_selection`，记录 `profile/applied/reason/query_year/input_count/matched_count/minimum_pool`，以及每个候选的 `chunk_id/fusion_rank/sparse_rank/selected_rank/year_match`。
+
+固定快照前 15 条、最终 Top-3 的 10 条正例实测：selector evidence recall/page hit/MRR 为 `0.6025238143100345/0.6/1.0`，两条 PPNE page rank 为 `2/3`；联合缓存 MMARCO 后为 `0.4732342684507923/0.3/0.95`，PPNE 为 `3/null`（未进 Top-3），平均/P95 为 `778.9317100017797/942.543699988164 ms`。正负分数不可分，联合上线门失败，因此保持本机配置不变、profile 关闭。将 `candidate_selection_profile: none` 即可回滚，无需重建索引。
+
+复现入口为 `evaluate_finance_rerankers.py evaluate --candidate-selection-profile finance_period --candidate-pool 15 --rank-constant 60 --top-k 3`；必须设置 `HF_HUB_OFFLINE=1`、`TRANSFORMERS_OFFLINE=1`。固定输入、完整双组命令和上线验收命令见 [财务校准记录](FINANCE_RERANKER_CALIBRATION.md#2026-09-06-财务期间候选选择m2)。小样本和文件名年份不等于财务期间仍有风险，下一步评估财务/表格 reranker。完整验证通过 Ruff、560 tests、sdist/wheel build、4 E2E。
 
 ## 14. 阶段 G 存储一致性完成项
 

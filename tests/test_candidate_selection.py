@@ -27,13 +27,19 @@ def test_finance_period_prioritizes_matching_year_then_sparse_rank() -> None:
         rank_constant=60,
     )
     assert [item.chunk_id for item in result.candidates] == [
-        "right-high", "right-low", "wrong-high", "wrong-low"
+        "right-high",
+        "right-low",
+        "wrong-high",
+        "wrong-low",
     ]
     assert result.applied is True
     assert result.query_year == "2018"
     assert result.matched_count == 2
     assert [item.chunk_id for item in original] == [
-        "wrong-high", "right-low", "right-high", "wrong-low"
+        "wrong-high",
+        "right-low",
+        "right-high",
+        "wrong-low",
     ]
 
 

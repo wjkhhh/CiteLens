@@ -14,7 +14,11 @@
 - 候选召回优化已完成：新增默认关闭、按 collection 白名单启用的 `finance` 查询扩展 profile；正式 MarkItDown evidence recall 从 `0.3528` 提升到 `0.4422`，recall 模式为 `0.4896`；hybrid 从 `0.2819` 提升到 `0.4235`。
 - 页码修复：跨页 chunk 现记录 `pages`，评测同时匹配来源并兼容旧索引正文页标记；hybrid FinanceBench 有一例 Top-1 实际覆盖目标页，page hit/MRR 从误报的 `0/0` 修正为 `0.2/0.2`。其余四例仍是实际候选或排序缺口。
 - 候选实验：纯别名查询使 hybrid evidence recall 从 `0.4235` 退化到 `0.3837`，已撤销；对全部融合候选做 ±1 相邻块扩展会把每例精排池从 9 放大到约 24–27，PPNE 正确页仍未进入 Top-3，未固化。
-- 剩余风险：第二条 PPNE 正例仍会被 fixture 校准的 `min_rerank_score=-3.0` 误拒；正确表格块在扩展 BM25 中为第 14，且 MMARCO 对正确块/直接答案块的分数仍低于阈值。词元覆盖也不能证明最终答案正确。下一步应以受控候选配额或表格/财务专用 reranker 优化证据页排序，补充语义负例，并评估分数据域阈值或独立语义拒答模型，而不是放宽全局阈值。
+- 2026-09-06 M2 候选选择已完成：`retrieval.candidate_selection_profile=none|finance_period` 默认 `none`，`candidate_selection_collections` 默认空白名单；白名单内采用最小池 15、单一年份亲和、0.25 Fusion/0.75 Sparse 加权 RRF，完整候选不丢失。
+- 固定快照实测：selector 正例 evidence recall/page hit/MRR 为 `0.6025238143100345/0.6/1.0`，两条 PPNE page rank 为 `2/3`；联合 MMARCO `top_m=8` 后为 `0.4732342684507923/0.3/0.95`，PPNE 为 `3/null`（第二条未进 Top-3），平均/P95 为 `778.9317100017797/942.543699988164 ms`。
+- 部署否决：联合链路排序退化，正例最低 `-4.674201488494873` 与负例最高 `6.205390930175781` 不可分；现有 `-3.0` 下正例保留 `0.9`、负例拒答 `0.0`、平衡准确率 `0.45`。本机配置不变，保持 `top_m=8`、`candidate_multiplier=3` 和原 no-answer 阈值；回滚为 `candidate_selection_profile: none`，无需重建索引。
+- 下一任务：评估财务/表格 reranker，并扩充公司、年份、复杂表格及语义负例；文件名年份可能不同于财务期间，词元覆盖不能证明答案正确。来源无年份、多年份或无匹配时保持原顺序，不能将本次 10 条正例小样本外推。
+- 复现使用 `evaluate_finance_rerankers.py evaluate` 的 `--candidate-selection-profile finance_period --candidate-pool 15 --rank-constant 60 --top-k 3`，设置 `HF_HUB_OFFLINE=1` 和 `TRANSFORMERS_OFFLINE=1`；完整命令及模型参数见 [财务校准记录](FINANCE_RERANKER_CALIBRATION.md#2026-09-06-财务期间候选选择m2)。Trace `candidate_selection` 记录 profile/applied/reason/query_year/input_count/matched_count/minimum_pool，以及 chunk_id/fusion_rank/sparse_rank/selected_rank/year_match。收口验证为 Ruff、560 tests、build、4 E2E 全通过。
 
 ## P0.1 语言感知稀疏检索与混合融合
 

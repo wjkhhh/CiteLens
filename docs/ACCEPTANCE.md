@@ -5,9 +5,9 @@
 ## 1. 当前验收状态
 
 - 当前阶段：阶段 H 已完成；阶段 I 未开始。
-- 最近完成：六页面 Dashboard、Ragas/DeepEval optional evaluator、Image Caption 独立索引文本与跨模块离线 E2E；既有 query/MCP 合同及默认离线验证不变。
+- 最近完成：M2 财务期间候选选择、固定快照离线 A/B 和默认关闭的上线决策；既有 query/MCP 合同及默认离线验证不变。
 - 最新验证命令：`powershell -ExecutionPolicy Bypass -File scripts/verify.ps1`。
-- 最新验证结果：阶段 H 聚焦测试 67 passed；Python 3.11.7 下 `scripts/verify.ps1` 通过 Ruff、263 tests、非隔离 sdist/wheel build 和 3 E2E，exit 0。
+- 最新验证结果：2026-09-06，Python 3.11.7 下 `scripts/verify.ps1` 通过 Ruff check/format（178 files）、560 tests、非隔离 sdist/wheel build 和 4 E2E，exit 0。
 - 当前验证注意：请确保使用项目 `.venv`（Python 3.11.7）运行验证。
 
 ## 2. 总体验收
@@ -275,5 +275,20 @@ powershell -ExecutionPolicy Bypass -File scripts/verify.ps1
 
 ## 16. 2026-08-29 最终离线验证证据
 
+- 以下为历史验证，最新 M2 候选选择证据见第 17 节。
+
 - [x] `scripts/verify.ps1` 在共享项目 `.venv`（Python 3.11.7）下运行：无 lockfile 的依赖安装为预期 `SKIP`；Ruff check/format 通过（140 files）；完整 pytest 为 355 passed；非隔离 sdist/wheel build 通过；4 个离线 E2E 通过。
 - [x] `git diff --check` 无空白错误；离线文档与验证证据检查通过。
+
+## 17. 2026-09-06 M2 财务期间候选选择
+
+- [x] `retrieval.candidate_selection_profile=none` 和空 `candidate_selection_collections` 保持默认关闭；显式白名单之外候选池与顺序不变。
+- [x] 生效时至少请求 15 条候选，按单一查询年份、0.25 Fusion/0.75 Sparse 加权 RRF 稳定排序；不删除或复制候选，无年份、多年份、无来源匹配均原样回退。
+- [x] `candidate_selection` Trace 覆盖 `profile/applied/reason/query_year/input_count/matched_count/minimum_pool` 和逐候选 `chunk_id/fusion_rank/sparse_rank/selected_rank/year_match`；配置、工厂、管线与固定快照回归均包含在全量测试中。
+- [x] selector 独立门通过：固定前 15 条、Top-3，10 正例 evidence recall `0.6025238143100345 >= 0.60`、page hit `0.6 >= 0.60`、MRR `1.0`，原问/改写 PPNE page rank `2/3` 均不大于 3。
+- [x] 联合缓存 MMARCO 的独立评估完成：`top_m=8`，正例 evidence recall/page hit/MRR `0.4732342684507923/0.3/0.95`，page MRR `0.11666666666666665`，PPNE page rank `3/null`（改写未进 Top-3）。平均/P95 为 `778.9317100017797/942.543699988164 ms`，仅精排计时，不含模型加载和选择步骤。
+- [x] 上线门按失败关闭：ranking=false、latency=true（P95 <= 3000 ms）、answerability=false，`accepted_strategies=[]`。正例最低 `-4.674201488494873`、负例最高 `6.205390930175781`；`-3.0` 下正例保留/负例拒答/平衡准确率 `0.9/0.0/0.45`，无可推荐阈值。
+- [x] 不启用本机 profile，不改变 `config/settings.volcengine.local.yaml`、`top_m=8`、`candidate_multiplier=3` 或任何 no-answer 阈值。回滚为 `candidate_selection_profile: none`，无需重建。
+- [x] 复现设置 `HF_HUB_OFFLINE=1`、`TRANSFORMERS_OFFLINE=1`，运行 `evaluate_finance_rerankers.py evaluate --candidate-selection-profile finance_period --candidate-pool 15 --rank-constant 60 --top-k 3`；完整输入/模型/验收命令见 [财务校准记录](FINANCE_RERANKER_CALIBRATION.md#2026-09-06-财务期间候选选择m2)。未下载模型、未调用外部 API 或写 Qdrant。
+- [x] Python 3.11.7 下完整 `scripts/verify.ps1` 通过 Ruff check/format（178 files）、560 tests、sdist/wheel build 和 4 E2E。
+- [ ] 财务/表格 reranker 联合上线仍未通过；下一任务扩充语义负例并比较财务/表格模型。20 条校准用例（10 正例）和来源年份信号不能证明通用回答正确性。
