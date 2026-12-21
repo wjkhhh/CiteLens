@@ -152,12 +152,52 @@ async function handleDelete(doc: DocumentSummary) {
   }
 }
 
-function parserBadge(doc: DocumentSummary): { text: string; cls: string } {
+function parserBadge(doc: DocumentSummary): { text: string; cls: string; tip: string } {
   const parser = doc.parser_meta?.parser
-  if (!parser) return { text: 'unknown', cls: '' }
-  if (parser === 'hybrid') return { text: 'hybrid', cls: 'badge-purple' }
-  if (parser === 'pymupdf') return { text: 'pymupdf', cls: 'badge-accent' }
-  return { text: parser, cls: 'badge-success' }
+  if (!parser) {
+    return { text: '未记录解析方式', cls: '', tip: '该文档导入时未记录解析器元数据' }
+  }
+  if (parser === 'hybrid') {
+    return {
+      text: '混合页码映射 (Hybrid)',
+      cls: 'badge-purple',
+      tip: '结合结构化正文提取与 PDF 物理页码映射，兼顾排版结构与精准跳页',
+    }
+  }
+  if (parser === 'pymupdf') {
+    return {
+      text: '逐页解析 (PyMuPDF)',
+      cls: 'badge-accent',
+      tip: '按 PDF 物理页逐页提取文本，支持精确跳页和原文定位',
+    }
+  }
+  if (parser === 'markitdown') {
+    return {
+      text: '结构解析 (MarkItDown)',
+      cls: 'badge-success',
+      tip: '优先保留标题层级、列表和表格等 Markdown 结构',
+    }
+  }
+  return { text: parser, cls: 'badge-success', tip: `使用 ${parser} 解析器提取正文` }
+}
+
+function storageLabel(storage: string): string {
+  if (storage === 'both') return '双索引已存'
+  if (storage === 'vector') return '仅向量索引'
+  if (storage === 'bm25') return '仅关键词索引'
+  if (storage === 'missing') return '索引缺失'
+  return storage
+}
+
+function cleanChunkPreview(text: string | null): string {
+  if (!text) return '（缺失文本）'
+  return text.replace(/<!--\s*page:\s*\d+\s*-->\s*/gi, '').trim()
+}
+
+function formatTraceTime(iso: string): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return iso
+  return date.toLocaleString('zh-CN', { hour12: false })
 }
 
 onMounted(() => {
@@ -175,8 +215,8 @@ onMounted(() => {
         </p>
       </div>
       <div class="header-actions">
-        <select v-model="collectionFilter" class="select col-filter">
-          <option value="">全部 Collection</option>
+        <select v-model="collectionFilter" class="select col-filter" aria-label="按文档分组筛选">
+          <option value="">全部文档分组</option>
           <option v-for="col in store.collections" :key="col" :value="col">
             {{ col }}
           </option>
@@ -192,16 +232,16 @@ onMounted(() => {
       </div>
     </div>
 
-    <!-- 上传与摄取面板 -->
+    <!-- 上传与导入面板 -->
     <section class="panel upload-panel">
       <div class="panel-header">
         <h2 class="panel-title">
           <UploadCloud :size="15" />
-          <span>PDF 拖拽上传与自动摄取</span>
+          <span>上传 PDF 并自动建立索引</span>
         </h2>
         <div class="upload-opts">
           <label class="inline-field">
-            <span>目标集合</span>
+            <span>导入到分组</span>
             <input
               v-model="uploadCollection"
               class="input col-input"
@@ -209,9 +249,9 @@ onMounted(() => {
               placeholder="default"
             />
           </label>
-          <label class="checkbox-field">
+          <label class="checkbox-field" title="勾选后即使文件指纹与之前完全一致，也会强制重新解析切分并覆盖索引">
             <input v-model="forceReingest" type="checkbox" :disabled="store.demoReadonly" />
-            <span>强制重摄取（忽略 SHA256 跳过）</span>
+            <span>强制重新解析（忽略同内容跳过）</span>
           </label>
         </div>
       </div>
@@ -226,18 +266,18 @@ onMounted(() => {
         >
           <template v-if="store.demoReadonly">
             <Lock :size="22" class="warn" />
-            <div class="drop-title">公网只读演示模式已锁定 PDF 上传与摄取</div>
+            <div class="drop-title">公网只读演示模式已锁定 PDF 上传与导入</div>
             <div class="drop-sub">
-              后端开启了 AGENT_MINI_DEMO_READONLY=true，变更性写入接口返回结构化 403；你仍可浏览下方已预置文档的分块、解析状态与 PDF 原文。
+              当前处于只读保护状态，写入操作已锁定；你仍可浏览下方已预置文档的分块内容、解析方式与 PDF 原文。
             </div>
           </template>
           <template v-else>
             <UploadCloud :size="24" class="accent" />
             <div class="drop-title">
-              {{ uploading ? '正在上传并执行 PDF 解析 / 切分 / 双索引入库...' : '拖拽 PDF 文件到此处，或点击选择文件' }}
+              {{ uploading ? '正在上传并执行 PDF 解析、切分与双索引入库...' : '拖拽 PDF 文件到此处，或点击选择文件' }}
             </div>
             <div class="drop-sub">
-              自动保存至 data_dir/uploads/&lt;collection&gt;，执行 SHA256 去重校验、IndexManifest 登记与 WAL 事务保护。
+              上传后会自动保存、按文件内容去重，并同步写入文档清单、向量索引和关键词索引（带中断回滚保护）。
             </div>
             <input
               ref="fileInputRef"
@@ -279,9 +319,9 @@ onMounted(() => {
           <thead>
             <tr>
               <th>文档名称</th>
-              <th>Collection</th>
-              <th>解析器与物理页映射</th>
-              <th>分块 / Vector / BM25</th>
+              <th title="逻辑分组名称，问答和评测时可按分组缩小检索范围">所属分组</th>
+              <th title="提取 PDF 正文所用的解析器、总页数及页码映射情况">PDF 解析与页码</th>
+              <th title="核对切分后的分块是否完整写入语义向量索引和 BM25 关键词索引">索引对齐状态</th>
               <th>操作</th>
             </tr>
           </thead>
@@ -289,64 +329,80 @@ onMounted(() => {
             <tr v-for="doc in filteredDocuments" :key="doc.document_id">
               <td>
                 <div class="doc-name">{{ doc.source_name }}</div>
-                <div class="doc-hash mono">{{ doc.document_id.slice(0, 12) }} · sha256:{{ doc.content_hash.slice(0, 8) }}</div>
+                <div class="doc-hash mono">指纹 {{ doc.content_hash.slice(0, 10) }}</div>
               </td>
               <td>
                 <span class="badge mono">{{ doc.collection }}</span>
               </td>
               <td>
                 <div class="parser-tags">
-                  <span class="badge mono" :class="parserBadge(doc).cls">
+                  <span class="badge" :class="parserBadge(doc).cls" :title="parserBadge(doc).tip">
                     {{ parserBadge(doc).text }}
                   </span>
                   <span v-if="doc.parser_meta?.page_count" class="badge mono">
                     {{ doc.parser_meta.page_count }} 页
                   </span>
-                  <span v-if="doc.parser_meta?.fallback_used" class="badge badge-warning">
-                    <AlertTriangle :size="11" />fallback
+                  <span
+                    v-if="doc.parser_meta?.fallback_used"
+                    class="badge badge-warning"
+                    title="首选解析器提取的文本质量不足，系统已自动切换备用解析器"
+                  >
+                    <AlertTriangle :size="11" />自动降级解析
                   </span>
                   <span
                     v-if="doc.parser_meta?.hybrid_mapped_blocks !== undefined"
                     class="badge mono"
-                    title="Hybrid 物理页映射统计"
+                    title="混合模式下成功对应回 PDF 物理页码的文本块数量"
                   >
-                    mapped {{ doc.parser_meta.hybrid_mapped_blocks }}
+                    已定位 {{ doc.parser_meta.hybrid_mapped_blocks }} 块
                   </span>
                 </div>
               </td>
               <td>
-                <span
-                  class="badge mono"
-                  :class="
-                    doc.vector_record_count === doc.chunk_count &&
-                    doc.bm25_record_count === doc.chunk_count
-                      ? 'badge-success'
-                      : 'badge-warning'
-                  "
-                >
-                  {{ doc.chunk_count }} / V:{{ doc.vector_record_count }} / B:{{ doc.bm25_record_count }}
-                </span>
+                <div class="align-cell">
+                  <span
+                    class="badge"
+                    :class="
+                      doc.vector_record_count === doc.chunk_count &&
+                      doc.bm25_record_count === doc.chunk_count
+                        ? 'badge-success'
+                        : 'badge-warning'
+                    "
+                  >
+                    {{
+                      doc.vector_record_count === doc.chunk_count &&
+                      doc.bm25_record_count === doc.chunk_count
+                        ? '双索引已对齐'
+                        : '存在索引缺失'
+                    }}
+                  </span>
+                  <div class="align-detail mono">
+                    共 {{ doc.chunk_count }} 块 · 向量 {{ doc.vector_record_count }} · 关键词
+                    {{ doc.bm25_record_count }}
+                  </div>
+                </div>
               </td>
               <td>
                 <div class="row-actions">
                   <button class="btn btn-sm" type="button" @click="inspectDocument(doc)">
                     <Eye :size="13" />
-                    <span>分块</span>
+                    <span>查看分块</span>
                   </button>
                   <button
                     class="btn btn-sm"
                     type="button"
                     :disabled="store.demoReadonly"
-                    :title="store.demoReadonly ? '只读演示模式已锁定重建' : '强制重建索引'"
+                    :title="store.demoReadonly ? '只读演示模式已锁定重建' : '重新解析并重建该文档的双索引'"
                     @click="handleRebuild(doc)"
                   >
                     <RotateCcw :size="13" />
+                    <span>重建</span>
                   </button>
                   <button
                     class="btn btn-sm btn-danger"
                     type="button"
                     :disabled="store.demoReadonly"
-                    :title="store.demoReadonly ? '只读演示模式已锁定删除' : '跨存储级联删除'"
+                    :title="store.demoReadonly ? '只读演示模式已锁定删除' : '从向量、关键词、历史与清单中同步删除'"
                     @click="handleDelete(doc)"
                   >
                     <Trash2 :size="13" />
@@ -369,7 +425,7 @@ onMounted(() => {
             type="button"
             @click="activeTab = 'chunks'"
           >
-            分块检视器 {{ selectedDoc ? `· ${selectedDoc.source_name}` : '' }}
+            分块原文查看 {{ selectedDoc ? `· ${selectedDoc.source_name}` : '' }}
           </button>
           <button
             class="tab-btn"
@@ -377,7 +433,7 @@ onMounted(() => {
             type="button"
             @click="activeTab = 'traces'"
           >
-            摄取 Trace 记录 ({{ ingestionTraces.length }})
+            导入耗时记录 ({{ ingestionTraces.length }})
           </button>
         </div>
       </div>
@@ -385,21 +441,21 @@ onMounted(() => {
       <div class="panel-body">
         <template v-if="activeTab === 'chunks'">
           <div v-if="!selectedDoc" class="empty-state" style="padding: 20px">
-            <div class="empty-state-desc">点击上方任意文档行的「分块」按钮，检查其切分正文、页码/偏移 metadata 与存储归属。</div>
+            <div class="empty-state-desc">点击上方任意文档行的「查看分块」按钮，检查切分后的文本段落、物理页码和索引落盘状态。</div>
           </div>
           <div v-else-if="loadingChunks" class="skeleton" style="height: 110px" />
           <div v-else class="chunk-grid">
-            <article v-for="chunk in chunks" :key="chunk.chunk_id" class="chunk-card">
+            <article v-for="(chunk, idx) in chunks" :key="chunk.chunk_id" class="chunk-card">
               <div class="chunk-card-head">
-                <span class="mono chunk-id">{{ chunk.chunk_id }}</span>
+                <span class="mono chunk-id" :title="chunk.chunk_id">分块 #{{ idx + 1 }}</span>
                 <div class="chunk-badges">
                   <span v-if="chunk.metadata?.page" class="badge badge-accent mono">
-                    p.{{ chunk.metadata.page }}
+                    第 {{ chunk.metadata.page }} 页
                   </span>
-                  <span class="badge mono">{{ chunk.storage }}</span>
+                  <span class="badge">{{ storageLabel(chunk.storage) }}</span>
                 </div>
               </div>
-              <p class="chunk-text">{{ chunk.text ?? '(缺失文本)' }}</p>
+              <p class="chunk-text">{{ cleanChunkPreview(chunk.text) }}</p>
             </article>
           </div>
         </template>
@@ -407,13 +463,13 @@ onMounted(() => {
         <template v-else>
           <div v-if="loadingTraces" class="skeleton" style="height: 110px" />
           <div v-else-if="!ingestionTraces.length" class="empty-state" style="padding: 20px">
-            <div class="empty-state-desc">尚未记录 logs/ingestion_trace.jsonl。</div>
+            <div class="empty-state-desc">还没有文档导入记录，上传或重建一份 PDF 后会在这里显示各阶段耗时。</div>
           </div>
           <div v-else class="trace-cards">
             <div v-for="trace in ingestionTraces.slice(0, 8)" :key="trace.trace_id" class="ing-trace">
               <div class="ing-trace-head">
-                <span class="mono">{{ trace.trace_id }}</span>
-                <span class="muted">{{ trace.started_at }}</span>
+                <span class="mono" :title="trace.trace_id">记录 {{ trace.trace_id.slice(0, 12) }}</span>
+                <span class="muted">{{ formatTraceTime(trace.started_at) }}</span>
               </div>
               <StageWaterfall :stages="trace.stages" />
             </div>
@@ -529,6 +585,18 @@ onMounted(() => {
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
+}
+
+.align-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+}
+
+.align-detail {
+  font-size: 11px;
+  color: var(--text-muted);
 }
 
 .tabs {

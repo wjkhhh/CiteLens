@@ -12,15 +12,19 @@ const store = useWorkbenchStore()
 interface PresetTemplate {
   key: string
   label: string
+  methodTag: string
   desc: string
+  expectHint: string
   payload: Record<string, unknown>
 }
 
 const presets: PresetTemplate[] = [
   {
     key: 'initialize',
-    label: 'initialize',
-    desc: '协议握手与能力协商',
+    label: '1. 协议握手',
+    methodTag: 'initialize',
+    desc: '客户端首次连接 MCP 服务端时的握手请求，用来确认协议版本与服务端开放的能力清单。',
+    expectHint: '返回服务端名称、协议版本以及是否支持 tools 能力（请在“完整响应报文”查看）。',
     payload: {
       jsonrpc: '2.0',
       id: 1,
@@ -30,8 +34,10 @@ const presets: PresetTemplate[] = [
   },
   {
     key: 'tools_list',
-    label: 'tools/list',
-    desc: '查询暴露的 MCP Tools Schema',
+    label: '2. 查看可用工具',
+    methodTag: 'tools/list',
+    desc: '查询当前知识库服务向外暴露了哪些工具、每个工具的功能说明和参数格式（JSON Schema）。',
+    expectHint: '返回 query_knowledge_hub 工具定义与入参约束，供大模型客户端自动识别调用。',
     payload: {
       jsonrpc: '2.0',
       id: 2,
@@ -41,8 +47,10 @@ const presets: PresetTemplate[] = [
   },
   {
     key: 'tools_call',
-    label: 'tools/call (query_knowledge_hub)',
-    desc: '调用知识库检索工具',
+    label: '3. 调用知识库检索',
+    methodTag: 'tools/call',
+    desc: '模拟大模型客户端真正调用 query_knowledge_hub 工具，从指定文档分组检索相关片段并带回引用来源。',
+    expectHint: '同时返回给大模型读的 Markdown 文本（阅读视图）与给程序解析的结构化字段（结构化数据）。',
     payload: {
       jsonrpc: '2.0',
       id: 3,
@@ -59,8 +67,10 @@ const presets: PresetTemplate[] = [
   },
   {
     key: 'invalid_method',
-    label: '错误边界 (-32601)',
-    desc: '验证标准 JSON-RPC 错误码',
+    label: '4. 测试无效方法',
+    methodTag: '-32601',
+    desc: '故意发送一个不存在的方法名，验证服务端能否按 JSON-RPC 2.0 规范返回标准错误码而不是崩溃。',
+    expectHint: '返回包含 code: -32601 (Method not found) 的标准 error 响应对象。',
     payload: {
       jsonrpc: '2.0',
       id: 4,
@@ -71,6 +81,9 @@ const presets: PresetTemplate[] = [
 ]
 
 const activePreset = ref<string>('tools_call')
+const activePresetInfo = computed(
+  () => presets.find((p) => p.key === activePreset.value) ?? presets[2]!,
+)
 const requestJson = ref<string>(JSON.stringify(presets[2]!.payload, null, 2))
 const running = ref(false)
 const parseError = ref<string | null>(null)
@@ -138,14 +151,23 @@ async function sendRpc() {
           v-for="preset in presets"
           :key="preset.key"
           type="button"
-          class="btn btn-sm"
+          class="btn btn-sm preset-btn"
           :class="{ 'btn-primary': activePreset === preset.key }"
           :title="preset.desc"
           @click="applyPreset(preset)"
         >
-          {{ preset.label }}
+          <span>{{ preset.label }}</span>
+          <span class="preset-method mono">{{ preset.methodTag }}</span>
         </button>
       </div>
+    </div>
+
+    <div class="preset-guide">
+      <div class="preset-guide-main">
+        <strong>当前示例 · {{ activePresetInfo.label }}</strong>
+        <span>{{ activePresetInfo.desc }}</span>
+      </div>
+      <div class="preset-guide-expect">预期结果：{{ activePresetInfo.expectHint }}</div>
     </div>
 
     <div class="rpc-grid">
@@ -154,11 +176,11 @@ async function sendRpc() {
         <div class="panel-header">
           <h2 class="panel-title">
             <Terminal :size="15" />
-            <span>JSON-RPC 2.0 Request</span>
+            <span>请求报文 (JSON-RPC 2.0)</span>
           </h2>
           <button class="btn btn-primary btn-sm" type="button" :disabled="running" @click="sendRpc">
             <Play :size="13" />
-            <span>{{ running ? '执行中...' : '发送 RPC' }}</span>
+            <span>{{ running ? '执行中...' : '发送调试请求' }}</span>
           </button>
         </div>
 
@@ -181,28 +203,31 @@ async function sendRpc() {
               class="tab-btn"
               :class="{ active: responseTab === 'markdown' }"
               type="button"
+              title="展示工具返回给大模型直接阅读的 Markdown 正文"
               @click="responseTab = 'markdown'"
             >
-              Markdown 预览
+              阅读视图 (Markdown)
             </button>
             <button
               class="tab-btn"
               :class="{ active: responseTab === 'structured' }"
               type="button"
+              title="展示工具返回给前端或宿主程序直接消费的结构化 JSON 字段"
               @click="responseTab = 'structured'"
             >
-              structuredContent
+              结构化数据
             </button>
             <button
               class="tab-btn"
               :class="{ active: responseTab === 'raw' }"
               type="button"
+              title="展示完整的 JSON-RPC 2.0 原始返回报文"
               @click="responseTab = 'raw'"
             >
-              完整 JSON-RPC 响应
+              完整响应报文
             </button>
           </div>
-          <span v-if="rpcResult" class="badge badge-accent mono">
+          <span v-if="rpcResult" class="badge badge-accent mono" title="服务端处理该次 MCP 请求的耗时">
             <Clock :size="12" />{{ rpcResult.elapsed_ms.toFixed(2) }} ms
           </span>
         </div>
@@ -210,28 +235,28 @@ async function sendRpc() {
         <div class="panel-body resp-body">
           <div v-if="!rpcResult" class="empty-state">
             <Terminal :size="26" />
-            <div class="empty-state-title">点击「发送 RPC」调试 MCP 协议</div>
-            <div class="empty-state-desc">支持检查标准 JSON-RPC 响应、Markdown 渲染输出与错误码边界（如 -32601 / -32602）。</div>
+            <div class="empty-state-title">点击左上角「发送调试请求」查看响应</div>
+            <div class="empty-state-desc">可切换上方 4 个示例模板，逐一验证协议握手、工具清单、知识库检索与错误码边界。</div>
           </div>
 
           <template v-else>
             <div v-if="responseTab === 'markdown'">
               <MarkdownPreview v-if="markdownContent" :content="markdownContent" />
               <div v-else class="empty-state" style="padding: 20px">
-                <div class="empty-state-desc">当前响应不包含 `content[].text` Markdown 字段，请切换至「完整 JSON-RPC 响应」查看。</div>
+                <div class="empty-state-desc">这次接口返回不包含 Markdown 文本（只有调用工具时会附带），请切换到「完整响应报文」查看结果。</div>
               </div>
             </div>
 
             <pre v-else-if="responseTab === 'structured'" class="code-block">{{
               structuredContent
                 ? JSON.stringify(structuredContent, null, 2)
-                : '// 当前方法未返回 structuredContent'
+                : '// 当前方法未返回结构化数据（structuredContent），请切换到「完整响应报文」查看'
             }}</pre>
 
             <pre v-else class="code-block">{{ JSON.stringify(rpcResult.response, null, 2) }}</pre>
 
             <div v-if="rpcResult.stderr_logs.length" class="stderr-box">
-              <div class="stderr-title">Captured stderr diagnostics:</div>
+              <div class="stderr-title">服务端诊断日志 (stderr)：</div>
               <pre class="code-block">{{ rpcResult.stderr_logs.join('\n') }}</pre>
             </div>
           </template>
@@ -252,6 +277,43 @@ async function sendRpc() {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+.preset-btn {
+  gap: 6px;
+}
+
+.preset-method {
+  font-size: 11px;
+  opacity: 0.72;
+}
+
+.preset-guide {
+  padding: 11px 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.preset-guide-main {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--text-primary);
+}
+
+.preset-guide-main span {
+  color: var(--text-secondary);
+}
+
+.preset-guide-expect {
+  font-size: 12px;
+  color: var(--text-muted);
 }
 
 .rpc-grid {

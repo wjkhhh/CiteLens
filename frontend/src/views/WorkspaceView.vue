@@ -45,12 +45,38 @@ const activeChunkId = ref<string | null>(null)
 const activeHighlightSnippet = ref<string | null>(null)
 const activePdfAvailable = ref<boolean>(false)
 
-const examplePrompts = [
-  '混合检索 RRF 融合和 Cross-Encoder 精排是怎么配合的？',
-  'IndexManifest 和 WAL 崩溃恢复怎么保证索引一致？',
-  'PDF 解析的 MarkItDown、PyMuPDF 与 Hybrid 模式有什么区别？',
-  '火星轨道空间站 2099 年所得税率是多少？（测拒答）',
-]
+const NO_ANSWER_REASON_LABELS: Record<string, string> = {
+  insufficient_sources: '命中来源数量不足',
+  low_score: '最高相关度低于门槛',
+  low_rerank_score: '精排分数低于门槛',
+  missing_citations: '缺少可引用的原文依据',
+  retrieval_failed: '检索过程异常',
+  unknown: '未达到可回答条件',
+}
+
+function noAnswerReasonLabel(reason: string): string {
+  return NO_ANSWER_REASON_LABELS[reason] ?? reason
+}
+
+const examplePrompts = computed(() => {
+  if (
+    selectedCollection.value === 'cn-tech-docs' ||
+    (!selectedCollection.value && store.collections.includes('cn-tech-docs'))
+  ) {
+    return [
+      'REPLUG LSR 在黑盒增强环境下如何微调检索器？',
+      '开放寻址哈希表为什么不能直接删除元素？TOMBSTONE 懒删除怎么解决？',
+      '香港生成式人工智能指引的四层风险分类系统分为哪四个层级？',
+      '火星轨道空间站 2099 年所得税率是多少？（测拒答）',
+    ]
+  }
+  return [
+    '混合检索 RRF 融合和 Cross-Encoder 精排是怎么配合的？',
+    'IndexManifest 和 WAL 崩溃恢复怎么保证索引一致？',
+    'PDF 解析的 MarkItDown、PyMuPDF 与 Hybrid 模式有什么区别？',
+    '火星轨道空间站 2099 年所得税率是多少？（测拒答）',
+  ]
+})
 
 const isStreaming = computed(() => sse.status.value === 'streaming')
 
@@ -370,19 +396,21 @@ watch(
                       <ShieldAlert :size="15" />
                       <span>未找到足够依据，已主动拒答</span>
                     </div>
-                    <span class="badge badge-danger mono">{{ turn.noAnswer.reason }}</span>
+                    <span class="badge badge-danger" :title="`原因码：${turn.noAnswer.reason}`">
+                      {{ noAnswerReasonLabel(turn.noAnswer.reason) }}
+                    </span>
                   </div>
                   <p class="no-answer-desc">{{ turn.noAnswer.explanation }}</p>
                   <div class="threshold-grid mono">
-                    <div class="th-cell">
-                      <span class="th-label">最高语义分 / 门槛</span>
+                    <div class="th-cell" title="检索返回最高综合相关度得分 vs 系统允许作答的最低门槛">
+                      <span class="th-label">最高综合分 / 门槛</span>
                       <span class="th-val">
                         {{ fmtScore(turn.noAnswer.thresholds.confidence_score) }} /
                         {{ turn.noAnswer.thresholds.min_score }}
                       </span>
                     </div>
-                    <div class="th-cell">
-                      <span class="th-label">精排分 / 门槛</span>
+                    <div class="th-cell" title="精排模型复核后的最高相关性得分 vs 精排最低门槛">
+                      <span class="th-label">精排复核分 / 门槛</span>
                       <span class="th-val">
                         {{ fmtScore(turn.noAnswer.thresholds.rerank_confidence_score) }} /
                         {{ turn.noAnswer.thresholds.min_rerank_score ?? '未启用' }}
@@ -432,9 +460,23 @@ watch(
                         <span class="badge badge-accent">{{ formatPages(item.pages, item.page) }}</span>
                       </div>
                       <div class="ev-scores mono">
-                        <span v-if="item.dense_score !== null">语义 {{ item.dense_score.toFixed(2) }}</span>
-                        <span v-if="item.sparse_score !== null">词法 {{ item.sparse_score.toFixed(1) }}</span>
-                        <span v-if="item.rerank_score !== null" class="score-rerank">
+                        <span
+                          v-if="item.dense_score !== null"
+                          title="向量语义相似度分（衡量意思相近程度，越高越相关）"
+                        >
+                          语义 {{ item.dense_score.toFixed(2) }}
+                        </span>
+                        <span
+                          v-if="item.sparse_score !== null"
+                          title="BM25 关键词匹配分（衡量字面关键词命中程度，越高越吻合）"
+                        >
+                          关键词 {{ item.sparse_score.toFixed(1) }}
+                        </span>
+                        <span
+                          v-if="item.rerank_score !== null"
+                          class="score-rerank"
+                          title="二次精排模型综合复核得分"
+                        >
                           精排 {{ item.rerank_score.toFixed(2) }}
                         </span>
                       </div>

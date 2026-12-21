@@ -172,14 +172,14 @@ onMounted(() => {
     <div class="store-grid">
       <article class="store-card panel">
         <div class="store-top">
-          <span class="store-name"><Database :size="15" /> 摄取历史库 (SQLite)</span>
-          <span class="badge badge-accent mono">ingestion_history</span>
+          <span class="store-name"><Database :size="15" /> 导入历史记录</span>
+          <span class="badge mono">SQLite</span>
         </div>
         <div class="store-metric-row">
           <span class="store-metric mono">{{ overview?.sqlite.total ?? 0 }}</span>
-          <span class="store-unit">条记录</span>
+          <span class="store-unit">条导入记录</span>
         </div>
-        <div class="store-desc">记录每份文档是否已成功摄取，便于排查失败或重复处理。</div>
+        <div class="store-desc">记录每份文档是否成功导入以及文件指纹，用于去重和排查失败任务。</div>
         <div class="store-sub">
           成功 {{ overview?.sqlite.by_status.success ?? 0 }} · 失败
           {{ overview?.sqlite.by_status.failed ?? 0 }} · 处理中
@@ -189,30 +189,30 @@ onMounted(() => {
 
       <article class="store-card panel">
         <div class="store-top">
-          <span class="store-name"><FileCode2 :size="15" /> 文档清单 (Manifest)</span>
-          <span class="badge mono">{{ overview?.documents ?? 0 }} 份文档</span>
+          <span class="store-name"><FileCode2 :size="15" /> 文档清单基准</span>
+          <span class="badge mono">Manifest</span>
         </div>
         <div class="store-metric-row">
           <span class="store-metric mono">{{ overview?.expected_chunks ?? 0 }}</span>
-          <span class="store-unit">个分块</span>
+          <span class="store-unit">个登记分块</span>
         </div>
-        <div class="store-desc">登记每份文档应包含哪些分块，是判断其他索引是否缺失的对照基准。</div>
-        <div class="store-sub">预期分块总数</div>
+        <div class="store-desc">登记每份文档切分出的全部片段编号，是核对另外两类索引是否漏数据的对照基准。</div>
+        <div class="store-sub">已登记 {{ overview?.documents ?? 0 }} 份文档</div>
       </article>
 
       <article class="store-card panel">
         <div class="store-top">
-          <span class="store-name"><HardDrive :size="15" /> 向量索引</span>
+          <span class="store-name"><HardDrive :size="15" /> 语义向量索引</span>
           <span class="badge mono">{{ overview?.providers.vector_store ?? '—' }}</span>
         </div>
         <div class="store-metric-row">
           <span class="store-metric mono">{{ overview?.present_vector_records ?? 0 }}</span>
-          <span class="store-unit">条向量</span>
+          <span class="store-unit">条向量记录</span>
         </div>
         <div class="progress-bar">
           <div class="progress-fill" :style="{ width: `${vectorRatio}%` }" />
         </div>
-        <div class="store-desc">保存文本片段的语义向量，让系统能按“意思相近”检索内容。</div>
+        <div class="store-desc">保存每段文字的语义向量，让系统在提问措辞不同也能按意思找到相近片段。</div>
         <div class="store-sub mono">
           已写入 {{ overview?.present_vector_records ?? 0 }} / 预期
           {{ overview?.expected_chunks ?? 0 }} · 对齐率 {{ vectorRatio }}%
@@ -221,17 +221,17 @@ onMounted(() => {
 
       <article class="store-card panel">
         <div class="store-top">
-          <span class="store-name"><ShieldCheck :size="15" /> 关键词索引 (BM25)</span>
-          <span class="badge mono">{{ overview?.providers.sparse_store ?? '—' }}</span>
+          <span class="store-name"><ShieldCheck :size="15" /> 关键词索引</span>
+          <span class="badge mono">BM25 · {{ overview?.providers.sparse_store ?? '—' }}</span>
         </div>
         <div class="store-metric-row">
           <span class="store-metric mono">{{ overview?.present_bm25_records ?? 0 }}</span>
-          <span class="store-unit">条关键词记录</span>
+          <span class="store-unit">条词法记录</span>
         </div>
         <div class="progress-bar">
           <div class="progress-fill fill-success" :style="{ width: `${bm25Ratio}%` }" />
         </div>
-        <div class="store-desc">保存分词后的关键词统计，让系统能按字面关键词匹配内容。</div>
+        <div class="store-desc">保存分词后的关键词倒排表，让系统精准命中专有名词、编号和代码符号。</div>
         <div class="store-sub mono">
           已写入 {{ overview?.present_bm25_records ?? 0 }} / 预期
           {{ overview?.expected_chunks ?? 0 }} · 对齐率 {{ bm25Ratio }}%
@@ -384,7 +384,7 @@ onMounted(() => {
 
 .store-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
 }
 
@@ -438,8 +438,23 @@ onMounted(() => {
 }
 
 .store-sub {
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border-subtle);
   font-size: 11.5px;
   color: var(--text-muted);
+}
+
+@media (max-width: 1120px) {
+  .store-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .store-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .progress-bar {
