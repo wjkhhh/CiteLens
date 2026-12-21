@@ -1,0 +1,111 @@
+# 功能：创建 FastAPI Web 工作台应用，装配 CORS、只读门控、API 路由与前端 SPA 托管。
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from agent_mini.config import Settings
+from agent_mini.dashboard.services import DashboardService
+from agent_mini.runtime_config import RUNTIME_ENV_FILE_ENV, load_runtime_settings
+from agent_mini.web_api import WEB_CORS_ORIGINS_ENV, is_demo_readonly
+from agent_mini.web_api.routes import build_api_router
+from agent_mini.web_api.schemas import DemoReadOnlyError
+
+DEFAULT_CORS_ORIGINS = [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:4173",
+    "http://127.0.0.1:4173",
+]
+
+
+def _resolve_cors_origins(override: list[str] | None = None) -> list[str]:
+    if override is not None:
+        return list(override)
+    raw = os.getenv(WEB_CORS_ORIGINS_ENV, "").strip()
+    if not raw:
+        return list(DEFAULT_CORS_ORIGINS)
+    return [item.strip() for item in raw.split(",") if item.strip()]
+
+
+def _default_frontend_dist() -> Path:
+    return Path(__file__).resolve().parents[3] / "frontend" / "dist"
+
+
+def create_app(
+    settings: Settings | None = None,
+    *,
+    service: DashboardService | None = None,
+    demo_readonly: bool | None = None,
+    frontend_dist: str | Path | None = None,
+    cors_origins: list[str] | None = None,
+) -> FastAPI:
+    """Create the FastAPI application wrapping DashboardService and MCP tools."""
+    resolved_settings = settings or (service.settings if service is not None else Settings.load())
+    resolved_service = service or DashboardService(resolved_settings)
+    readonly_enabled = is_demo_readonly(demo_readonly)
+
+    app = FastAPI(
+        title="agent-mini Web Workbench API",
+        version="0.1.0",
+        description="Observable RAG & MCP Web Workbench backend powered by FastAPI.",
+    )
+    app.state.settings = resolved_settings
+    app.state.service = resolved_service
+    app.state.demo_readonly = readonly_enabled
+
+    origins = _resolve_cors_origins(cors_origins)
+    if origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=origins,
+            allow_credentials=False,
+            allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+            allow_headers=["*"],
+        )
+
+    @app.exception_handler(DemoReadOnlyError)
+    async def handle_demo_readonly(_request: Request, exc: DemoReadOnlyError) -> JSONResponse:
+        return JSONResponse(status_code=403, content=exc.payload)
+
+    app.include_router(build_api_router(resolved_service, demo_readonly=readonly_enabled))
+
+    dist_dir = Path(frontend_dist).resolve() if frontend_dist else _default_frontend_dist()
+    _mount_frontend_spa(app, dist_dir)
+    return app
+
+
+def _mount_frontend_spa(app: FastAPI, dist_dir: Path) -> None:
+    index_html = dist_dir / "index.html"
+    if not dist_dir.is_dir() or not index_html.is_file():
+        return
+
+    assets_dir = dist_dir / "assets"
+    if assets_dir.is_dir():
+        app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="frontend-assets")
+
+    @app.get("/", include_in_schema=False)
+    async def serve_spa_root() -> FileResponse:
+        return FileResponse(str(index_html))
+
+    @app.get("/{full_path:path}", include_in_schema=False, response_model=None)
+    async def serve_spa_fallback(full_path: str) -> FileResponse | JSONResponse:
+        if full_path == "api" or full_path.startswith("api/"):
+            return JSONResponse(status_code=404, content={"detail": "Not Found"})
+        candidate = (dist_dir / full_path).resolve(strict=False)
+        if candidate.is_relative_to(dist_dir) and candidate.is_file():
+            return FileResponse(str(candidate))
+        return FileResponse(str(index_html))
+
+
+def create_default_app() -> FastAPI:
+    """Factory entrypoint for uvicorn CLI invocation."""
+    settings_path = os.getenv("AGENT_MINI_SETTINGS") or None
+    env_file = os.getenv(RUNTIME_ENV_FILE_ENV) or None
+    settings = load_runtime_settings(settings_path, env_file=env_file)
+    return create_app(settings=settings)

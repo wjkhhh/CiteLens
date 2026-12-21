@@ -1,0 +1,988 @@
+<!-- 功能：实现多轮流式文档问答与 PDF 物理页联动工作台，支持历史会话持久化、滚底防冲突与引用跳页高亮。 -->
+<script setup lang="ts">
+import {
+  Activity,
+  ArrowDown,
+  BookOpen,
+  Check,
+  Copy,
+  Info,
+  RotateCw,
+  Send,
+  ShieldAlert,
+  Square,
+  Trash2,
+} from 'lucide-vue-next'
+import { computed, nextTick, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
+import MarkdownPreview from '@/components/MarkdownPreview.vue'
+import PdfViewerPanel from '@/components/PdfViewerPanel.vue'
+import StagePipelineBar from '@/components/StagePipelineBar.vue'
+import { useSseQuery } from '@/composables/useSseQuery'
+import { type ChatTurn, useChatStore } from '@/stores/chat'
+import { useWorkbenchStore } from '@/stores/workbench'
+import type { CitationItem, DocumentChunkItem, RetrievalResultItem } from '@/types/api'
+
+const store = useWorkbenchStore()
+const chatStore = useChatStore()
+const router = useRouter()
+const sse = useSseQuery()
+
+const queryInput = ref('')
+const selectedCollection = ref<string>('')
+const topK = ref<number>(5)
+const activeTurnId = ref<string | null>(null)
+const copiedTurnId = ref<string | null>(null)
+
+const scrollRef = ref<HTMLDivElement | null>(null)
+const userPinnedUp = ref(false)
+
+const activeDocumentId = ref<string | null>(null)
+const activeDocumentName = ref<string | null>(null)
+const activeTargetPage = ref<number | null>(null)
+const activeTargetPages = ref<number[]>([])
+const activeChunkId = ref<string | null>(null)
+const activeHighlightSnippet = ref<string | null>(null)
+const activePdfAvailable = ref<boolean>(false)
+
+const examplePrompts = [
+  '混合检索 RRF 融合和 Cross-Encoder 精排是怎么配合的？',
+  'IndexManifest 和 WAL 崩溃恢复怎么保证索引一致？',
+  'PDF 解析的 MarkItDown、PyMuPDF 与 Hybrid 模式有什么区别？',
+  '火星轨道空间站 2099 年所得税率是多少？（测拒答）',
+]
+
+const isStreaming = computed(() => sse.status.value === 'streaming')
+
+function handleChatScroll() {
+  const el = scrollRef.value
+  if (!el) return
+  const distanceToBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+  userPinnedUp.value = distanceToBottom > 64
+}
+
+function scrollToBottom(force = false) {
+  const el = scrollRef.value
+  if (!el) return
+  if (force) userPinnedUp.value = false
+  if (userPinnedUp.value && !force) return
+  el.scrollTo({ top: el.scrollHeight, behavior: force ? 'smooth' : 'auto' })
+}
+
+function selectEvidence(params: {
+  documentId: string | null
+  sourceName: string
+  page: number | string | null
+  pages: number[]
+  chunkId: string
+  snippet: string | null
+  pdfAvailable: boolean
+}) {
+  activeDocumentId.value = params.documentId
+  activeDocumentName.value = params.sourceName
+  const numericPage =
+    typeof params.page === 'number'
+      ? params.page
+      : typeof params.page === 'string' && /^\d+$/.test(params.page)
+        ? Number(params.page)
+        : (params.pages[0] ?? 1)
+  activeTargetPage.value = numericPage
+  activeTargetPages.value = params.pages.length ? params.pages : [numericPage]
+  activeChunkId.value = params.chunkId
+  activeHighlightSnippet.value = params.snippet
+  activePdfAvailable.value = params.pdfAvailable
+}
+
+function handleCitationClick(turn: ChatTurn, citation: CitationItem) {
+  const matchedResult = turn.results.find((item) => item.chunk_id === citation.chunk_id)
+  selectEvidence({
+    documentId: citation.document_id,
+    sourceName: citation.source_name,
+    page: citation.page,
+    pages: citation.pages,
+    chunkId: citation.chunk_id,
+    snippet: matchedResult?.text ?? citation.snippet,
+    pdfAvailable: citation.pdf_available,
+  })
+}
+
+function handleResultClick(result: RetrievalResultItem) {
+  selectEvidence({
+    documentId: result.document_id,
+    sourceName: result.source_name,
+    page: result.page,
+    pages: result.pages,
+    chunkId: result.chunk_id,
+    snippet: result.text,
+    pdfAvailable: result.pdf_available,
+  })
+}
+
+function handleDrawerChunkSelect(chunk: DocumentChunkItem) {
+  activeChunkId.value = chunk.chunk_id
+  activeHighlightSnippet.value = chunk.text
+  const page = chunk.metadata?.page
+  if (typeof page === 'number' && page >= 1) {
+    activeTargetPage.value = page
+    activeTargetPages.value = [page]
+  }
+}
+
+function syncActiveTurn(shouldPersist = false) {
+  if (!activeTurnId.value) return
+  const turnStatus =
+    sse.status.value === 'streaming'
+      ? 'streaming'
+      : sse.status.value === 'aborted'
+        ? 'aborted'
+        : sse.status.value === 'error'
+          ? 'error'
+          : 'done'
+  chatStore.updateTurn(
+    activeTurnId.value,
+    {
+      status: turnStatus,
+      stages: [...sse.stages.value],
+      results: [...sse.results.value],
+      citations: [...sse.citations.value],
+      answerable: sse.answerable.value,
+      noAnswerReason: sse.noAnswerReason.value,
+      answerText: sse.answerText.value,
+      synthesisSkipped: sse.synthesisSkipped.value,
+      noAnswer: sse.noAnswer.value,
+      traceId: sse.traceId.value,
+      traceSummary: sse.traceSummary.value,
+      elapsedMs: sse.elapsedMs.value,
+      errorMessage: sse.errorMessage.value,
+    },
+    shouldPersist,
+  )
+}
+
+async function submitQuery(preset?: string) {
+  if (isStreaming.value) return
+  const raw = preset ?? queryInput.value
+  const trimmed = raw.trim()
+  if (!trimmed) return
+
+  queryInput.value = ''
+  const turn = chatStore.createTurn({
+    query: trimmed,
+    collection: selectedCollection.value || null,
+    topK: topK.value,
+  })
+  activeTurnId.value = turn.id
+  userPinnedUp.value = false
+  await nextTick()
+  scrollToBottom(true)
+
+  await sse.startQuery({
+    query: trimmed,
+    topK: turn.topK,
+    collection: turn.collection,
+  })
+
+  syncActiveTurn(true)
+  activeTurnId.value = null
+}
+
+function handleTextareaKeydown(event: KeyboardEvent) {
+  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+    event.preventDefault()
+    void submitQuery()
+  }
+}
+
+async function copyTurnContent(turn: ChatTurn) {
+  const text =
+    turn.answerText ||
+    turn.results
+      .map((item, idx) => `[${idx + 1}] ${item.source_name} (第${item.page ?? '?'}页)\n${item.text}`)
+      .join('\n\n') ||
+    turn.noAnswer?.explanation ||
+    ''
+  if (!text) return
+  try {
+    await navigator.clipboard.writeText(text)
+    copiedTurnId.value = turn.id
+    window.setTimeout(() => {
+      if (copiedTurnId.value === turn.id) copiedTurnId.value = null
+    }, 1800)
+  } catch {
+    store.notify('warning', '复制失败', '当前浏览器环境限制访问剪贴板')
+  }
+}
+
+function openInTraceExplorer(traceId: string | null) {
+  if (traceId) {
+    void router.push({ name: 'traces', query: { traceId } })
+  } else {
+    void router.push({ name: 'traces' })
+  }
+}
+
+function formatPages(pages: number[], fallback: number | string | null): string {
+  if (pages.length > 1) return `第 ${pages[0]}–${pages[pages.length - 1]} 页`
+  if (pages.length === 1) return `第 ${pages[0]} 页`
+  if (fallback !== null && fallback !== undefined && fallback !== '') return `第 ${fallback} 页`
+  return '页码未知'
+}
+
+function fmtScore(value: number | null | undefined): string {
+  return typeof value === 'number' ? value.toFixed(3) : '—'
+}
+
+function cleanChunkPreview(text: string): string {
+  return text.replace(/<!--\s*page:\s*\d+\s*-->\s*/gi, '').trim()
+}
+
+watch(
+  () => [
+    sse.stages.value.length,
+    sse.results.value.length,
+    sse.answerText.value.length,
+    sse.status.value,
+  ],
+  async () => {
+    if (!activeTurnId.value) return
+    syncActiveTurn(false)
+    await nextTick()
+    scrollToBottom(false)
+  },
+)
+
+watch(
+  () => sse.results.value,
+  (list) => {
+    const first = list[0]
+    if (first && first.document_id) {
+      handleResultClick(first)
+    }
+  },
+)
+
+watch(
+  () => store.documents,
+  (docs) => {
+    if (!activeDocumentId.value && docs.length > 0) {
+      const firstPdf = docs.find((doc) => doc.pdf_available) ?? docs[0]
+      if (firstPdf) {
+        activeDocumentId.value = firstPdf.document_id
+        activeDocumentName.value = firstPdf.source_name
+        activeTargetPage.value = 1
+        activeTargetPages.value = [1]
+        activePdfAvailable.value = firstPdf.pdf_available
+      }
+    }
+  },
+  { immediate: true },
+)
+</script>
+
+<template>
+  <div class="workspace-grid">
+    <!-- 左栏：多轮流式问答区 -->
+    <section class="panel qa-column">
+      <header class="panel-header">
+        <h2 class="panel-title">
+          <BookOpen :size="15" />
+          <span>文档问答</span>
+          <span v-if="chatStore.turns.length" class="badge mono">{{ chatStore.turns.length }} 轮</span>
+        </h2>
+        <div class="qa-controls">
+          <select v-model="selectedCollection" class="select control-select" aria-label="文档集合">
+            <option value="">全部集合</option>
+            <option v-for="col in store.collections" :key="col" :value="col">
+              {{ col }}
+            </option>
+          </select>
+          <select v-model.number="topK" class="select control-topk" aria-label="召回数量">
+            <option :value="3">3 段</option>
+            <option :value="5">5 段</option>
+            <option :value="8">8 段</option>
+          </select>
+          <button
+            v-if="chatStore.turns.length"
+            class="btn btn-sm btn-ghost"
+            type="button"
+            :disabled="isStreaming"
+            title="清空当前对话记录"
+            @click="chatStore.clearTurns()"
+          >
+            <Trash2 :size="13" />
+          </button>
+        </div>
+      </header>
+
+      <!-- 多轮对话滚动区域 -->
+      <div class="qa-scroll-wrap">
+        <div ref="scrollRef" class="qa-scroll" @scroll="handleChatScroll">
+          <div v-if="!chatStore.turns.length" class="empty-state welcome-box">
+            <BookOpen :size="26" />
+            <div class="empty-state-title">向已导入的 PDF 文档提问</div>
+            <div class="empty-state-desc">
+              每次提问都会实时展示检索进度与文档来源；点击任意引用角标，右侧会自动翻到对应物理页并标黄原文。
+            </div>
+            <div class="welcome-prompts">
+              <button
+                v-for="prompt in examplePrompts"
+                :key="prompt"
+                type="button"
+                class="prompt-card"
+                :disabled="isStreaming"
+                @click="submitQuery(prompt)"
+              >
+                {{ prompt }}
+              </button>
+            </div>
+          </div>
+
+          <div v-else class="turn-list">
+            <article v-for="turn in chatStore.turns" :key="turn.id" class="turn-block">
+              <!-- 用户提问气泡 -->
+              <div class="user-row">
+                <div class="user-bubble">{{ turn.query }}</div>
+              </div>
+
+              <!-- 系统检索与回答区域 -->
+              <div class="assistant-block">
+                <StagePipelineBar
+                  v-if="turn.stages.length"
+                  :stages="turn.stages"
+                  :streaming="turn.status === 'streaming'"
+                  :elapsed-ms="turn.elapsedMs"
+                />
+
+                <div v-if="turn.status === 'aborted'" class="callout callout-warn">
+                  <Info :size="14" />
+                  <span>已手动停止本次请求。</span>
+                </div>
+
+                <div v-if="turn.errorMessage" class="callout callout-danger">
+                  <ShieldAlert :size="14" />
+                  <span>{{ turn.errorMessage }}</span>
+                </div>
+
+                <!-- 可解释拒答卡片 -->
+                <div v-if="turn.noAnswer" class="no-answer-card">
+                  <div class="no-answer-head">
+                    <div class="no-answer-title">
+                      <ShieldAlert :size="15" />
+                      <span>未找到足够依据，已主动拒答</span>
+                    </div>
+                    <span class="badge badge-danger mono">{{ turn.noAnswer.reason }}</span>
+                  </div>
+                  <p class="no-answer-desc">{{ turn.noAnswer.explanation }}</p>
+                  <div class="threshold-grid mono">
+                    <div class="th-cell">
+                      <span class="th-label">最高语义分 / 门槛</span>
+                      <span class="th-val">
+                        {{ fmtScore(turn.noAnswer.thresholds.confidence_score) }} /
+                        {{ turn.noAnswer.thresholds.min_score }}
+                      </span>
+                    </div>
+                    <div class="th-cell">
+                      <span class="th-label">精排分 / 门槛</span>
+                      <span class="th-val">
+                        {{ fmtScore(turn.noAnswer.thresholds.rerank_confidence_score) }} /
+                        {{ turn.noAnswer.thresholds.min_rerank_score ?? '未启用' }}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- 大模型生成回答或离线证据说明 -->
+                <div v-if="turn.answerText" class="answer-card">
+                  <MarkdownPreview :content="turn.answerText" />
+                </div>
+                <div v-else-if="turn.synthesisSkipped" class="callout callout-muted">
+                  <Info :size="14" />
+                  <span>{{ turn.synthesisSkipped.message }}</span>
+                </div>
+
+                <!-- 引用角标栏 -->
+                <div v-if="turn.citations.length" class="citation-pills">
+                  <button
+                    v-for="(cit, idx) in turn.citations"
+                    :key="`${turn.id}-${cit.chunk_id}`"
+                    type="button"
+                    class="citation-pill"
+                    :class="{ active: cit.chunk_id === activeChunkId }"
+                    @click="handleCitationClick(turn, cit)"
+                  >
+                    <span class="cit-idx mono">[{{ idx + 1 }}]</span>
+                    <span class="cit-name">{{ cit.source_name }}</span>
+                    <span class="cit-page">{{ formatPages(cit.pages, cit.page) }}</span>
+                  </button>
+                </div>
+
+                <!-- 命中的证据原文卡片 -->
+                <div v-if="turn.results.length" class="evidence-list">
+                  <div
+                    v-for="(item, index) in turn.results"
+                    :key="`${turn.id}-${item.chunk_id}`"
+                    class="evidence-card"
+                    :class="{ active: item.chunk_id === activeChunkId }"
+                    @click="handleResultClick(item)"
+                  >
+                    <div class="ev-head">
+                      <div class="ev-left">
+                        <span class="ev-rank mono">#{{ index + 1 }}</span>
+                        <span class="ev-source">{{ item.source_name }}</span>
+                        <span class="badge badge-accent">{{ formatPages(item.pages, item.page) }}</span>
+                      </div>
+                      <div class="ev-scores mono">
+                        <span v-if="item.dense_score !== null">语义 {{ item.dense_score.toFixed(2) }}</span>
+                        <span v-if="item.sparse_score !== null">词法 {{ item.sparse_score.toFixed(1) }}</span>
+                        <span v-if="item.rerank_score !== null" class="score-rerank">
+                          精排 {{ item.rerank_score.toFixed(2) }}
+                        </span>
+                      </div>
+                    </div>
+                    <p class="ev-text">{{ cleanChunkPreview(item.text) }}</p>
+                  </div>
+                </div>
+
+                <!-- 单轮快捷操作栏 -->
+                <div v-if="turn.status !== 'streaming'" class="turn-actions">
+                  <button
+                    class="action-link"
+                    type="button"
+                    @click="copyTurnContent(turn)"
+                  >
+                    <Check v-if="copiedTurnId === turn.id" :size="12" />
+                    <Copy v-else :size="12" />
+                    <span>{{ copiedTurnId === turn.id ? '已复制' : '复制内容' }}</span>
+                  </button>
+                  <button
+                    class="action-link"
+                    type="button"
+                    :disabled="isStreaming"
+                    @click="submitQuery(turn.query)"
+                  >
+                    <RotateCw :size="12" />
+                    <span>重新检索</span>
+                  </button>
+                  <button
+                    v-if="turn.traceId"
+                    class="action-link"
+                    type="button"
+                    @click="openInTraceExplorer(turn.traceId)"
+                  >
+                    <Activity :size="12" />
+                    <span>查看追踪明细</span>
+                  </button>
+                </div>
+              </div>
+            </article>
+          </div>
+        </div>
+
+        <button
+          v-if="userPinnedUp && chatStore.turns.length"
+          type="button"
+          class="scroll-bottom-btn"
+          @click="scrollToBottom(true)"
+        >
+          <ArrowDown :size="13" />
+          <span>回到底部</span>
+        </button>
+      </div>
+
+      <!-- 底部输入区 -->
+      <div class="qa-composer">
+        <div v-if="chatStore.turns.length" class="quick-prompts">
+          <button
+            v-for="prompt in examplePrompts"
+            :key="prompt"
+            type="button"
+            class="quick-chip"
+            :disabled="isStreaming"
+            @click="submitQuery(prompt)"
+          >
+            {{ prompt }}
+          </button>
+        </div>
+
+        <div class="input-row">
+          <textarea
+            v-model="queryInput"
+            class="textarea query-box"
+            rows="2"
+            placeholder="输入问题，按 Enter 发送，Shift + Enter 换行..."
+            @keydown="handleTextareaKeydown"
+          />
+          <button
+            v-if="!isStreaming"
+            class="btn btn-primary send-btn"
+            type="button"
+            :disabled="!queryInput.trim()"
+            @click="submitQuery()"
+          >
+            <Send :size="14" />
+            <span>发送</span>
+          </button>
+          <button v-else class="btn btn-danger send-btn" type="button" @click="sse.abort()">
+            <Square :size="13" />
+            <span>停止</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 右栏：PDF 原文联动区 -->
+    <PdfViewerPanel
+      :document-id="activeDocumentId"
+      :document-name="activeDocumentName"
+      :target-page="activeTargetPage"
+      :target-pages="activeTargetPages"
+      :active-chunk-id="activeChunkId"
+      :highlight-snippet="activeHighlightSnippet"
+      :pdf-available="activePdfAvailable"
+      @select-chunk="handleDrawerChunkSelect"
+    />
+  </div>
+</template>
+
+<style scoped>
+.workspace-grid {
+  display: grid;
+  grid-template-columns: minmax(380px, 46%) minmax(420px, 54%);
+  gap: 14px;
+  height: calc(100vh - var(--header-height) - 40px);
+  min-height: 580px;
+}
+
+.qa-column {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.qa-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.control-select {
+  width: 130px;
+  height: 28px;
+  font-size: 12px;
+}
+
+.control-topk {
+  width: 68px;
+  height: 28px;
+  font-size: 12px;
+}
+
+.qa-scroll-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.qa-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 14px 16px 18px;
+}
+
+.scroll-bottom-btn {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 500;
+  box-shadow: var(--shadow-md);
+  cursor: pointer;
+}
+
+.welcome-box {
+  padding-top: 42px;
+}
+
+.welcome-prompts {
+  margin-top: 14px;
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 7px;
+  width: 100%;
+  max-width: 440px;
+}
+
+.prompt-card {
+  text-align: left;
+  padding: 9px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
+}
+
+.prompt-card:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+.turn-list {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.turn-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.user-row {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.user-bubble {
+  max-width: 86%;
+  padding: 8px 12px;
+  border-radius: 10px 10px 3px 10px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: pre-wrap;
+}
+
+.assistant-block {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.callout {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 8px 11px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+}
+
+.callout-muted {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+}
+
+.callout-warn {
+  background: var(--warning-soft);
+  border: 1px solid var(--warning-border);
+  color: var(--warning);
+}
+
+.callout-danger {
+  background: var(--danger-soft);
+  border: 1px solid var(--danger-border);
+  color: var(--danger);
+}
+
+.no-answer-card {
+  border-radius: var(--radius-md);
+  border: 1px solid var(--danger-border);
+  background: var(--danger-soft);
+  padding: 11px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.no-answer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.no-answer-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: var(--danger);
+  font-size: 13px;
+}
+
+.no-answer-desc {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-primary);
+}
+
+.threshold-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 7px;
+}
+
+.th-cell {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 6px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.th-label {
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.th-val {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.answer-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 11px 13px;
+}
+
+.citation-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.citation-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.citation-pill:hover {
+  border-color: var(--border-strong);
+}
+
+.citation-pill.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.citation-pill.active .cit-idx,
+.citation-pill.active .cit-page {
+  color: rgba(255, 255, 255, 0.9);
+}
+
+.cit-idx {
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.cit-name {
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cit-page {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.evidence-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.evidence-card {
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  border-radius: var(--radius-md);
+  padding: 9px 11px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  transition: border-color 0.12s ease;
+}
+
+.evidence-card:hover {
+  border-color: var(--border-strong);
+}
+
+.evidence-card.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.ev-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ev-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ev-rank {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.ev-source {
+  font-size: 12px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 190px;
+}
+
+.ev-scores {
+  display: flex;
+  gap: 7px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.score-rerank {
+  color: var(--purple);
+  font-weight: 600;
+}
+
+.ev-text {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.turn-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-top: 2px;
+}
+
+.action-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: none;
+  background: transparent;
+  padding: 2px 0;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.action-link:hover:not(:disabled) {
+  color: var(--text-primary);
+}
+
+.qa-composer {
+  padding: 10px 14px 12px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.quick-prompts {
+  display: flex;
+  gap: 5px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+.quick-chip {
+  flex-shrink: 0;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-muted);
+  border-radius: 999px;
+  padding: 2px 9px;
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.quick-chip:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.input-row {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.query-box {
+  flex: 1;
+  min-height: 46px;
+  max-height: 120px;
+  resize: none;
+}
+
+.send-btn {
+  min-width: 72px;
+  height: auto;
+}
+
+@media (max-width: 1120px) {
+  .workspace-grid {
+    grid-template-columns: 1fr;
+    height: auto;
+  }
+}
+</style>

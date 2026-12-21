@@ -1,0 +1,618 @@
+# 功能：实现 FastAPI REST/SSE 路由，委托 DashboardService、TraceReader 与 McpServer 处理请求。
+from __future__ import annotations
+
+import json
+import sqlite3
+import time
+from pathlib import Path
+from typing import Annotated, Any
+from urllib.parse import quote
+
+from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse, StreamingResponse
+
+from agent_mini.dashboard.services import DashboardService
+from agent_mini.dashboard.trace_reader import read_trace_jsonl
+from agent_mini.ingestion.wal import IngestionWalError, JsonlIngestionWal
+from agent_mini.mcp.server import McpServer
+from agent_mini.web_api.schemas import (
+    DeleteDocumentRequest,
+    DemoReadOnlyError,
+    EvaluationRunRequest,
+    IngestRequest,
+    McpRpcResponse,
+    QueryRequest,
+    RebuildDocumentRequest,
+    ReconcileRequest,
+    RecoverRequest,
+)
+from agent_mini.web_api.streaming import enrich_retrieval_payload, stream_query_events
+
+MAX_UPLOAD_BYTES = 50 * 1024 * 1024
+PDF_MAGIC = b"%PDF-"
+REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+def build_api_router(
+    service: DashboardService,
+    *,
+    demo_readonly: bool,
+) -> APIRouter:
+    """Create the /api router bound to a DashboardService and read-only guard."""
+    router = APIRouter(prefix="/api")
+
+    def require_writable() -> None:
+        if demo_readonly:
+            raise DemoReadOnlyError()
+
+    def build_mcp_server() -> McpServer:
+        return McpServer(
+            pipeline_factory=lambda: service.factories.retrieval_pipeline(service.settings),
+            default_top_k=service.settings.retrieval_top_k,
+            default_collection=service.settings.default_collection,
+        )
+
+    @router.get("/health")
+    def health() -> dict[str, Any]:
+        return {
+            "status": "ok",
+            "project": service.settings.project_name,
+            "demo_readonly": demo_readonly,
+        }
+
+    @router.get("/overview")
+    def overview() -> dict[str, Any]:
+        summary = service.system_overview()
+        manifests = service.factories.manifest_store(service.settings).list_all()
+        collections = sorted(
+            {service.settings.default_collection, *(manifest.collection for manifest in manifests)}
+        )
+        sqlite_stats = _read_sqlite_stats(service.settings.data_dir / "ingestion_history.sqlite3")
+        wal_stats = _read_wal_stats(service.settings.data_dir / "db" / "ingestion.wal.jsonl")
+        summary.update(
+            {
+                "project": service.settings.project_name,
+                "demo_readonly": demo_readonly,
+                "default_collection": service.settings.default_collection,
+                "collections": collections,
+                "pdf_parser": service.settings.pdf_parser,
+                "llm_answer_enabled": service.settings.llm_answer_enabled,
+                "vision_enabled": service.settings.vision_enabled,
+                "image_captions_in_retrieval": service.settings.image_captions_include_in_retrieval,
+                "retrieval": {
+                    "top_k": service.settings.retrieval_top_k,
+                    "candidate_multiplier": service.settings.retrieval_candidate_multiplier,
+                    "rrf_rank_constant": service.settings.retrieval_rrf_rank_constant,
+                    "dense_weight": service.settings.retrieval_dense_weight,
+                    "sparse_weight": service.settings.retrieval_sparse_weight,
+                    "query_expansion_profile": service.settings.retrieval_query_expansion_profile,
+                    "candidate_selection_profile": (
+                        service.settings.retrieval_candidate_selection_profile
+                    ),
+                },
+                "reranker": {
+                    "provider": service.settings.reranker_provider,
+                    "model": service.settings.reranker_model,
+                    "top_m": service.settings.reranker_top_m,
+                    "fusion_rank_weight": service.settings.reranker_fusion_rank_weight,
+                },
+                "no_answer": {
+                    "min_score": service.settings.no_answer_min_score,
+                    "min_rerank_score": service.settings.no_answer_min_rerank_score,
+                    "min_sources": service.settings.no_answer_min_sources,
+                    "citation_required": service.settings.citation_required,
+                },
+                "sqlite": sqlite_stats,
+                "wal": wal_stats,
+            }
+        )
+        return summary
+
+    @router.get("/documents")
+    def list_documents(collection: Annotated[str | None, Query()] = None) -> dict[str, Any]:
+        docs = service.list_documents(collection=collection or None)
+        vector_store = service.factories.vector_store(service.settings)
+        bm25 = service.factories.bm25(service.settings)
+        enriched: list[dict[str, Any]] = []
+        for doc in docs:
+            item = dict(doc)
+            source_path = str(item.get("source_path", ""))
+            item["source_name"] = Path(source_path).name if source_path else "unknown"
+            item["pdf_available"] = _is_valid_pdf_file(Path(source_path)) if source_path else False
+            first_ids = list(item.get("chunk_ids", []))[:1]
+            parser_meta = _extract_parser_meta(first_ids, vector_store, bm25)
+            item["parser_meta"] = parser_meta
+            enriched.append(item)
+        return {
+            "documents": enriched,
+            "total": len(enriched),
+            "demo_readonly": demo_readonly,
+        }
+
+    @router.get("/documents/{document_id}")
+    def get_document(document_id: str) -> dict[str, Any]:
+        result = service.get_document(document_id)
+        if result.status == "skip" and result.message == "document_not_found":
+            raise HTTPException(status_code=404, detail="Document not found.")
+        payload = dict(result.payload)
+        manifest = payload.get("manifest", {})
+        source_path = str(manifest.get("source_path", ""))
+        chunks = payload.get("chunks", [])
+        parser_meta = _parser_meta_from_chunks(chunks)
+        payload["source_name"] = Path(source_path).name if source_path else "unknown"
+        payload["pdf_available"] = _is_valid_pdf_file(Path(source_path)) if source_path else False
+        payload["parser_meta"] = parser_meta
+        return {
+            "status": result.status,
+            "message": result.message,
+            "payload": payload,
+        }
+
+    @router.get("/documents/{document_id}/pdf")
+    def get_document_pdf(document_id: str) -> FileResponse:
+        manifest = service.factories.manifest_store(service.settings).get_by_document_id(
+            document_id
+        )
+        if manifest is None:
+            raise HTTPException(status_code=404, detail="Document not found.")
+        source_path = manifest.source_path
+        if not source_path or "\x00" in source_path:
+            raise HTTPException(status_code=404, detail="PDF file is unavailable.")
+        pdf_path = Path(source_path).resolve(strict=False)
+        if not _is_valid_pdf_file(pdf_path):
+            raise HTTPException(status_code=404, detail="PDF file is unavailable.")
+        ascii_name = (
+            pdf_path.name.encode("ascii", "ignore").decode("ascii").strip() or "document.pdf"
+        )
+        if not ascii_name.lower().endswith(".pdf"):
+            ascii_name = f"{ascii_name}.pdf"
+        encoded_name = quote(pdf_path.name, safe="")
+        return FileResponse(
+            path=str(pdf_path),
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": (
+                    f"inline; filename=\"{ascii_name}\"; filename*=UTF-8''{encoded_name}"
+                ),
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
+    @router.post("/documents/upload")
+    async def upload_document(
+        file: Annotated[UploadFile, File(...)],
+        collection: Annotated[str, Form()] = "default",
+        auto_ingest: Annotated[bool, Form()] = True,
+        force: Annotated[bool, Form()] = False,
+    ) -> dict[str, Any]:
+        require_writable()
+        filename = Path(file.filename or "").name
+        if not filename or filename != (file.filename or ""):
+            raise HTTPException(status_code=400, detail="filename must be a local basename.")
+        content = await file.read(MAX_UPLOAD_BYTES + 1)
+        if len(content) > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="Uploaded PDF exceeds 50 MiB limit.")
+        if not content.startswith(PDF_MAGIC):
+            raise HTTPException(status_code=400, detail="Uploaded file must be a valid PDF.")
+        try:
+            saved_path = service.save_upload(filename, content, collection)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+
+        ingestion_result = None
+        if auto_ingest:
+            ingestion_result = service.ingest_pdf(
+                saved_path,
+                collection=collection,
+                force=force,
+            ).to_dict()
+        return {
+            "status": "ok",
+            "message": "upload_complete",
+            "payload": {
+                "filename": saved_path.name,
+                "saved_path": str(saved_path),
+                "collection": collection,
+                "size_bytes": len(content),
+                "ingestion": ingestion_result,
+            },
+        }
+
+    @router.post("/documents/ingest")
+    def ingest_document(request: IngestRequest) -> dict[str, Any]:
+        require_writable()
+        result = service.ingest_pdf(
+            request.source_path,
+            collection=request.collection,
+            force=request.force,
+        )
+        return result.to_dict()
+
+    @router.delete("/documents")
+    def delete_document(request: DeleteDocumentRequest) -> dict[str, Any]:
+        require_writable()
+        return service.delete_document(
+            request.source,
+            request.collection,
+            confirmed=request.confirmed,
+        ).to_dict()
+
+    @router.post("/documents/rebuild")
+    def rebuild_document(request: RebuildDocumentRequest) -> dict[str, Any]:
+        require_writable()
+        return service.rebuild_document(request.source, request.collection).to_dict()
+
+    @router.post("/maintenance/reconcile")
+    def reconcile(request: ReconcileRequest) -> dict[str, Any]:
+        if request.repair:
+            require_writable()
+        result = service.reconcile(repair=request.repair, confirmed=request.confirmed)
+        payload = result.to_dict()
+        payload["sqlite"] = _read_sqlite_stats(
+            service.settings.data_dir / "ingestion_history.sqlite3"
+        )
+        payload["wal"] = _read_wal_stats(service.settings.data_dir / "db" / "ingestion.wal.jsonl")
+        return payload
+
+    @router.post("/maintenance/recover")
+    def recover(request: RecoverRequest) -> dict[str, Any]:
+        require_writable()
+        result = service.recover(confirmed=request.confirmed)
+        payload = result.to_dict()
+        payload["wal"] = _read_wal_stats(service.settings.data_dir / "db" / "ingestion.wal.jsonl")
+        return payload
+
+    @router.post("/query")
+    def query_sync(request: QueryRequest) -> dict[str, Any]:
+        result = service.query(request.query, request.collection or None, request.top_k)
+        data = result.to_dict()
+        if result.status == "ok":
+            manifests = service.factories.manifest_store(service.settings).list_all()
+            data["payload"] = enrich_retrieval_payload(
+                data["payload"],
+                manifests,
+                collection=request.collection or None,
+            )
+        return data
+
+    @router.post("/query/stream")
+    async def query_stream(request: QueryRequest) -> StreamingResponse:
+        if not request.query.strip():
+            raise HTTPException(status_code=400, detail="query must be non-empty.")
+        generator = stream_query_events(
+            service,
+            query=request.query,
+            top_k=request.top_k,
+            collection=request.collection or None,
+        )
+        return StreamingResponse(
+            generator,
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
+        )
+
+    @router.get("/traces/query")
+    def list_query_traces(
+        limit: Annotated[int, Query(ge=1, le=200)] = 50,
+        offset: Annotated[int, Query(ge=0)] = 0,
+        q: Annotated[str, Query()] = "",
+        status: Annotated[str, Query()] = "all",
+    ) -> dict[str, Any]:
+        trace_result = read_trace_jsonl(
+            service.settings.log_dir / "query_trace.jsonl",
+            trace_type="query",
+        )
+        filtered = _filter_traces(trace_result.records, query_text=q, status=status, kind="query")
+        page = filtered[offset : offset + limit]
+        return {
+            "total": len(filtered),
+            "raw_total": len(trace_result.records),
+            "limit": limit,
+            "offset": offset,
+            "records": page,
+            "invalid_lines": list(trace_result.invalid_lines),
+            "missing": trace_result.missing,
+        }
+
+    @router.get("/traces/ingestion")
+    def list_ingestion_traces(
+        limit: Annotated[int, Query(ge=1, le=200)] = 50,
+        offset: Annotated[int, Query(ge=0)] = 0,
+        q: Annotated[str, Query()] = "",
+        status: Annotated[str, Query()] = "all",
+    ) -> dict[str, Any]:
+        trace_result = read_trace_jsonl(
+            service.settings.log_dir / "ingestion_trace.jsonl",
+            trace_type="ingestion",
+        )
+        filtered = _filter_traces(
+            trace_result.records, query_text=q, status=status, kind="ingestion"
+        )
+        page = filtered[offset : offset + limit]
+        return {
+            "total": len(filtered),
+            "raw_total": len(trace_result.records),
+            "limit": limit,
+            "offset": offset,
+            "records": page,
+            "invalid_lines": list(trace_result.invalid_lines),
+            "missing": trace_result.missing,
+        }
+
+    @router.post("/mcp/rpc", response_model=McpRpcResponse)
+    def mcp_rpc(message: dict[str, Any]) -> McpRpcResponse:
+        stderr_logs: list[str] = []
+        server = build_mcp_server()
+        started = time.perf_counter()
+        response = server.handle_message(message, error_reporter=stderr_logs.append)
+        elapsed_ms = (time.perf_counter() - started) * 1000
+        return McpRpcResponse(
+            response=response,
+            elapsed_ms=round(elapsed_ms, 2),
+            stderr_logs=stderr_logs,
+        )
+
+    @router.get("/evaluation/datasets")
+    def list_evaluation_datasets() -> dict[str, Any]:
+        datasets = _discover_golden_datasets(service.settings.data_dir)
+        return {
+            "datasets": datasets,
+            "demo_readonly": demo_readonly,
+        }
+
+    @router.post("/evaluation/run")
+    def run_evaluation(request: EvaluationRunRequest) -> dict[str, Any]:
+        normalized_provider = request.quality_provider.strip().lower()
+        if demo_readonly and normalized_provider != "none":
+            raise DemoReadOnlyError()
+        resolved = _resolve_safe_golden_path(
+            request.golden_path,
+            data_dir=service.settings.data_dir,
+        )
+        if resolved is None:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "golden_path must reference a .jsonl file within the allowed data directory."
+                ),
+            )
+        return service.run_evaluation(
+            resolved,
+            top_k=request.top_k,
+            quality_provider=normalized_provider,
+            confirmed_external=request.confirmed_external,
+        ).to_dict()
+
+    return router
+
+
+def _is_valid_pdf_file(path: Path) -> bool:
+    if path.suffix.lower() != ".pdf" or not path.is_file():
+        return False
+    try:
+        with path.open("rb") as handle:
+            return handle.read(len(PDF_MAGIC)) == PDF_MAGIC
+    except OSError:
+        return False
+
+
+def _read_sqlite_stats(db_path: Path) -> dict[str, Any]:
+    if not db_path.is_file():
+        return {"exists": False, "total": 0, "by_status": {}, "recent": []}
+    connection = sqlite3.connect(db_path)
+    connection.row_factory = sqlite3.Row
+    try:
+        table = connection.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='ingestion_history'"
+        ).fetchone()
+        if table is None:
+            return {"exists": True, "total": 0, "by_status": {}, "recent": []}
+        counts = connection.execute(
+            "SELECT status, COUNT(*) AS count FROM ingestion_history GROUP BY status"
+        ).fetchall()
+        by_status = {str(row["status"]): int(row["count"]) for row in counts}
+        recent_rows = connection.execute(
+            """
+            SELECT file_hash, file_path, file_size, status, processed_at, error_msg, chunk_count
+            FROM ingestion_history
+            ORDER BY processed_at DESC
+            LIMIT 20
+            """
+        ).fetchall()
+        recent = [
+            {
+                "file_hash": str(row["file_hash"]),
+                "file_name": Path(str(row["file_path"])).name,
+                "file_path": str(row["file_path"]),
+                "file_size": int(row["file_size"]),
+                "status": str(row["status"]),
+                "processed_at": str(row["processed_at"]),
+                "error_msg": row["error_msg"],
+                "chunk_count": row["chunk_count"],
+            }
+            for row in recent_rows
+        ]
+        return {
+            "exists": True,
+            "total": sum(by_status.values()),
+            "by_status": by_status,
+            "recent": recent,
+        }
+    except sqlite3.Error:
+        return {"exists": True, "total": 0, "by_status": {}, "recent": [], "error": "sqlite_error"}
+    finally:
+        connection.close()
+
+
+def _read_wal_stats(wal_path: Path) -> dict[str, Any]:
+    if not wal_path.is_file():
+        return {"exists": False, "pending_count": 0, "pending": [], "error": None}
+    try:
+        pending = JsonlIngestionWal(wal_path).pending_entries()
+    except IngestionWalError as exc:
+        return {"exists": True, "pending_count": 0, "pending": [], "error": str(exc)}
+    return {
+        "exists": True,
+        "pending_count": len(pending),
+        "pending": [
+            {
+                "transaction_id": entry.transaction_id,
+                "source_path": entry.source_path,
+                "source_name": Path(entry.source_path).name,
+                "collection": entry.collection,
+                "new_ids_count": len(entry.new_ids),
+                "new_manifest_id": entry.new_manifest_id,
+            }
+            for entry in pending
+        ],
+        "error": None,
+    }
+
+
+def _extract_parser_meta(chunk_ids: list[str], vector_store: Any, bm25: Any) -> dict[str, Any]:
+    if not chunk_ids:
+        return {}
+    records = vector_store.get_by_ids(chunk_ids) or bm25.get_by_ids(chunk_ids)
+    if not records:
+        return {}
+    return _parser_meta_from_metadata(dict(records[0].metadata))
+
+
+def _parser_meta_from_chunks(chunks: list[dict[str, Any]]) -> dict[str, Any]:
+    for chunk in chunks:
+        metadata = chunk.get("metadata")
+        if isinstance(metadata, dict) and metadata:
+            return _parser_meta_from_metadata(metadata)
+    return {}
+
+
+def _parser_meta_from_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
+    keys = (
+        "parser",
+        "page_count",
+        "fallback_used",
+        "hybrid_mode",
+        "hybrid_physical_pages",
+        "hybrid_mapped_blocks",
+        "hybrid_low_confidence_blocks",
+        "pdf_quality",
+        "parser_attempts",
+    )
+    return {key: metadata[key] for key in keys if key in metadata}
+
+
+def _filter_traces(
+    records: tuple[dict[str, Any], ...],
+    *,
+    query_text: str,
+    status: str,
+    kind: str,
+) -> list[dict[str, Any]]:
+    needle = query_text.strip().lower()
+    normalized_status = status.strip().lower()
+    matched: list[dict[str, Any]] = []
+    for record in records:
+        stages = record.get("stages", [])
+        if not isinstance(stages, list):
+            stages = []
+        if not _matches_trace_status(stages, normalized_status, kind=kind):
+            continue
+        if needle:
+            serialized = json.dumps(record, ensure_ascii=False).lower()
+            if needle not in serialized:
+                continue
+        matched.append(record)
+    return matched
+
+
+def _matches_trace_status(stages: list[dict[str, Any]], status: str, *, kind: str) -> bool:
+    if status in {"", "all"}:
+        return True
+    has_error = any(bool(stage.get("error")) or stage.get("stage") == "error" for stage in stages)
+    if status == "error":
+        return has_error
+    if kind == "query":
+        no_answer_stage = next((s for s in stages if s.get("stage") == "no_answer"), None)
+        answerable = (
+            bool(no_answer_stage.get("details", {}).get("answerable"))
+            if isinstance(no_answer_stage, dict)
+            else not has_error
+        )
+        if status == "answerable":
+            return answerable and not has_error
+        if status == "no_answer":
+            return not answerable
+        if status == "fallback":
+            rerank_stage = next((s for s in stages if s.get("stage") == "rerank"), None)
+            return bool(
+                isinstance(rerank_stage, dict) and rerank_stage.get("details", {}).get("fallback")
+            )
+    if kind == "ingestion":
+        if status == "ok":
+            return not has_error
+        if status == "fallback":
+            load_stage = next((s for s in stages if s.get("stage") == "load"), None)
+            return bool(
+                isinstance(load_stage, dict) and load_stage.get("details", {}).get("fallback_used")
+            )
+    return True
+
+
+def _discover_golden_datasets(data_dir: Path) -> list[dict[str, Any]]:
+    candidates: list[tuple[str, Path]] = []
+    for root in (data_dir / "golden", REPO_ROOT / "data" / "golden"):
+        if root.is_dir():
+            for file_path in sorted(root.glob("*.jsonl")):
+                candidates.append((file_path.name, file_path))
+    for bench_root in (data_dir / "benchmarks", REPO_ROOT / "data" / "benchmarks"):
+        if bench_root.is_dir():
+            for file_path in sorted(bench_root.glob("*/*golden*.jsonl")):
+                candidates.append((f"{file_path.parent.name} / {file_path.name}", file_path))
+
+    seen: set[Path] = set()
+    datasets: list[dict[str, Any]] = []
+    for display_name, file_path in candidates:
+        resolved = file_path.resolve()
+        if resolved in seen or not resolved.is_file():
+            continue
+        seen.add(resolved)
+        try:
+            raw_lines = resolved.read_text(encoding="utf-8").splitlines()
+            lines = [line for line in raw_lines if line.strip()]
+            case_count = len(lines)
+        except OSError:
+            case_count = 0
+        try:
+            display_path = resolved.relative_to(REPO_ROOT).as_posix()
+        except ValueError:
+            display_path = str(resolved)
+        datasets.append(
+            {
+                "name": display_name,
+                "path": display_path,
+                "case_count": case_count,
+            }
+        )
+    return datasets
+
+
+def _resolve_safe_golden_path(raw_path: str, *, data_dir: Path) -> Path | None:
+    if not raw_path or "\x00" in raw_path:
+        return None
+    candidate = Path(raw_path)
+    if not candidate.is_absolute():
+        candidate = REPO_ROOT / candidate
+    resolved = candidate.resolve(strict=False)
+    if resolved.suffix.lower() != ".jsonl":
+        return None
+    allowed_roots = [
+        data_dir.resolve(strict=False),
+        (REPO_ROOT / "data").resolve(strict=False),
+    ]
+    if not any(resolved.is_relative_to(root) for root in allowed_roots):
+        return None
+    return resolved

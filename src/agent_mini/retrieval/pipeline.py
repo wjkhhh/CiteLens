@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from typing import TypeVar
 
-from agent_mini.core.types import Citation, RetrievalResult, TraceContext
+from agent_mini.core.types import Citation, RetrievalResult, TraceContext, TraceStage
 from agent_mini.ingestion.image_captions import normalize_image_captions
 from agent_mini.ingestion.storage.bm25 import BM25Indexer
 from agent_mini.ingestion.trace import JsonlTraceLogger
@@ -134,8 +134,13 @@ class RetrievalPipeline:
         *,
         top_k: int = 5,
         collection: str | None = None,
+        stage_callback: Callable[[TraceStage], None] | None = None,
     ) -> RetrievalResponse:
-        trace = TraceContext.start("query")
+        trace = (
+            _ObservableTraceContext.start("query", on_stage=stage_callback)
+            if stage_callback is not None
+            else TraceContext.start("query")
+        )
         filters = {"collection": collection} if collection else None
         active_candidate_selection_profile = self._active_candidate_selection_profile(collection)
         candidate_top_k = max(
@@ -697,3 +702,53 @@ def _summarize(value: object) -> dict[str, object]:
     if isinstance(value, list):
         return {"count": len(value)}
     return {}
+
+
+class _ObservableTraceContext(TraceContext):
+    """TraceContext subclass that notifies an optional listener on each recorded stage."""
+
+    def __init__(
+        self,
+        *,
+        trace_id: str,
+        trace_type: str,
+        started_at: str,
+        on_stage: Callable[[TraceStage], None] | None = None,
+    ) -> None:
+        super().__init__(trace_id=trace_id, trace_type=trace_type, started_at=started_at)
+        self._on_stage = on_stage
+
+    @classmethod
+    def start(
+        cls,
+        trace_type: str,
+        trace_id: str | None = None,
+        *,
+        on_stage: Callable[[TraceStage], None] | None = None,
+    ) -> _ObservableTraceContext:
+        base = TraceContext.start(trace_type, trace_id=trace_id)
+        return cls(
+            trace_id=base.trace_id,
+            trace_type=base.trace_type,
+            started_at=base.started_at,
+            on_stage=on_stage,
+        )
+
+    def record_stage(
+        self,
+        stage: str,
+        *,
+        method: str,
+        elapsed_ms: float,
+        details: dict[str, object] | None = None,
+        error: str | None = None,
+    ) -> None:
+        super().record_stage(
+            stage,
+            method=method,
+            elapsed_ms=elapsed_ms,
+            details=details,
+            error=error,
+        )
+        if self._on_stage is not None:
+            self._on_stage(self.stages[-1])

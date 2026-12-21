@@ -1,6 +1,45 @@
 # agent-mini
 
-agent-mini 是一个本地优先的 Python RAG MCP Server 项目。阶段 H（M2）已完成，阶段 I（M3）尚未开始。当前具备 PDF 摄取、hybrid retrieval、可选 LLM/Cross-Encoder 精排、MCP `query_knowledge_hub`、citations/no-answer、trace、轻量与可选生成质量评估、Image Caption 检索增强，以及六页面本地 Dashboard。阶段 G 的 PDF fallback、文档一致性治理和崩溃恢复能力继续保留。
+一个本地优先的**文档知识库问答系统与可视化工作台**（Python FastAPI + Vue 3 + TypeScript + MCP 工具协议）。
+
+无需外部云账号或数据库，克隆后即可在本地离线运行完整链路：导入 PDF 文档 → 语义与关键词混合检索 → 流式多轮问答与拒答保护 → 点击引用精准跳转 PDF 物理页标黄 → 检索耗时瀑布图与排序变化追踪。需要更强语义能力时，可通过配置无缝切换至外部向量模型、Qdrant、本地精排模型与对话大模型。
+
+## 系统架构一览
+
+```mermaid
+flowchart LR
+    U[Vue 3 + TS 工作台] -->|SSE 流式问答 / REST| API[FastAPI 后端适配层]
+    U -->|PDF 物理页渲染与高亮| PDFJS[pdfjs-dist 离线 Worker]
+    API --> SVC[DashboardService / RetrievalPipeline]
+    API --> MCP[MCP JSON-RPC 2.0 Server]
+    SVC --> VEC[向量索引 Chroma / Qdrant]
+    SVC --> BM25[关键词索引 BM25]
+    SVC --> META[SQLite + 清单 + WAL 崩溃恢复]
+    SVC --> TRACE[JSONL 检索与摄取追踪日志]
+```
+
+## 本地快速体验（3 步启动）
+
+```powershell
+# 1. 安装后端依赖（开发 + PDF 解析 + Web 接口）
+.\.venv\Scripts\python.exe -m pip install -e ".[dev,pdf,web]"
+
+# 2. 安装前端依赖、跑单元测试并构建
+npm --prefix frontend install
+npm --prefix frontend test
+npm --prefix frontend run build
+
+# 3. 生成演示 PDF 并一键启动单进程工作台（访问 http://127.0.0.1:8000）
+powershell -ExecutionPolicy Bypass -File scripts\run_web.ps1 -Mode prod -SeedDemo
+```
+
+> 核心运行时依赖保持为空（`pyproject.toml` 中 `dependencies = []`），PDF 解析、精排、评测、Dashboard 与 Web 接口均作为可选依赖按需安装；启动时追加 `-DemoReadOnly` 可开启只读演示模式（锁定所有写操作返回结构化 `403`）。
+
+---
+
+## 核心工程能力与项目背景
+
+agent-mini 覆盖 MVP、M1、M2 及阶段 I Web 全栈工作台。当前具备 PDF 摄取、hybrid retrieval、可选 LLM/Cross-Encoder 精排、MCP `query_knowledge_hub`、citations/no-answer、trace、轻量与可选生成质量评估、Image Caption 检索增强、Streamlit 管理台以及 Vue 3 + TypeScript 可观测 Web 工作台。阶段 G 的 PDF fallback、文档一致性治理和崩溃恢复能力继续保留。
 
 ## 当前能力
 
@@ -488,3 +527,73 @@ Dense confidence 的正例最低 `0.49345` 与负例最高 `0.50195` 重叠，�
 同日新增 `reranker.fusion_rank_weight` 并修复真实 PDF baseline 未透传 retrieval/reranker 参数的问题。只读现有 56-chunk 正式索引的同口径复测确认：当前 `candidate_multiplier=3`、`fusion_rank_weight=0.0` 的 Hit@3/MRR/正例 source coverage 为 `0.8333/0.7963/1.0`，answerability accuracy 为 `1.0`；实验性 `20/1.0` 分别退化为 `0.4444/0.4444/0.5333/0.8333`，因此本地正式参数保持不变。该复测只向阿里云发送固定测试问题并只读既有索引，没有重新外发 PDF 正文、调用 LLM/视觉或改写 Qdrant。
 
 公开样本暴露了阈值外推边界：两个正例被 `min_rerank_score=-3.0` 拒绝（MML `-3.0318`、Finance `-5.8116`），同时 MML 的两个难负例因与正文高度相似而被放行（`1.6995/1.1555`）。因此不直接下调生产阈值；后续应增加 chunk/page 级证据标注与更多语义负例，再评估分数据域阈值或独立 answerability verifier。本轮实现与记录后的完整离线验证通过 Ruff check/format、457 个 pytest、sdist/wheel build 和 4 个离线 E2E。
+
+---
+
+## 阶段 I 专项：FastAPI + Vue 3 + TypeScript 可观测 Web 全栈工作台
+
+在完整保留既有核心链路、零运行时强依赖（`pyproject.toml` 核心 `dependencies = []`）与 Streamlit 管理台的前提下，项目新增轻量 FastAPI 后端适配层（`src/agent_mini/web_api/`）与基于 Vue 3 + TypeScript + Vite + Pinia + `pdfjs-dist` 的现代 Web 工作台（`frontend/`）。
+
+### 1. 安装可选依赖与构建前端
+
+```powershell
+# 安装 Python Web 可选依赖组（FastAPI / Uvicorn / python-multipart / httpx）
+.\.venv\Scripts\python.exe -m pip install -e ".[dev,pdf,web]"
+
+# 安装前端依赖并执行类型检查与生产构建（产物输出至 frontend/dist）
+cd frontend
+npm install
+npm run typecheck
+npm run build
+cd ..
+```
+
+### 2. 初始化多页演示 PDF 与离线评估集
+
+```powershell
+.\.venv\Scripts\python.exe scripts\seed_demo_docs.py
+```
+
+该脚本会使用 PyMuPDF 生成两份多页含表格的技术演示 PDF（`agent_mini_architecture_guide.pdf` 与 `pdf_parsing_and_evaluation_handbook.pdf`），以物理页码模式摄取到本地 `default` 集合，并写出配套离线测试集 `data/golden/web_demo.jsonl`，开箱即可体验 PDF 物理页点击跳转与离线评测。
+
+### 3. 一键启动 Web 工作台
+
+```powershell
+# 开发联调模式（FastAPI :8000 + Vite :5173，首次可加 -SeedDemo 自动生成演示数据）
+powershell -ExecutionPolicy Bypass -File scripts\run_web.ps1 -Mode dev -SeedDemo
+
+# 单进程生产模式（FastAPI 自动托管 frontend/dist 静态资源，单端口访问 :8000）
+powershell -ExecutionPolicy Bypass -File scripts\run_web.ps1 -Mode prod
+
+# 公网只读演示模式（锁定所有写操作与外部付费评测，返回结构化 403）
+powershell -ExecutionPolicy Bypass -File scripts\run_web.ps1 -Mode prod -DemoReadOnly
+```
+
+也可直接通过 Python 入口启动后端：
+
+```powershell
+$env:AGENT_MINI_DEMO_READONLY = "true"
+.\.venv\Scripts\python.exe scripts\start_web_api.py --host 0.0.0.0 --port 8000 --demo-readonly
+```
+
+### 4. 公网只读演示模式（`AGENT_MINI_DEMO_READONLY=true`）
+
+- **开放能力**：系统总览（`/api/overview`）、文档与分块浏览（`/api/documents`）、已注册文档的 PDF 预览（`/api/documents/{id}/pdf`，严格拒绝非 PDF 与任意路径穿越）、同步与 SSE 流式问答（`/api/query`、`/api/query/stream`）、Query/Ingestion Trace 查询（`/api/traces/*`）、MCP JSON-RPC 2.0 在线调试（`/api/mcp/rpc`）、只读对账（`POST /api/maintenance/reconcile` 且 `repair=false`）以及离线轻量评测（`quality_provider=none`）。
+- **锁定能力**：上传 PDF、触发摄取、删除文档、重建索引、`reconcile(repair=true)`、WAL 恢复与外部付费质量评测（`ragas`/`deepeval`）统一返回 HTTP `403`：
+  ```json
+  {
+    "status": "forbidden",
+    "code": "demo_readonly_mode",
+    "message": "当前为公网只读演示环境，写操作已锁定"
+  }
+  ```
+
+### 5. 六大前端工作台模块
+
+1. **溯源问答与 PDF 联动工作台（`/`）**：原生 `fetch + ReadableStream` 自研 SSE 解析与 `AbortController` 中断控制，实时展示检索阶段进度条、生成答案或离线证据摘要、可解释拒答卡片，以及基于 `pdfjs-dist` 的 PDF 物理页渲染、文本高亮叠加与分块原文对照抽屉。
+2. **检索链路可观测面板（`/traces`）**：阶段耗时瀑布图 + Dense / BM25 / RRF / Rerank 排名跃迁对比矩阵 + Cross-Encoder `warming_up` 非阻塞回退提示 + JSONL 损坏行容错告警。
+3. **文档库与摄取中心（`/documents`）**：Collection 筛选、解析器徽章（`markitdown` / `pymupdf` / `hybrid` 物理页映射统计）、分块检视器、PDF 拖拽上传（只读模式自动锁定）与摄取 Trace。
+4. **多存储一致性对账与崩溃恢复看板（`/consistency`）**：可视化呈现 SQLite、IndexManifest、Vector Store 与 BM25 四方对齐健康度，提供 Reconcile 对账、Repair 修复与 WAL 挂起事务恢复。
+5. **MCP JSON-RPC 2.0 协议沙盒（`/mcp`）**：内置 `initialize`、`tools/list`、`tools/call (query_knowledge_hub)` 与错误边界模板，实时对比原始 JSON-RPC、Markdown 渲染与 `structuredContent`。
+6. **评测基准看板（`/evaluation`）**：选择 `data/golden/*.jsonl` 运行离线轻量评测，展示 `Hit@K`、`MRR`、`Page Hit`、`source_coverage`、`no_answer_correct` 与逐条 Case 明细。
+

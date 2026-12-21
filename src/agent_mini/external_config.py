@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 ALLOWED_EXTERNAL_ENV_KEYS: frozenset[str] = frozenset(
     {
         "AGENT_MINI_DATA_DIR",
+        "AGENT_MINI_DEMO_READONLY",
         "AGENT_MINI_EMBEDDING_PROVIDER",
         "AGENT_MINI_ENABLE_LLM_ANSWER",
         "AGENT_MINI_ENABLE_VISION",
@@ -32,6 +33,7 @@ ALLOWED_EXTERNAL_ENV_KEYS: frozenset[str] = frozenset(
         "AGENT_MINI_SPARSE_STORE_PROVIDER",
         "AGENT_MINI_VECTOR_STORE_PROVIDER",
         "AGENT_MINI_VISION_PROVIDER",
+        "AGENT_MINI_WEB_CORS_ORIGINS",
         "EMBED_API_KEY",
         "EMBED_BASE_URL",
         "EMBED_BATCH_SIZE",
