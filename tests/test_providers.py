@@ -427,3 +427,19 @@ def test_ingestion_pipeline_uses_pdf_loader_factory(tmp_path, monkeypatch):
     pipeline = create_ingestion_pipeline(Settings(data_dir=tmp_path))
 
     assert pipeline.loader is expected_loader
+
+
+def test_hash_embedding_uses_cjk_bigrams_for_chinese_similarity():
+    embedding = HashEmbedding(dimension=128)
+    query_vec, related_vec, unrelated_vec = embedding.embed_texts(
+        [
+            "开放寻址哈希表为什么不能直接删除元素",
+            "开放寻址哈希表不能直接删除元素，否则会导致线性探测提前结束",
+            "澳大利亚袋鼠主要以青草和灌木嫩叶为食",
+        ]
+    )
+
+    related_sim = sum(a * b for a, b in zip(query_vec, related_vec, strict=True))
+    unrelated_sim = sum(a * b for a, b in zip(query_vec, unrelated_vec, strict=True))
+
+    assert related_sim > unrelated_sim + 0.3

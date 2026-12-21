@@ -13,7 +13,7 @@ import {
   Square,
   Trash2,
 } from 'lucide-vue-next'
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import MarkdownPreview from '@/components/MarkdownPreview.vue'
 import PdfViewerPanel from '@/components/PdfViewerPanel.vue'
@@ -29,6 +29,7 @@ const router = useRouter()
 const sse = useSseQuery()
 
 const queryInput = ref('')
+const textareaRef = ref<HTMLTextAreaElement | null>(null)
 const selectedCollection = ref<string>('')
 const topK = ref<number>(5)
 const activeTurnId = ref<string | null>(null)
@@ -216,8 +217,52 @@ function handleTextareaKeydown(event: KeyboardEvent) {
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
     event.preventDefault()
     void submitQuery()
+    return
+  }
+  if (event.key === 'ArrowUp' && !queryInput.value.trim() && chatStore.turns.length > 0) {
+    const lastTurn = chatStore.turns[chatStore.turns.length - 1]
+    if (lastTurn) {
+      event.preventDefault()
+      queryInput.value = lastTurn.query
+    }
+    return
+  }
+  if (event.key === 'Escape' && isStreaming.value) {
+    event.preventDefault()
+    sse.abort()
   }
 }
+
+function handleGlobalKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && isStreaming.value) {
+    event.preventDefault()
+    sse.abort()
+    return
+  }
+  const target = event.target as HTMLElement | null
+  const inEditable =
+    target?.tagName === 'INPUT' ||
+    target?.tagName === 'TEXTAREA' ||
+    target?.tagName === 'SELECT' ||
+    Boolean(target?.isContentEditable)
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+    event.preventDefault()
+    textareaRef.value?.focus()
+    return
+  }
+  if (event.key === '/' && !inEditable && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    event.preventDefault()
+    textareaRef.value?.focus()
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', handleGlobalKeydown)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleGlobalKeydown)
+})
 
 async function copyTurnContent(turn: ChatTurn) {
   const text =
@@ -548,6 +593,7 @@ watch(
 
         <div class="input-row">
           <textarea
+            ref="textareaRef"
             v-model="queryInput"
             class="textarea query-box"
             rows="2"
@@ -568,6 +614,13 @@ watch(
             <Square :size="13" />
             <span>停止</span>
           </button>
+        </div>
+        <div class="composer-hints">
+          <span><kbd class="kbd">Enter</kbd> 发送</span>
+          <span><kbd class="kbd">Shift+Enter</kbd> 换行</span>
+          <span><kbd class="kbd">↑</kbd> 回填上句</span>
+          <span><kbd class="kbd">/</kbd> 或 <kbd class="kbd">Ctrl+K</kbd> 聚焦</span>
+          <span><kbd class="kbd">Esc</kbd> 停止生成</span>
         </div>
       </div>
     </section>
@@ -1019,6 +1072,27 @@ watch(
 .send-btn {
   min-width: 72px;
   height: auto;
+}
+
+.composer-hints {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.kbd {
+  display: inline-block;
+  padding: 0 4px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
 }
 
 @media (max-width: 1120px) {

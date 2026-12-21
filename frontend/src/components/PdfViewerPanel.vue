@@ -1,8 +1,10 @@
 <!-- 功能：基于 pdfjs-dist 渲染 PDF 物理页，支持自适应宽度缩放、命中文本高亮并自动滚动定位，以及分块对照抽屉。 -->
 <script setup lang="ts">
 import {
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   FileText,
   Layers,
   Loader2,
@@ -11,10 +13,11 @@ import {
   ZoomOut,
 } from 'lucide-vue-next'
 import * as pdfjsLib from 'pdfjs-dist'
-import type { PDFDocumentProxy, TextItem } from 'pdfjs-dist/types/src/display/api'
+import type { PDFDocumentProxy, RenderTask, TextItem } from 'pdfjs-dist/types/src/display/api'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { apiClient } from '@/api/client'
 import type { DocumentChunkItem } from '@/types/api'
+import { clampPdfPage, cleanPdfChunkText, extractHighlightTokens } from '@/utils/pdfHighlight'
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
   'pdfjs-dist/build/pdf.worker.min.mjs',
@@ -46,12 +49,14 @@ const stageRef = ref<HTMLDivElement | null>(null)
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 const pdfDoc = shallowRef<PDFDocumentProxy | null>(null)
 const currentPage = ref(1)
+const pageInput = ref('1')
 const pageCount = ref(0)
 const fitWidth = ref(true)
 const zoom = ref(1.05)
 const loadingPdf = ref(false)
 const pdfError = ref<string | null>(null)
 const highlightBoxes = ref<HighlightBox[]>([])
+const activeHighlightIndex = ref(0)
 const viewportSize = ref({ width: 0, height: 0 })
 
 const drawerOpen = ref(false)
@@ -59,47 +64,26 @@ const docChunks = ref<DocumentChunkItem[]>([])
 const loadingChunks = ref(false)
 let renderGeneration = 0
 let loadGeneration = 0
+let activeRenderTask: RenderTask | null = null
 let resizeObserver: ResizeObserver | null = null
 let resizeTimer: number | null = null
 
 const activeTokens = computed(() => extractHighlightTokens(props.highlightSnippet))
 
-function extractHighlightTokens(text: string | null): string[] {
-  if (!text) return []
-  const cleaned = text
-    .replace(/<!--\s*page:\s*\d+\s*-->/gi, ' ')
-    .replace(/[#*`>|]/g, ' ')
-    .trim()
-  const rawMatches = cleaned.match(/[A-Za-z0-9][A-Za-z0-9._-]{2,}|[\u4e00-\u9fff]{2,6}/g) ?? []
-  const stopWords = new Set([
-    'the',
-    'and',
-    'for',
-    'with',
-    'that',
-    'this',
-    'from',
-    'into',
-    'are',
-    'was',
-    'were',
-    'has',
-    'have',
-    'not',
-    'but',
-    'page',
-  ])
-  const unique: string[] = []
-  for (const token of rawMatches) {
-    const lower = token.toLowerCase()
-    if (stopWords.has(lower)) continue
-    if (!unique.includes(lower)) unique.push(lower)
-    if (unique.length >= 16) break
+async function cancelActiveRender() {
+  const task = activeRenderTask
+  if (!task) return
+  activeRenderTask = null
+  try {
+    task.cancel()
+    await task.promise
+  } catch {
+    // 忽略 pdfjs RenderingCancelledException
   }
-  return unique
 }
 
 async function destroyPdf() {
+  await cancelActiveRender()
   if (pdfDoc.value) {
     try {
       await pdfDoc.value.destroy()
@@ -157,8 +141,9 @@ async function loadDocument(docId: string | null) {
     }
     pdfDoc.value = loaded
     pageCount.value = loaded.numPages
-    const initial = clampPage(props.targetPage ?? props.targetPages[0] ?? 1, loaded.numPages)
+    const initial = clampPdfPage(props.targetPage ?? props.targetPages[0] ?? 1, loaded.numPages)
     currentPage.value = initial
+    pageInput.value = String(initial)
     loadingPdf.value = false
     await nextTick()
     if (myLoadGen !== loadGeneration) return
@@ -169,11 +154,6 @@ async function loadDocument(docId: string | null) {
     drawerOpen.value = true
     loadingPdf.value = false
   }
-}
-
-function clampPage(page: number, total: number): number {
-  if (total <= 0) return 1
-  return Math.max(1, Math.min(page, total))
 }
 
 function computeEffectiveScale(baseWidth: number): number {
@@ -193,11 +173,15 @@ async function renderCurrentPage(scrollToHighlight = false) {
   if (!doc || !canvas) return
 
   const myGen = ++renderGeneration
-  const pageNum = clampPage(currentPage.value, doc.numPages)
+  await cancelActiveRender()
+  if (myGen !== renderGeneration || pdfDoc.value !== doc) return
+
+  const pageNum = clampPdfPage(currentPage.value, doc.numPages)
   currentPage.value = pageNum
+  pageInput.value = String(pageNum)
 
   const page = await doc.getPage(pageNum)
-  if (myGen !== renderGeneration) return
+  if (myGen !== renderGeneration || pdfDoc.value !== doc) return
 
   const unscaled = page.getViewport({ scale: 1 })
   const scale = computeEffectiveScale(unscaled.width)
@@ -215,7 +199,21 @@ async function renderCurrentPage(scrollToHighlight = false) {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
   ctx.clearRect(0, 0, viewport.width, viewport.height)
 
-  await page.render({ canvasContext: ctx, viewport }).promise
+  const task = page.render({ canvasContext: ctx, viewport })
+  activeRenderTask = task
+  try {
+    await task.promise
+  } catch (err) {
+    if (err instanceof Error && err.name === 'RenderingCancelledException') {
+      return
+    }
+    if (myGen !== renderGeneration) return
+    throw err
+  } finally {
+    if (activeRenderTask === task) {
+      activeRenderTask = null
+    }
+  }
   if (myGen !== renderGeneration) return
 
   await computeHighlights(page, viewport, myGen, scrollToHighlight)
@@ -254,23 +252,55 @@ async function computeHighlights(
       })
       if (boxes.length >= 48) break
     }
+    boxes.sort((a, b) => (a.top !== b.top ? a.top - b.top : a.left - b.left))
     highlightBoxes.value = boxes
+    activeHighlightIndex.value = 0
 
     if (scrollToHighlight && boxes.length > 0 && stageRef.value) {
       await nextTick()
-      const firstTop = Math.min(...boxes.map((box) => box.top))
-      const targetScrollTop = Math.max(0, firstTop - stageRef.value.clientHeight * 0.28)
-      stageRef.value.scrollTo({ top: targetScrollTop, behavior: 'smooth' })
+      scrollToHighlightBox(0)
     }
   } catch {
     highlightBoxes.value = []
+    activeHighlightIndex.value = 0
   }
+}
+
+function scrollToHighlightBox(index: number) {
+  const box = highlightBoxes.value[index]
+  if (!box || !stageRef.value) return
+  const targetScrollTop = Math.max(0, box.top - stageRef.value.clientHeight * 0.28)
+  stageRef.value.scrollTo({ top: targetScrollTop, behavior: 'smooth' })
+}
+
+function stepHighlight(delta: number) {
+  const total = highlightBoxes.value.length
+  if (!total) return
+  const nextIdx = (activeHighlightIndex.value + delta + total) % total
+  activeHighlightIndex.value = nextIdx
+  scrollToHighlightBox(nextIdx)
 }
 
 function goToPage(page: number, scrollToHighlight = false) {
   if (!pdfDoc.value) return
-  currentPage.value = clampPage(page, pageCount.value)
+  const next = clampPdfPage(page, pageCount.value)
+  currentPage.value = next
+  pageInput.value = String(next)
   void renderCurrentPage(scrollToHighlight)
+}
+
+function commitPageInput() {
+  if (!pdfDoc.value) return
+  const parsed = Number.parseInt(pageInput.value.trim(), 10)
+  if (Number.isNaN(parsed)) {
+    pageInput.value = String(currentPage.value)
+    return
+  }
+  const target = clampPdfPage(parsed, pageCount.value)
+  pageInput.value = String(target)
+  if (target !== currentPage.value) {
+    goToPage(target, true)
+  }
 }
 
 function toggleFitWidth() {
@@ -291,8 +321,7 @@ function chunkPageNumber(chunk: DocumentChunkItem): number | null {
 }
 
 function cleanChunkText(text: string | null): string {
-  if (!text) return '(无文本内容)'
-  return text.replace(/<!--\s*page:\s*\d+\s*-->\s*/gi, '').trim()
+  return cleanPdfChunkText(text)
 }
 
 function handleDrawerChunkClick(chunk: DocumentChunkItem) {
@@ -312,21 +341,13 @@ watch(
 )
 
 watch(
-  () => [props.targetPage, props.targetPages.join(',')] as const,
+  () => [props.targetPage, props.targetPages.join(','), props.highlightSnippet] as const,
   ([nextPage]) => {
+    if (!pdfDoc.value) return
     const target = nextPage ?? props.targetPages[0]
-    if (target && pdfDoc.value && target !== currentPage.value) {
+    if (target && target !== currentPage.value) {
       goToPage(target, true)
-    } else if (pdfDoc.value) {
-      void renderCurrentPage(true)
-    }
-  },
-)
-
-watch(
-  () => props.highlightSnippet,
-  () => {
-    if (pdfDoc.value) {
+    } else {
       void renderCurrentPage(true)
     }
   },
@@ -385,7 +406,17 @@ onBeforeUnmount(() => {
           >
             <ChevronLeft :size="14" />
           </button>
-          <span class="mono page-indicator">{{ currentPage }} / {{ pageCount }}</span>
+          <label class="page-jump-field" title="输入目标页码后按回车直达">
+            <input
+              v-model="pageInput"
+              class="page-input mono"
+              inputmode="numeric"
+              aria-label="跳转到指定页码"
+              @keyup.enter="commitPageInput"
+              @blur="commitPageInput"
+            />
+            <span class="mono page-total">/ {{ pageCount }}</span>
+          </label>
           <button
             class="btn btn-sm btn-ghost"
             type="button"
@@ -465,6 +496,7 @@ onBeforeUnmount(() => {
                 v-for="(box, idx) in highlightBoxes"
                 :key="idx"
                 class="hl-box"
+                :class="{ 'hl-active': idx === activeHighlightIndex }"
                 :style="{
                   left: `${box.left}px`,
                   top: `${box.top}px`,
@@ -475,7 +507,30 @@ onBeforeUnmount(() => {
             </div>
           </div>
           <div v-if="highlightBoxes.length > 0" class="hl-legend">
-            已在第 {{ currentPage }} 页自动标黄 {{ highlightBoxes.length }} 处相关文本
+            <span>
+              第 {{ currentPage }} 页命中 {{ highlightBoxes.length }} 处（当前第
+              {{ activeHighlightIndex + 1 }} 处）
+            </span>
+            <div v-if="highlightBoxes.length > 1" class="hl-nav">
+              <button
+                type="button"
+                class="hl-nav-btn"
+                title="定位上一处命中文本"
+                @click="stepHighlight(-1)"
+              >
+                <ChevronUp :size="12" />
+                <span>上一处</span>
+              </button>
+              <button
+                type="button"
+                class="hl-nav-btn"
+                title="定位下一处命中文本"
+                @click="stepHighlight(1)"
+              >
+                <span>下一处</span>
+                <ChevronDown :size="12" />
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -533,8 +588,8 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 7px;
-  min-width: 0;
-  flex: 1;
+  min-width: 190px;
+  flex: 1 1 240px;
 }
 
 .muted-icon {
@@ -599,11 +654,35 @@ onBeforeUnmount(() => {
   background: var(--accent-soft);
 }
 
-.page-indicator,
+.page-jump-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 3px;
+}
+
+.page-input {
+  width: 42px;
+  height: 22px;
+  padding: 0 4px;
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--text-primary);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  outline: none;
+}
+
+.page-input:focus {
+  border-color: var(--accent);
+}
+
+.page-total,
 .zoom-label {
   font-size: 11px;
   color: var(--text-secondary);
-  padding: 0 4px;
+  padding: 0 3px;
 }
 
 .pdf-workspace {
@@ -651,17 +730,52 @@ onBeforeUnmount(() => {
 .hl-box {
   position: absolute;
   border-radius: 2px;
-  background: rgba(250, 204, 21, 0.36);
-  outline: 1px solid rgba(202, 138, 4, 0.65);
+  background: rgba(250, 204, 21, 0.34);
+  outline: 1px solid rgba(202, 138, 4, 0.6);
+  transition: background 0.15s ease, outline-color 0.15s ease;
+}
+
+.hl-box.hl-active {
+  background: rgba(245, 158, 11, 0.45);
+  outline: 2px solid rgba(180, 83, 9, 0.95);
+  z-index: 2;
 }
 
 .hl-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
   font-size: 11.5px;
   color: var(--warning);
   background: var(--bg-surface);
   border: 1px solid var(--warning-border);
   padding: 4px 10px;
   border-radius: 999px;
+}
+
+.hl-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.hl-nav-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  border: 1px solid var(--warning-border);
+  background: var(--warning-soft);
+  color: var(--warning);
+  border-radius: 999px;
+  padding: 1px 7px;
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.hl-nav-btn:hover {
+  background: var(--bg-elevated);
 }
 
 .chunk-drawer {

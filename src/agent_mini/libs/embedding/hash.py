@@ -1,4 +1,4 @@
-# 功能：提供无外部依赖的确定性文本向量化实现，供阶段 C 本地摄取测试和默认流程使用。
+# 功能：提供无外部依赖的确定性文本向量化实现，支持英文词项与中文二元组分词，供本地默认流程使用。
 from __future__ import annotations
 
 import hashlib
@@ -7,7 +7,10 @@ import re
 
 from agent_mini.libs.embedding.base import BaseEmbedding
 
-_TOKEN_PATTERN = re.compile(r"\w+", re.UNICODE)
+_TOKEN_PATTERN = re.compile(
+    r"[A-Za-z][A-Za-z0-9_]*|\d+(?:\.\d+)?|[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]+"
+)
+_CJK_TOKEN_PATTERN = re.compile(r"[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]+$")
 
 
 class HashEmbedding(BaseEmbedding):
@@ -37,4 +40,14 @@ class HashEmbedding(BaseEmbedding):
 
 
 def _tokenize(text: str) -> list[str]:
-    return [match.group(0).lower() for match in _TOKEN_PATTERN.finditer(text)]
+    terms: list[str] = []
+    for match in _TOKEN_PATTERN.finditer(text):
+        token = match.group(0).lower()
+        if _CJK_TOKEN_PATTERN.fullmatch(token):
+            if len(token) == 1:
+                terms.append(token)
+            else:
+                terms.extend(token[idx : idx + 2] for idx in range(len(token) - 1))
+        else:
+            terms.append(token)
+    return terms
