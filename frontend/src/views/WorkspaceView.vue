@@ -23,6 +23,15 @@ import { useSseQuery } from '@/composables/useSseQuery'
 import { type ChatTurn, useChatStore } from '@/stores/chat'
 import { useWorkbenchStore } from '@/stores/workbench'
 import type { CitationItem, DocumentChunkItem, RetrievalResultItem } from '@/types/api'
+import {
+  DEFAULT_QA_RATIO,
+  MAX_QA_RATIO,
+  MIN_QA_RATIO,
+  clampSplitRatio,
+  computeSplitRatioFromPointer,
+  loadSavedSplitRatio,
+  saveSplitRatio,
+} from '@/utils/splitPane'
 
 const store = useWorkbenchStore()
 const chatStore = useChatStore()
@@ -48,7 +57,72 @@ const activeTurnId = ref<string | null>(null)
 const copiedTurnId = ref<string | null>(null)
 
 const scrollRef = ref<HTMLDivElement | null>(null)
+const workspaceGridRef = ref<HTMLDivElement | null>(null)
 const userPinnedUp = ref(false)
+const qaRatio = ref<number>(loadSavedSplitRatio())
+const isResizing = ref(false)
+
+const workspaceGridStyle = computed(() => ({
+  '--qa-split': `${qaRatio.value}%`,
+}))
+
+function startSplitResize(event: PointerEvent) {
+  if (event.button !== 0) return
+  const target = event.currentTarget as HTMLElement | null
+  target?.setPointerCapture?.(event.pointerId)
+  isResizing.value = true
+  updateSplitFromPointer(event.clientX)
+}
+
+function updateSplitFromPointer(clientX: number) {
+  const grid = workspaceGridRef.value
+  if (!grid) return
+  const rect = grid.getBoundingClientRect()
+  qaRatio.value = computeSplitRatioFromPointer(clientX, rect.left, rect.width)
+}
+
+function moveSplitResize(event: PointerEvent) {
+  if (!isResizing.value) return
+  updateSplitFromPointer(event.clientX)
+}
+
+function endSplitResize(event: PointerEvent) {
+  if (!isResizing.value) return
+  const target = event.currentTarget as HTMLElement | null
+  if (target?.hasPointerCapture?.(event.pointerId)) {
+    target.releasePointerCapture(event.pointerId)
+  }
+  isResizing.value = false
+  saveSplitRatio(qaRatio.value)
+}
+
+function resetSplitRatio() {
+  qaRatio.value = DEFAULT_QA_RATIO
+  saveSplitRatio(DEFAULT_QA_RATIO)
+}
+
+function handleSplitKeydown(event: KeyboardEvent) {
+  if (event.key === 'ArrowLeft') {
+    event.preventDefault()
+    qaRatio.value = clampSplitRatio(qaRatio.value - 2)
+    saveSplitRatio(qaRatio.value)
+  } else if (event.key === 'ArrowRight') {
+    event.preventDefault()
+    qaRatio.value = clampSplitRatio(qaRatio.value + 2)
+    saveSplitRatio(qaRatio.value)
+  } else if (event.key === 'Home') {
+    event.preventDefault()
+    qaRatio.value = MIN_QA_RATIO
+    saveSplitRatio(qaRatio.value)
+  } else if (event.key === 'End') {
+    event.preventDefault()
+    qaRatio.value = MAX_QA_RATIO
+    saveSplitRatio(qaRatio.value)
+  } else if (event.key === 'Enter' || event.key === '0') {
+    event.preventDefault()
+    resetSplitRatio()
+  }
+}
 
 const activeDocumentId = ref<string | null>(null)
 const activeDocumentName = ref<string | null>(null)
@@ -363,7 +437,12 @@ watch(
 </script>
 
 <template>
-  <div class="workspace-grid">
+  <div
+    ref="workspaceGridRef"
+    class="workspace-grid"
+    :class="{ 'is-resizing': isResizing }"
+    :style="workspaceGridStyle"
+  >
     <!-- 左栏：多轮流式问答区 -->
     <section class="panel qa-column">
       <header class="panel-header">
@@ -644,6 +723,27 @@ watch(
       </div>
     </section>
 
+    <!-- 中间可拖拽分割条 -->
+    <div
+      class="split-handle"
+      role="separator"
+      tabindex="0"
+      aria-orientation="vertical"
+      aria-label="左右拖动调整问答区与 PDF 预览区宽度，双击恢复默认比例"
+      :aria-valuenow="Math.round(qaRatio)"
+      :aria-valuemin="MIN_QA_RATIO"
+      :aria-valuemax="MAX_QA_RATIO"
+      title="左右拖动调整分栏宽度 · 双击恢复默认比例"
+      @pointerdown="startSplitResize"
+      @pointermove="moveSplitResize"
+      @pointerup="endSplitResize"
+      @pointercancel="endSplitResize"
+      @dblclick="resetSplitRatio"
+      @keydown="handleSplitKeydown"
+    >
+      <span class="split-grip" />
+    </div>
+
     <!-- 右栏：PDF 原文联动区 -->
     <PdfViewerPanel
       :document-id="activeDocumentId"
@@ -661,10 +761,40 @@ watch(
 <style scoped>
 .workspace-grid {
   display: grid;
-  grid-template-columns: minmax(380px, 46%) minmax(420px, 54%);
-  gap: 14px;
+  grid-template-columns: minmax(340px, var(--qa-split, 46%)) 12px minmax(360px, 1fr);
+  gap: 0;
   height: calc(100vh - var(--header-height) - 40px);
   min-height: 580px;
+}
+
+.workspace-grid.is-resizing {
+  user-select: none;
+  cursor: col-resize;
+}
+
+.split-handle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+
+.split-grip {
+  width: 3px;
+  height: 44px;
+  border-radius: 999px;
+  background: var(--border-strong);
+  transition: background-color 0.15s ease, height 0.15s ease, width 0.15s ease;
+}
+
+.split-handle:hover .split-grip,
+.split-handle:focus-visible .split-grip,
+.workspace-grid.is-resizing .split-grip {
+  background: var(--accent);
+  height: 68px;
+  width: 4px;
 }
 
 .qa-column {
@@ -675,10 +805,20 @@ watch(
   overflow: hidden;
 }
 
+.qa-column > .panel-header {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+
+.qa-column .panel-title {
+  white-space: nowrap;
+}
+
 .qa-controls {
   display: flex;
   align-items: center;
   gap: 6px;
+  flex-wrap: wrap;
 }
 
 .control-select {
@@ -1113,7 +1253,12 @@ watch(
 @media (max-width: 1120px) {
   .workspace-grid {
     grid-template-columns: 1fr;
+    gap: 14px;
     height: auto;
+  }
+
+  .split-handle {
+    display: none;
   }
 }
 </style>
