@@ -6,6 +6,7 @@ import { useRoute } from 'vue-router'
 import { apiClient } from '@/api/client'
 import RankFlowMatrix from '@/components/RankFlowMatrix.vue'
 import StageWaterfall from '@/components/StageWaterfall.vue'
+import UiSelect, { type UiSelectOption } from '@/components/UiSelect.vue'
 import { useWorkbenchStore } from '@/stores/workbench'
 import type { TraceRecord } from '@/types/api'
 
@@ -26,6 +27,13 @@ const loading = ref(false)
 
 const searchQuery = ref('')
 const statusFilter = ref<'all' | 'answerable' | 'no_answer' | 'fallback' | 'error'>('all')
+const statusOptions: UiSelectOption<'all' | 'answerable' | 'no_answer' | 'fallback' | 'error'>[] = [
+  { value: 'all', label: '全部状态' },
+  { value: 'answerable', label: '正常返回' },
+  { value: 'no_answer', label: '触发拒答' },
+  { value: 'fallback', label: '精排降级' },
+  { value: 'error', label: '异常' },
+]
 const selectedTraceId = ref<string | null>(null)
 const showRawJson = ref(false)
 
@@ -145,13 +153,13 @@ onMounted(() => {
             @keyup.enter="fetchTraces"
           />
         </div>
-        <select v-model="statusFilter" class="select status-select">
-          <option value="all">全部状态</option>
-          <option value="answerable">正常返回</option>
-          <option value="no_answer">触发拒答</option>
-          <option value="fallback">精排降级</option>
-          <option value="error">异常</option>
-        </select>
+        <UiSelect
+          v-model="statusFilter"
+          class="status-select"
+          :options="statusOptions"
+          :menu-min-width="150"
+          aria-label="按查询状态筛选"
+        />
         <button class="btn" type="button" :disabled="loading" @click="fetchTraces">
           <RefreshCw :size="14" />
           <span>刷新</span>

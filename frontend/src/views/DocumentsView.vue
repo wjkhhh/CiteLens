@@ -13,12 +13,17 @@ import {
 import { computed, onMounted, ref } from 'vue'
 import { apiClient } from '@/api/client'
 import StageWaterfall from '@/components/StageWaterfall.vue'
+import UiSelect, { type UiSelectOption } from '@/components/UiSelect.vue'
 import { useWorkbenchStore } from '@/stores/workbench'
 import type { DocumentChunkItem, DocumentSummary, TraceRecord } from '@/types/api'
 
 const store = useWorkbenchStore()
 
 const collectionFilter = ref('')
+const collectionFilterOptions = computed<UiSelectOption<string>[]>(() => [
+  { value: '', label: '全部文档分组' },
+  ...store.collections.map((col) => ({ value: col, label: col })),
+])
 const uploadCollection = ref('default')
 const forceReingest = ref(false)
 const dragging = ref(false)
@@ -215,12 +220,14 @@ onMounted(() => {
         </p>
       </div>
       <div class="header-actions">
-        <select v-model="collectionFilter" class="select col-filter" aria-label="按文档分组筛选">
-          <option value="">全部文档分组</option>
-          <option v-for="col in store.collections" :key="col" :value="col">
-            {{ col }}
-          </option>
-        </select>
+        <UiSelect
+          v-model="collectionFilter"
+          class="col-filter"
+          :options="collectionFilterOptions"
+          :menu-min-width="200"
+          align="right"
+          aria-label="按文档分组筛选"
+        />
         <button
           class="btn"
           type="button"
@@ -496,7 +503,7 @@ onMounted(() => {
 }
 
 .col-filter {
-  width: 170px;
+  width: 190px;
 }
 
 .inline-field {

@@ -18,6 +18,7 @@ import { useRouter } from 'vue-router'
 import MarkdownPreview from '@/components/MarkdownPreview.vue'
 import PdfViewerPanel from '@/components/PdfViewerPanel.vue'
 import StagePipelineBar from '@/components/StagePipelineBar.vue'
+import UiSelect, { type UiSelectOption } from '@/components/UiSelect.vue'
 import { useSseQuery } from '@/composables/useSseQuery'
 import { type ChatTurn, useChatStore } from '@/stores/chat'
 import { useWorkbenchStore } from '@/stores/workbench'
@@ -32,6 +33,17 @@ const queryInput = ref('')
 const textareaRef = ref<HTMLTextAreaElement | null>(null)
 const selectedCollection = ref<string>('')
 const topK = ref<number>(5)
+
+const collectionOptions = computed<UiSelectOption<string>[]>(() => [
+  { value: '', label: '全部集合' },
+  ...store.collections.map((col) => ({ value: col, label: col })),
+])
+
+const topKOptions: UiSelectOption<number>[] = [
+  { value: 3, label: '3 段' },
+  { value: 5, label: '5 段' },
+  { value: 8, label: '8 段' },
+]
 const activeTurnId = ref<string | null>(null)
 const copiedTurnId = ref<string | null>(null)
 
@@ -361,17 +373,24 @@ watch(
           <span v-if="chatStore.turns.length" class="badge mono">{{ chatStore.turns.length }} 轮</span>
         </h2>
         <div class="qa-controls">
-          <select v-model="selectedCollection" class="select control-select" aria-label="文档集合">
-            <option value="">全部集合</option>
-            <option v-for="col in store.collections" :key="col" :value="col">
-              {{ col }}
-            </option>
-          </select>
-          <select v-model.number="topK" class="select control-topk" aria-label="召回数量">
-            <option :value="3">3 段</option>
-            <option :value="5">5 段</option>
-            <option :value="8">8 段</option>
-          </select>
+          <UiSelect
+            v-model="selectedCollection"
+            class="control-select"
+            size="sm"
+            :options="collectionOptions"
+            :menu-min-width="190"
+            align="right"
+            aria-label="文档集合"
+          />
+          <UiSelect
+            v-model="topK"
+            class="control-topk"
+            size="sm"
+            :options="topKOptions"
+            :menu-min-width="96"
+            align="right"
+            aria-label="召回数量"
+          />
           <button
             v-if="chatStore.turns.length"
             class="btn btn-sm btn-ghost"
@@ -663,15 +682,11 @@ watch(
 }
 
 .control-select {
-  width: 130px;
-  height: 28px;
-  font-size: 12px;
+  width: 150px;
 }
 
 .control-topk {
-  width: 68px;
-  height: 28px;
-  font-size: 12px;
+  width: 78px;
 }
 
 .qa-scroll-wrap {

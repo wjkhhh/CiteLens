@@ -3,6 +3,7 @@
 import { BarChart3, CheckCircle2, Play, XCircle } from 'lucide-vue-next'
 import { computed, onMounted, ref } from 'vue'
 import { apiClient } from '@/api/client'
+import UiSelect, { type UiSelectOption } from '@/components/UiSelect.vue'
 import { useWorkbenchStore } from '@/stores/workbench'
 import type { EvaluationCaseMetric, EvaluationDatasetItem, EvaluationSummaryPayload } from '@/types/api'
 
@@ -16,6 +17,23 @@ const summary = ref<EvaluationSummaryPayload | null>(null)
 const lastRunTopK = ref(5)
 const lastRunDatasetName = ref('')
 const caseFilter = ref<'all' | 'issues'>('all')
+
+const datasetOptions = computed<UiSelectOption<string>[]>(() => {
+  if (!datasets.value.length) {
+    return [{ value: 'data/golden/minimal.jsonl', label: 'minimal.jsonl' }]
+  }
+  return datasets.value.map((ds) => ({
+    value: ds.path,
+    label: ds.name,
+    meta: `${ds.case_count} 例`,
+  }))
+})
+
+const topKOptions: UiSelectOption<number>[] = [
+  { value: 3, label: 'Top 3' },
+  { value: 5, label: 'Top 5' },
+  { value: 8, label: 'Top 8' },
+]
 
 interface MetricCardItem {
   key: string
@@ -192,19 +210,20 @@ onMounted(() => {
         </p>
       </div>
       <div class="eval-controls">
-        <select v-model="selectedPath" class="select dataset-select" aria-label="选择测试集">
-          <option v-for="ds in datasets" :key="ds.path" :value="ds.path">
-            {{ ds.name }} ({{ ds.case_count }} 例)
-          </option>
-          <option v-if="!datasets.length" value="data/golden/minimal.jsonl">
-            data/golden/minimal.jsonl
-          </option>
-        </select>
-        <select v-model.number="topK" class="select topk-select" aria-label="每题返回条数">
-          <option :value="3">Top 3</option>
-          <option :value="5">Top 5</option>
-          <option :value="8">Top 8</option>
-        </select>
+        <UiSelect
+          v-model="selectedPath"
+          class="dataset-select"
+          :options="datasetOptions"
+          :menu-min-width="340"
+          aria-label="选择测试集"
+        />
+        <UiSelect
+          v-model="topK"
+          class="topk-select"
+          :options="topKOptions"
+          :menu-min-width="110"
+          aria-label="每题返回条数"
+        />
         <button class="btn btn-primary" type="button" :disabled="running" @click="runEval">
           <Play :size="14" />
           <span>{{ running ? '评测中...' : '运行离线评测' }}</span>
@@ -359,12 +378,11 @@ onMounted(() => {
 }
 
 .dataset-select {
-  min-width: 260px;
-  max-width: 340px;
+  width: 320px;
 }
 
 .topk-select {
-  width: 92px;
+  width: 96px;
 }
 
 .run-meta-bar {
