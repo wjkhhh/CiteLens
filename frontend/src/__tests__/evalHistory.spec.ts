@@ -77,7 +77,13 @@ describe('evalHistory & A/B diff utilities', () => {
   it('computes metric deltas, parameter diffs, and per-case improved/regressed flips', () => {
     const runA = makeRun('a', 1)
     const runB = makeRun('b', 2, {
-      params: { dense_weight: 0.5, sparse_weight: 0.5, min_score: 0.36, top_k: 5 },
+      params: {
+        dense_weight: 0.5,
+        sparse_weight: 0.5,
+        min_score: 0.36,
+        top_k: 5,
+        candidate_multiplier: 6,
+      },
       summary: {
         case_count: 3,
         averages: {
@@ -131,7 +137,11 @@ describe('evalHistory & A/B diff utilities', () => {
     expect(report.metricDiffs.page_hit?.deltaPctText).toBe('+50.0%')
     expect(report.metricDiffs.no_answer_correct?.deltaPctText).toBe('+33.0%')
 
-    expect(report.paramDiffs).toEqual(['检索权重：70/30 → 50/50', '拒答门槛：0.20 → 0.36'])
+    expect(report.paramDiffs).toEqual([
+      '检索权重：70/30 → 50/50',
+      '拒答门槛：0.20 → 0.36',
+      '初筛倍数：3× → 6×',
+    ])
     expect(report.improvedCount).toBe(2) // Q2 + Q3
     expect(report.regressedCount).toBe(1) // Q1 mrr dropped 1.0 -> 0.5
     expect(report.unchangedCount).toBe(0)
@@ -181,5 +191,14 @@ describe('evalHistory & A/B diff utilities', () => {
     expect(
       formatRunParamsShort({ dense_weight: 0.7, sparse_weight: 0.3, min_score: 0.2, top_k: 5 }),
     ).toBe('语义70/词法30 · 门槛0.20 · Top 5')
+    expect(
+      formatRunParamsShort({
+        dense_weight: 0.7,
+        sparse_weight: 0.3,
+        min_score: 0.2,
+        top_k: 5,
+        candidate_multiplier: 5,
+      }),
+    ).toBe('语义70/词法30 · 门槛0.20 · Top 5 · 初筛5×')
   })
 })

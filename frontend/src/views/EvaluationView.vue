@@ -45,10 +45,12 @@ const defaultParams = ref<EvaluationRetrievalParams>({
   sparse_weight: 0.3,
   min_score: 0.2,
   top_k: 5,
+  candidate_multiplier: 3,
 })
 const tuningOpen = ref(false)
 const densePct = ref(70)
 const minScore = ref(0.2)
+const candidateMultiplier = ref(3)
 
 // 本地评测历史与 A/B 对比状态
 const history = ref<EvalRunRecord[]>(loadEvalHistory())
@@ -81,9 +83,11 @@ const sparsePct = computed(() => Math.max(0, 100 - densePct.value))
 
 const hasCustomParams = computed(() => {
   const defDensePct = Math.round(defaultParams.value.dense_weight * 100)
+  const defMult = defaultParams.value.candidate_multiplier ?? 3
   return (
     Math.abs(densePct.value - defDensePct) >= 1 ||
-    Math.abs(minScore.value - defaultParams.value.min_score) >= 0.005
+    Math.abs(minScore.value - defaultParams.value.min_score) >= 0.005 ||
+    candidateMultiplier.value !== defMult
   )
 })
 
@@ -271,6 +275,7 @@ function diffStatusBadge(status: CaseDiffStatus): string {
 function resetTuningParams() {
   densePct.value = Math.round(defaultParams.value.dense_weight * 100)
   minScore.value = defaultParams.value.min_score
+  candidateMultiplier.value = defaultParams.value.candidate_multiplier ?? 3
 }
 
 function applyWeightPreset(pct: number) {
@@ -279,6 +284,10 @@ function applyWeightPreset(pct: number) {
 
 function applyThresholdPreset(val: number) {
   minScore.value = val
+}
+
+function applyMultiplierPreset(val: number) {
+  candidateMultiplier.value = val
 }
 
 function syncCompareSelectionForDataset() {
@@ -321,6 +330,7 @@ async function loadDatasets() {
       defaultParams.value = resp.defaults
       densePct.value = Math.round(resp.defaults.dense_weight * 100)
       minScore.value = resp.defaults.min_score
+      candidateMultiplier.value = resp.defaults.candidate_multiplier ?? 3
     }
     if (resp.datasets.length && !resp.datasets.some((d) => d.path === selectedPath.value)) {
       selectedPath.value = resp.datasets[0]!.path
@@ -344,6 +354,7 @@ async function runEval() {
       dense_weight: denseWeight,
       sparse_weight: sparseWeight,
       min_score: Number(minScore.value.toFixed(2)),
+      candidate_multiplier: candidateMultiplier.value,
     })
     if (resp.status === 'ok') {
       const matched = datasets.value.find((d) => d.path === selectedPath.value)
@@ -354,6 +365,7 @@ async function runEval() {
         sparse_weight: sparseWeight,
         min_score: Number(minScore.value.toFixed(2)),
         top_k: topK.value,
+        candidate_multiplier: candidateMultiplier.value,
       }
       const prevSameDataset = datasetRuns.value[0] ?? null
       const record: EvalRunRecord = {
@@ -594,6 +606,61 @@ onMounted(() => {
           </div>
           <p class="tuning-hint">
             门槛越高越保守，超纲题越容易被正确拒答；但设得过高可能误杀语料里表述较隐晦的正例，适合用 A/B 对比观察权衡。
+          </p>
+        </div>
+
+        <div class="tuning-field">
+          <div class="tuning-label-row">
+            <span class="tuning-label">初筛放大倍数</span>
+            <span class="tuning-value mono">
+              {{ candidateMultiplier }}×（每路先捞 {{ topK * candidateMultiplier }} 条）
+            </span>
+          </div>
+          <input
+            v-model.number="candidateMultiplier"
+            type="range"
+            min="1"
+            max="8"
+            step="1"
+            class="range-slider"
+            aria-label="初筛放大倍数"
+          />
+          <div class="preset-chips">
+            <button
+              type="button"
+              class="preset-chip"
+              :class="{ active: candidateMultiplier === 1 }"
+              @click="applyMultiplierPreset(1)"
+            >
+              1× 紧贴
+            </button>
+            <button
+              type="button"
+              class="preset-chip"
+              :class="{ active: candidateMultiplier === 3 }"
+              @click="applyMultiplierPreset(3)"
+            >
+              3× 默认
+            </button>
+            <button
+              type="button"
+              class="preset-chip"
+              :class="{ active: candidateMultiplier === 5 }"
+              @click="applyMultiplierPreset(5)"
+            >
+              5× 放宽
+            </button>
+            <button
+              type="button"
+              class="preset-chip"
+              :class="{ active: candidateMultiplier === 8 }"
+              @click="applyMultiplierPreset(8)"
+            >
+              8× 大池
+            </button>
+          </div>
+          <p class="tuning-hint">
+            决定语义与关键词两路初筛各多捞几倍候选再合并；平时保持默认 3× 即可，怀疑某题“差一点没进候选池”时可调大排查。
           </p>
         </div>
       </div>
@@ -980,7 +1047,7 @@ onMounted(() => {
 .tuning-grid {
   padding: 14px 16px;
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 18px;
 }
 

@@ -50,10 +50,14 @@ export interface EvalComparisonReport {
   paramDiffs: string[]
 }
 
+export const DEFAULT_CANDIDATE_MULTIPLIER = 3
+
 export function formatRunParamsShort(params: EvaluationRetrievalParams): string {
   const densePct = Math.round(params.dense_weight * 100)
   const sparsePct = Math.round(params.sparse_weight * 100)
-  return `语义${densePct}/词法${sparsePct} · 门槛${params.min_score.toFixed(2)} · Top ${params.top_k}`
+  const mult = params.candidate_multiplier ?? DEFAULT_CANDIDATE_MULTIPLIER
+  const multSuffix = mult !== DEFAULT_CANDIDATE_MULTIPLIER ? ` · 初筛${mult}×` : ''
+  return `语义${densePct}/词法${sparsePct} · 门槛${params.min_score.toFixed(2)} · Top ${params.top_k}${multSuffix}`
 }
 
 export function formatRunOptionLabel(run: EvalRunRecord): string {
@@ -276,6 +280,11 @@ export function compareEvalRuns(
   }
   if (baseline.params.top_k !== candidate.params.top_k) {
     paramDiffs.push(`Top K：${baseline.params.top_k} → ${candidate.params.top_k}`)
+  }
+  const baseMult = baseline.params.candidate_multiplier ?? DEFAULT_CANDIDATE_MULTIPLIER
+  const candMult = candidate.params.candidate_multiplier ?? DEFAULT_CANDIDATE_MULTIPLIER
+  if (baseMult !== candMult) {
+    paramDiffs.push(`初筛倍数：${baseMult}× → ${candMult}×`)
   }
 
   return {

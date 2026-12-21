@@ -81,6 +81,12 @@ class EvaluationRunRequest(BaseModel):
         le=1.0,
         description="可选：本次评测临时覆盖的拒答最低相关度门槛（仅内存生效）",
     )
+    candidate_multiplier: int | None = Field(
+        default=None,
+        ge=1,
+        le=10,
+        description="可选：本次评测临时覆盖的初筛放大倍数（仅内存生效）",
+    )
 
 
 class McpRpcResponse(BaseModel):

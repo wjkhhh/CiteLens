@@ -342,6 +342,7 @@ export interface EvaluationRetrievalParams {
   sparse_weight: number
   min_score: number
   top_k: number
+  candidate_multiplier?: number
 }
 
 export interface EvaluationSummaryPayload {

@@ -1406,6 +1406,7 @@ def test_evaluation_datasets_discovers_benchmark_goldens(web_env: SimpleNamespac
             "sparse_weight": web_env.settings.retrieval_sparse_weight,
             "min_score": web_env.settings.no_answer_min_score,
             "top_k": web_env.settings.retrieval_top_k,
+            "candidate_multiplier": web_env.settings.retrieval_candidate_multiplier,
         }
 
 
@@ -1430,6 +1431,7 @@ def test_evaluation_run_supports_in_memory_overrides_and_readonly_safety(
     )
     orig_dense = indexed_env.settings.retrieval_dense_weight
     orig_min = indexed_env.settings.no_answer_min_score
+    orig_multiplier = indexed_env.settings.retrieval_candidate_multiplier
 
     with _make_client(indexed_env.service, demo_readonly=True) as client:
         strict_resp = client.post(
@@ -1440,6 +1442,7 @@ def test_evaluation_run_supports_in_memory_overrides_and_readonly_safety(
                 "quality_provider": "none",
                 "dense_weight": 0.4,
                 "min_score": 0.99,
+                "candidate_multiplier": 6,
             },
         )
         assert strict_resp.status_code == 200, strict_resp.text
@@ -1450,6 +1453,7 @@ def test_evaluation_run_supports_in_memory_overrides_and_readonly_safety(
             "sparse_weight": 0.6,
             "min_score": 0.99,
             "top_k": 3,
+            "candidate_multiplier": 6,
         }
         assert strict_body["payload"]["cases"][0]["answered"] is False
 
@@ -1466,3 +1470,4 @@ def test_evaluation_run_supports_in_memory_overrides_and_readonly_safety(
 
     assert indexed_env.settings.retrieval_dense_weight == orig_dense
     assert indexed_env.settings.no_answer_min_score == orig_min
+    assert indexed_env.settings.retrieval_candidate_multiplier == orig_multiplier

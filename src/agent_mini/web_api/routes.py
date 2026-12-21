@@ -368,6 +368,7 @@ def build_api_router(
                 "sparse_weight": service.settings.retrieval_sparse_weight,
                 "min_score": service.settings.no_answer_min_score,
                 "top_k": service.settings.retrieval_top_k,
+                "candidate_multiplier": service.settings.retrieval_candidate_multiplier,
             },
         }
 
@@ -408,10 +409,16 @@ def build_api_router(
             if request.min_score is not None
             else service.settings.no_answer_min_score
         )
+        effective_multiplier = (
+            request.candidate_multiplier
+            if request.candidate_multiplier is not None
+            else service.settings.retrieval_candidate_multiplier
+        )
         has_override = (
             request.dense_weight is not None
             or request.sparse_weight is not None
             or request.min_score is not None
+            or request.candidate_multiplier is not None
         )
         eval_service = (
             DashboardService(
@@ -420,6 +427,7 @@ def build_api_router(
                     retrieval_dense_weight=effective_dense,
                     retrieval_sparse_weight=effective_sparse,
                     no_answer_min_score=effective_min_score,
+                    retrieval_candidate_multiplier=effective_multiplier,
                 ),
                 factories=service.factories,
             )
@@ -439,6 +447,7 @@ def build_api_router(
                 "sparse_weight": effective_sparse,
                 "min_score": effective_min_score,
                 "top_k": request.top_k,
+                "candidate_multiplier": effective_multiplier,
             }
         return result
 

@@ -179,6 +179,7 @@ export const apiClient = {
     dense_weight?: number
     sparse_weight?: number
     min_score?: number
+    candidate_multiplier?: number
   }): Promise<OperationResultResponse<EvaluationSummaryPayload>> {
     const body: Record<string, unknown> = {
       golden_path: params.golden_path,
@@ -189,6 +190,9 @@ export const apiClient = {
     if (typeof params.dense_weight === 'number') body.dense_weight = params.dense_weight
     if (typeof params.sparse_weight === 'number') body.sparse_weight = params.sparse_weight
     if (typeof params.min_score === 'number') body.min_score = params.min_score
+    if (typeof params.candidate_multiplier === 'number') {
+      body.candidate_multiplier = params.candidate_multiplier
+    }
     return requestJson<OperationResultResponse<EvaluationSummaryPayload>>('/api/evaluation/run', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
