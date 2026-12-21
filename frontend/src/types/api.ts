@@ -337,10 +337,18 @@ export interface EvaluationCaseResult {
   retrieved_sources?: string[]
 }
 
+export interface EvaluationRetrievalParams {
+  dense_weight: number
+  sparse_weight: number
+  min_score: number
+  top_k: number
+}
+
 export interface EvaluationSummaryPayload {
   case_count: number
   averages: Record<string, number>
   cases: EvaluationCaseResult[]
+  retrieval_params?: EvaluationRetrievalParams
   quality?: {
     provider: string
     status: string

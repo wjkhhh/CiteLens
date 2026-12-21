@@ -4,6 +4,7 @@ import type {
   DocumentDetailResponse,
   DocumentsListResponse,
   EvaluationDatasetItem,
+  EvaluationRetrievalParams,
   EvaluationSummaryPayload,
   McpRpcEnvelope,
   OperationResultResponse,
@@ -165,6 +166,7 @@ export const apiClient = {
   listEvaluationDatasets(): Promise<{
     datasets: EvaluationDatasetItem[]
     demo_readonly: boolean
+    defaults?: EvaluationRetrievalParams
   }> {
     return requestJson('/api/evaluation/datasets')
   },
@@ -174,16 +176,23 @@ export const apiClient = {
     top_k: number
     quality_provider?: string
     confirmed_external?: boolean
+    dense_weight?: number
+    sparse_weight?: number
+    min_score?: number
   }): Promise<OperationResultResponse<EvaluationSummaryPayload>> {
+    const body: Record<string, unknown> = {
+      golden_path: params.golden_path,
+      top_k: params.top_k,
+      quality_provider: params.quality_provider ?? 'none',
+      confirmed_external: params.confirmed_external ?? false,
+    }
+    if (typeof params.dense_weight === 'number') body.dense_weight = params.dense_weight
+    if (typeof params.sparse_weight === 'number') body.sparse_weight = params.sparse_weight
+    if (typeof params.min_score === 'number') body.min_score = params.min_score
     return requestJson<OperationResultResponse<EvaluationSummaryPayload>>('/api/evaluation/run', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        golden_path: params.golden_path,
-        top_k: params.top_k,
-        quality_provider: params.quality_provider ?? 'none',
-        confirmed_external: params.confirmed_external ?? false,
-      }),
+      body: JSON.stringify(body),
     })
   },
 }

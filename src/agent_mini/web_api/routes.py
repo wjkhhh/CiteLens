@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Annotated, Any
 from urllib.parse import quote
@@ -362,6 +363,12 @@ def build_api_router(
         return {
             "datasets": datasets,
             "demo_readonly": demo_readonly,
+            "defaults": {
+                "dense_weight": service.settings.retrieval_dense_weight,
+                "sparse_weight": service.settings.retrieval_sparse_weight,
+                "min_score": service.settings.no_answer_min_score,
+                "top_k": service.settings.retrieval_top_k,
+            },
         }
 
     @router.post("/evaluation/run")
@@ -380,12 +387,60 @@ def build_api_router(
                     "golden_path must reference a .jsonl file within the allowed data directory."
                 ),
             )
-        return service.run_evaluation(
+        effective_dense = (
+            request.dense_weight
+            if request.dense_weight is not None
+            else service.settings.retrieval_dense_weight
+        )
+        if request.sparse_weight is not None:
+            effective_sparse = request.sparse_weight
+        elif request.dense_weight is not None:
+            effective_sparse = round(max(0.0, 1.0 - request.dense_weight), 4)
+        else:
+            effective_sparse = service.settings.retrieval_sparse_weight
+        if effective_dense + effective_sparse <= 0:
+            raise HTTPException(
+                status_code=400,
+                detail="dense_weight and sparse_weight cannot both be zero.",
+            )
+        effective_min_score = (
+            request.min_score
+            if request.min_score is not None
+            else service.settings.no_answer_min_score
+        )
+        has_override = (
+            request.dense_weight is not None
+            or request.sparse_weight is not None
+            or request.min_score is not None
+        )
+        eval_service = (
+            DashboardService(
+                replace(
+                    service.settings,
+                    retrieval_dense_weight=effective_dense,
+                    retrieval_sparse_weight=effective_sparse,
+                    no_answer_min_score=effective_min_score,
+                ),
+                factories=service.factories,
+            )
+            if has_override
+            else service
+        )
+        result = eval_service.run_evaluation(
             resolved,
             top_k=request.top_k,
             quality_provider=normalized_provider,
             confirmed_external=request.confirmed_external,
         ).to_dict()
+        payload = result.get("payload")
+        if result.get("status") == "ok" and isinstance(payload, dict):
+            payload["retrieval_params"] = {
+                "dense_weight": effective_dense,
+                "sparse_weight": effective_sparse,
+                "min_score": effective_min_score,
+                "top_k": request.top_k,
+            }
+        return result
 
     return router
 

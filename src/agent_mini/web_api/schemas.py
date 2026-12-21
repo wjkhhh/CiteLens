@@ -63,6 +63,24 @@ class EvaluationRunRequest(BaseModel):
         default=False,
         description="使用外部付费质量评估器时的显式确认",
     )
+    dense_weight: float | None = Field(
+        default=None,
+        ge=0.0,
+        le=1.0,
+        description="可选：本次评测临时覆盖的语义检索权重（仅内存生效）",
+    )
+    sparse_weight: float | None = Field(
+        default=None,
+        ge=0.0,
+        le=1.0,
+        description="可选：本次评测临时覆盖的关键词检索权重（仅内存生效）",
+    )
+    min_score: float | None = Field(
+        default=None,
+        ge=0.0,
+        le=1.0,
+        description="可选：本次评测临时覆盖的拒答最低相关度门槛（仅内存生效）",
+    )
 
 
 class McpRpcResponse(BaseModel):

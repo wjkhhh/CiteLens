@@ -1398,5 +1398,71 @@ def test_evaluation_datasets_discovers_benchmark_goldens(web_env: SimpleNamespac
     with _make_client(web_env.service) as client:
         response = client.get("/api/evaluation/datasets")
         assert response.status_code == 200
-        names = [item["name"] for item in response.json()["datasets"]]
+        body = response.json()
+        names = [item["name"] for item in body["datasets"]]
         assert "demo_bench / retrieval-golden.jsonl" in names
+        assert body["defaults"] == {
+            "dense_weight": web_env.settings.retrieval_dense_weight,
+            "sparse_weight": web_env.settings.retrieval_sparse_weight,
+            "min_score": web_env.settings.no_answer_min_score,
+            "top_k": web_env.settings.retrieval_top_k,
+        }
+
+
+def test_evaluation_run_supports_in_memory_overrides_and_readonly_safety(
+    indexed_env: SimpleNamespace,
+) -> None:
+    pytest.importorskip("fastapi")
+    golden = indexed_env.settings.data_dir / "golden" / "override_test.jsonl"
+    golden.parent.mkdir(parents=True, exist_ok=True)
+    golden.write_text(
+        json.dumps(
+            {
+                "query": "alpha beta",
+                "expected_chunk_ids": [],
+                "expected_sources": [indexed_env.source_path],
+                "expected_answerable": True,
+                "collection": "default",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    orig_dense = indexed_env.settings.retrieval_dense_weight
+    orig_min = indexed_env.settings.no_answer_min_score
+
+    with _make_client(indexed_env.service, demo_readonly=True) as client:
+        strict_resp = client.post(
+            "/api/evaluation/run",
+            json={
+                "golden_path": str(golden),
+                "top_k": 3,
+                "quality_provider": "none",
+                "dense_weight": 0.4,
+                "min_score": 0.99,
+            },
+        )
+        assert strict_resp.status_code == 200, strict_resp.text
+        strict_body = strict_resp.json()
+        assert strict_body["status"] == "ok"
+        assert strict_body["payload"]["retrieval_params"] == {
+            "dense_weight": 0.4,
+            "sparse_weight": 0.6,
+            "min_score": 0.99,
+            "top_k": 3,
+        }
+        assert strict_body["payload"]["cases"][0]["answered"] is False
+
+        bad_weights = client.post(
+            "/api/evaluation/run",
+            json={
+                "golden_path": str(golden),
+                "top_k": 3,
+                "dense_weight": 0.0,
+                "sparse_weight": 0.0,
+            },
+        )
+        assert bad_weights.status_code == 400
+
+    assert indexed_env.settings.retrieval_dense_weight == orig_dense
+    assert indexed_env.settings.no_answer_min_score == orig_min
