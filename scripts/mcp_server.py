@@ -1,4 +1,4 @@
-# 功能：启动 MCP Stdio Server，暴露检索、集合列举与文档摘要三类只读工具。
+# 功能：启动 MCP Stdio Server，暴露只读检索/阅读工具、Resources 与 Prompts 协议能力。
 from __future__ import annotations
 
 import argparse

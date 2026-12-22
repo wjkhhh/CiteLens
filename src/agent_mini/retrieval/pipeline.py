@@ -134,6 +134,7 @@ class RetrievalPipeline:
         *,
         top_k: int = 5,
         collection: str | None = None,
+        source: str | None = None,
         stage_callback: Callable[[TraceStage], None] | None = None,
     ) -> RetrievalResponse:
         trace = (
@@ -141,7 +142,12 @@ class RetrievalPipeline:
             if stage_callback is not None
             else TraceContext.start("query")
         )
-        filters = {"collection": collection} if collection else None
+        filters_dict: dict[str, str] = {}
+        if collection:
+            filters_dict["collection"] = collection
+        if source:
+            filters_dict["source"] = source
+        filters = filters_dict or None
         active_candidate_selection_profile = self._active_candidate_selection_profile(collection)
         candidate_top_k = max(
             top_k * self.candidate_multiplier,

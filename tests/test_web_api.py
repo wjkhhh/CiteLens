@@ -993,7 +993,11 @@ def test_mcp_rpc_initialize_tools_list_call_and_unknown_method(
         assert init_rpc["id"] == 1
         init_result = init_rpc["result"]
         assert init_result["protocolVersion"] == "2025-06-18"
-        assert init_result["capabilities"] == {"tools": {}}
+        assert init_result["capabilities"] == {
+            "tools": {},
+            "resources": {},
+            "prompts": {},
+        }
         assert init_result["serverInfo"] == {"name": "agent-mini", "version": "0.1.0"}
 
         listed = client.post(
@@ -1006,9 +1010,17 @@ def test_mcp_rpc_initialize_tools_list_call_and_unknown_method(
             "query_knowledge_hub",
             "list_collections",
             "get_document_summary",
+            "get_chunk_context",
+            "get_document_pages",
         ]
         schema = tools[0]["inputSchema"]
-        assert set(schema["properties"]) == {"query", "top_k", "collection"}
+        assert set(schema["properties"]) == {
+            "query",
+            "top_k",
+            "collection",
+            "source",
+            "document_id",
+        }
         assert schema["required"] == ["query"]
 
         collections_call = client.post(
@@ -1670,3 +1682,77 @@ def test_web_api_gzip_static_cache_headers_and_read_cache_invalidation(
         assert ov_after["documents"] == 2
         docs_after = client.get("/api/documents").json()
         assert docs_after["total"] == 2
+
+
+def test_web_api_mcp_rpc_exposes_context_pages_resources_and_prompts(
+    indexed_env: SimpleNamespace,
+) -> None:
+    with _make_client(indexed_env.service) as client:
+        docs = client.get("/api/documents").json()["documents"]
+        doc = docs[0]
+        doc_id = doc["document_id"]
+        first_chunk_id = doc["chunk_ids"][0]
+        source_name = doc["source_name"]
+
+        # 1. Context expansion via get_chunk_context
+        ctx_resp = client.post(
+            "/api/mcp/rpc",
+            json={
+                "jsonrpc": "2.0",
+                "id": 101,
+                "method": "tools/call",
+                "params": {
+                    "name": "get_chunk_context",
+                    "arguments": {"chunk_id": first_chunk_id, "window": 1},
+                },
+            },
+        )
+        assert ctx_resp.status_code == 200
+        ctx_sc = ctx_resp.json()["response"]["result"]["structuredContent"]
+        assert ctx_sc["found"] is True
+        assert ctx_sc["chunk_id"] == first_chunk_id
+
+        # 2. Page reader via get_document_pages
+        pages_resp = client.post(
+            "/api/mcp/rpc",
+            json={
+                "jsonrpc": "2.0",
+                "id": 102,
+                "method": "tools/call",
+                "params": {
+                    "name": "get_document_pages",
+                    "arguments": {"source": source_name, "start_page": 1},
+                },
+            },
+        )
+        assert pages_resp.status_code == 200
+        assert pages_resp.json()["response"]["result"]["structuredContent"]["found"] is True
+
+        # 3. Resources read + Prompts get
+        res_resp = client.post(
+            "/api/mcp/rpc",
+            json={
+                "jsonrpc": "2.0",
+                "id": 103,
+                "method": "resources/read",
+                "params": {"uri": f"citelens://documents/{doc_id}"},
+            },
+        )
+        assert res_resp.status_code == 200
+        assert source_name in res_resp.json()["response"]["result"]["contents"][0]["text"]
+
+        prompt_resp = client.post(
+            "/api/mcp/rpc",
+            json={
+                "jsonrpc": "2.0",
+                "id": 104,
+                "method": "prompts/get",
+                "params": {
+                    "name": "grounded_qa_with_citations",
+                    "arguments": {"question": ANSWERABLE_QUERY},
+                },
+            },
+        )
+        assert prompt_resp.status_code == 200
+        prompt_text = prompt_resp.json()["response"]["result"]["messages"][0]["content"]["text"]
+        assert ANSWERABLE_QUERY in prompt_text

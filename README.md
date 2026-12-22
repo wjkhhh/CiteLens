@@ -11,7 +11,7 @@
 - **流式溯源问答与 PDF 物理页标黄联动**：基于原生 `fetch + ReadableStream` 实现自定义 SSE 帧解析与 `AbortController` 请求取消；集成离线 `pdfjs-dist` 渲染器，通过取消在途渲染任务避免快切页的 Canvas 并发冲突，支持点击引用角标精准跳页、文本层自动标黄、快捷键操作以及基于 Pointer Events 的可拖拽持久化双栏。
 - **零外部图表库的可观测可视化**：手写响应式原生 SVG 实现检索阶段耗时瀑布图、多路召回至精排的排名跃迁对比，以及多轮实验「准度 vs 纯耗时」权衡散点图（内置帕累托甜点前沿计算与 CPU 毫秒抖动容差），并封装无障碍通用下拉组件 `UiSelect` 统一全站交互体验。
 - **安全的内存级调参、A/B 差异对比与实验闭环**：在「效果评测」看板支持不改磁盘配置的 4 项临时试跑参数（融合权重、拒答门槛、初筛倍数、本地精排开关，缺少精排依赖时自动置灰拦截）；服务端实现 Cross-Encoder 进程内内存复用与评测前显式预热，拆分统计预热与纯评测耗时；前端支持 `localStorage` 配额自降级留存、逐题变好/退化筛选及一键导出 Markdown 实验报告。
-- **离线零强依赖与高可信工程底座**：`pyproject.toml` 核心运行时保持 `dependencies = []`；支持公网只读演示模式（`AGENT_MINI_DEMO_READONLY=true` 锁定写操作返回结构化 `403`）；内置**规则版 PDF 页眉页脚去噪**、**结构感知递归切分**、**BM25 双语停用词过滤**、**MCP 三只读工具**（`query_knowledge_hub` / `list_collections` / `get_document_summary`）、多存储一致性对账与 WAL 崩溃恢复，配套 **53 项前端 Vitest 单测**与 **596 项后端 pytest / E2E 测试**。
+- **离线零强依赖与高可信工程底座**：`pyproject.toml` 核心运行时保持 `dependencies = []`；支持公网只读演示模式（`AGENT_MINI_DEMO_READONLY=true` 锁定写操作返回结构化 `403`）；内置**规则版 PDF 页眉页脚去噪**、**结构感知递归切分**、**BM25 双语停用词过滤**、**完整只读 MCP 协议原语**（5 项只读 Tools 含单文档检索与上下文/页码展开 + `resources/*` + `prompts/*`）、多存储一致性对账与 WAL 崩溃恢复，配套 **55 项前端 Vitest 单测**与 **603 项后端 pytest / E2E 测试**。
 
 ## 工作台实机界面
 
@@ -311,7 +311,23 @@ Golden case 提供一基 `expected_pages` 时，还会输出 `page_hit`、`page_
 .\.venv\Scripts\python.exe scripts\mcp_server.py
 ```
 
-当前暴露工具：`query_knowledge_hub(query, top_k?, collection?)`。Server 从 stdin 读取一行一个 JSON-RPC 请求，并只向 stdout 写回 JSON-RPC 响应；普通调试信息不应写入 stdout。
+Server 从 stdin 读取一行一个 JSON-RPC 2.0 请求，并只向 stdout 写回 JSON-RPC 响应（内部诊断日志仅输出到 stderr）。当前声明完整的三类只读 MCP 能力（`tools`、`resources`、`prompts`）：
+
+- **只读工具（`tools/list`、`tools/call`）**：
+  - `query_knowledge_hub(query, top_k?, collection?, source?, document_id?)`：混合检索问答，支持按分组或单份文档过滤并返回页码与分块引用。
+  - `list_collections(include_documents?)`：列举已入库分组、文档数、分块总数与文件名清单。
+  - `get_document_summary(document_id? | source?, collection?, max_chunks?)`：获取单份文档的解析元信息与开头摘录。
+  - `get_chunk_context(chunk_id, window?, document_id?)`：以命中 `chunk_id` 为中心向前/向后展开 1~3 个相邻分块，补全被截断的公式、表格或段落上下文。
+  - `get_document_pages(document_id? | source?, start_page, end_page?, collection?)`：按 1 基物理页码范围（单次最多 5 页）读取文档索引正文。
+- **只读资源（`resources/list`、`resources/templates/list`、`resources/read`）**：
+  - `citelens://collections`：全部已入库分组与文档清单。
+  - `citelens://documents/{document_id}`：指定文档的摘要与元信息。
+  - `citelens://documents/{document_id}/page/{page}`：指定文档某一物理页的正文内容（不存在返回标准 `-32002`）。
+- **提示词模板（`prompts/list`、`prompts/get`）**：
+  - `grounded_qa_with_citations(question, collection?)`：严格基于检索与页码引用的问答工作流模板。
+  - `compare_documents(topic, doc_a, doc_b)`：双文档单文件定向检索与对比表格模板。
+
+所有上述方法均可在 Web 工作台的「工具调试 (MCP)」页在线交互验证。
 
 ## 本地 Streamlit Dashboard
 
