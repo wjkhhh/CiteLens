@@ -71,3 +71,45 @@ def test_mcp_cli_loads_explicit_env_before_creating_pipeline(tmp_path, monkeypat
         "default_collection": "default",
         "has_document_tools": True,
     }
+
+
+def test_mcp_cli_resolves_repo_data_dir_when_launched_from_external_cwd(
+    tmp_path, monkeypatch
+) -> None:
+    """外部 MCP 客户端从非项目根目录启动时，相对 data_dir 应自动锚定到仓库根目录。"""
+    module = _load_script()
+    fake_repo = tmp_path / "repo"
+    (fake_repo / "config").mkdir(parents=True)
+    (fake_repo / "data").mkdir(parents=True)
+    (fake_repo / "config" / "settings.yaml").write_text(
+        "paths:\n  data_dir: data\n  log_dir: logs\n",
+        encoding="utf-8",
+    )
+    external_cwd = tmp_path / "external_host"
+    external_cwd.mkdir()
+
+    monkeypatch.chdir(external_cwd)
+    monkeypatch.setattr(module, "REPO_ROOT", fake_repo)
+    monkeypatch.delenv("AGENT_MINI_SETTINGS", raising=False)
+    monkeypatch.delenv("AGENT_MINI_DATA_DIR", raising=False)
+    monkeypatch.delenv("AGENT_MINI_LOG_DIR", raising=False)
+
+    captured: dict[str, Path] = {}
+
+    class FakeDashboardService:
+        def __init__(self, settings) -> None:
+            captured["data_dir"] = settings.data_dir
+            captured["log_dir"] = settings.log_dir
+
+        def list_documents(self, collection=None):
+            return []
+
+        def get_document(self, document_id: str):
+            return None
+
+    monkeypatch.setattr(module, "DashboardService", FakeDashboardService)
+    monkeypatch.setattr(module, "run_stdio_server", lambda _server: 0)
+
+    assert module.main([]) == 0
+    assert captured["data_dir"] == (fake_repo / "data").resolve()
+    assert captured["log_dir"] == (fake_repo / "logs").resolve()
