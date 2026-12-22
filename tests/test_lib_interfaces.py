@@ -239,6 +239,37 @@ class LibInterfaceTests(unittest.TestCase):
         self.assertEqual(chunks[0].metadata["page"], "26")
         self.assertEqual(chunks[0].metadata["pages"], ["26", "27"])
 
+    def test_recursive_splitter_prefers_headings_sentences_and_page_boundaries(self) -> None:
+        from agent_mini.core.types import Document
+        from agent_mini.libs.splitter import RecursiveSplitter
+
+        page1 = (
+            "<!-- page: 1 -->\n"
+            "## 第一节 检索增强生成\n"
+            + "检索增强生成结合外部知识库与语言模型，有效缓解幻觉问题。" * 10
+            + "\n\n"
+        )
+        page2 = (
+            "<!-- page: 2 -->\n"
+            "## 第二节 混合检索与精排\n"
+            + "混合检索把向量召回与关键词召回通过倒数排名融合在一起。"
+            * 10
+        )
+        document = Document(id="doc-zh", source="rag.pdf", text=page1 + page2)
+
+        chunks = RecursiveSplitter(chunk_size=360, chunk_overlap=60).split(document)
+
+        self.assertGreaterEqual(len(chunks), 2)
+        self.assertEqual(chunks[0].chunker_version, "recursive-structured-v2")
+        # 第一块在第二页页码标记前自然结束，不把第二页标题切坏，也不跨页污染页码
+        self.assertEqual(chunks[0].metadata["page"], "1")
+        self.assertEqual(chunks[0].metadata["pages"], ["1"])
+        self.assertTrue(chunks[1].text.startswith("<!-- page: 2 -->"))
+        self.assertEqual(chunks[1].metadata["page"], "2")
+        # 每块文本必须与精确字符偏移严格一致
+        for chunk in chunks:
+            self.assertEqual(chunk.text, document.text[chunk.start_offset : chunk.end_offset])
+
 
 if __name__ == "__main__":
     unittest.main()

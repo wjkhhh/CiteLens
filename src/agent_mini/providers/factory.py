@@ -285,7 +285,10 @@ def create_reranker(settings: Settings) -> BaseReranker:
 def create_ingestion_pipeline(settings: Settings) -> IngestionPipeline:
     return IngestionPipeline(
         loader=create_pdf_loader(settings),
-        splitter=RecursiveSplitter(),
+        splitter=RecursiveSplitter(
+            chunk_size=settings.ingestion_chunk_size,
+            chunk_overlap=settings.ingestion_chunk_overlap,
+        ),
         embedding=create_embedding(settings),
         vector_store=create_vector_store(settings),
         bm25=create_bm25(settings),
@@ -340,7 +343,10 @@ def create_document_manager(settings: Settings) -> DocumentManager:
     manifest_store = create_manifest_store(settings)
     ingestion_pipeline = IngestionPipeline(
         loader=create_pdf_loader(settings),
-        splitter=RecursiveSplitter(),
+        splitter=RecursiveSplitter(
+            chunk_size=settings.ingestion_chunk_size,
+            chunk_overlap=settings.ingestion_chunk_overlap,
+        ),
         embedding=create_embedding(settings),
         vector_store=vector_store,
         bm25=bm25,

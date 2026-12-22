@@ -33,6 +33,8 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(settings.retrieval_candidate_selection_profile, "none")
         self.assertEqual(settings.retrieval_candidate_selection_collections, ())
         self.assertEqual(settings.pdf_parser, "markitdown")
+        self.assertEqual(settings.ingestion_chunk_size, 1000)
+        self.assertEqual(settings.ingestion_chunk_overlap, 100)
         self.assertEqual(settings.reranker_provider, "none")
         self.assertEqual(settings.reranker_top_m, 8)
         self.assertEqual(settings.reranker_fusion_rank_weight, 0.0)
@@ -73,6 +75,9 @@ class SettingsTests(unittest.TestCase):
                     [
                         "project:",
                         "  name: demo-rag",
+                        "ingestion:",
+                        "  chunk_size: 420",
+                        "  chunk_overlap: 64",
                         "retrieval:",
                         "  top_k: 9",
                         "  candidate_multiplier: 4",
@@ -119,6 +124,8 @@ class SettingsTests(unittest.TestCase):
                 _restore_env(old_env)
 
         self.assertEqual(settings.project_name, "demo-rag")
+        self.assertEqual(settings.ingestion_chunk_size, 420)
+        self.assertEqual(settings.ingestion_chunk_overlap, 64)
         self.assertEqual(settings.data_dir, Path("custom-data"))
         self.assertEqual(settings.log_dir, Path("custom-logs"))
         self.assertEqual(settings.retrieval_top_k, 9)

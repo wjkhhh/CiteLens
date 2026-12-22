@@ -4,15 +4,18 @@ import {
   BarChart3,
   CheckCircle2,
   Clock,
+  Download,
   GitCompareArrows,
   Play,
   RotateCcw,
+  ScatterChart,
   SlidersHorizontal,
   Trash2,
   XCircle,
 } from 'lucide-vue-next'
 import { computed, onMounted, ref, watch } from 'vue'
 import { apiClient } from '@/api/client'
+import EvalTradeoffChart from '@/components/EvalTradeoffChart.vue'
 import UiSelect, { type UiSelectOption } from '@/components/UiSelect.vue'
 import { useWorkbenchStore } from '@/stores/workbench'
 import type {
@@ -35,6 +38,7 @@ import {
   type EvalRunRecord,
   type MetricDiffItem,
 } from '@/utils/evalHistory'
+import { buildEvaluationMarkdownReport } from '@/utils/evalReport'
 
 const store = useWorkbenchStore()
 
@@ -69,6 +73,7 @@ const rerankerEnabled = ref(false)
 const history = ref<EvalRunRecord[]>(loadEvalHistory())
 const activeRunId = ref<string | null>(null)
 const compareMode = ref(false)
+const tradeoffOpen = ref(false)
 const baselineRunId = ref<string>('')
 const candidateRunId = ref<string>('')
 
@@ -449,6 +454,56 @@ function selectHistoryRun(run: EvalRunRecord) {
   compareMode.value = false
 }
 
+function selectRunById(runId: string) {
+  const found = datasetRuns.value.find((r) => r.id === runId)
+  if (!found) return
+  if (compareMode.value) {
+    candidateRunId.value = found.id
+  } else {
+    activeRunId.value = found.id
+  }
+}
+
+async function exportMarkdownReport() {
+  if (!displayedRun.value) return
+  const md = buildEvaluationMarkdownReport({
+    datasetName: displayedRun.value.datasetName,
+    runs: datasetRuns.value,
+    activeRun: activeRun.value,
+    comparison: compareMode.value ? comparison.value : null,
+  })
+  const safeName = displayedRun.value.datasetName.replace(/[^a-zA-Z0-9._-]+/g, '_')
+  const fileName = compareMode.value
+    ? `eval-ab-report-${safeName}.md`
+    : `eval-report-${safeName}.md`
+
+  const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = fileName
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  URL.revokeObjectURL(url)
+
+  let copied = false
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(md)
+      copied = true
+    }
+  } catch {
+    copied = false
+  }
+
+  store.notify(
+    'success',
+    copied ? '已下载并复制 Markdown 实验报告' : '已下载 Markdown 实验报告',
+    `文件名：${fileName}`,
+  )
+}
+
 function toggleCompareMode() {
   if (datasetRuns.value.length < 2) return
   if (!compareMode.value) {
@@ -803,6 +858,17 @@ onMounted(() => {
         <div class="history-actions">
           <button
             class="btn btn-sm"
+            :class="{ 'btn-tuned': tradeoffOpen }"
+            type="button"
+            :disabled="datasetRuns.length < 2"
+            :title="datasetRuns.length < 2 ? '同一测试集至少跑 2 次后可查看多轮效果/耗时权衡图' : '展开多轮实验「准度 vs 耗时」散点图与速览表'"
+            @click="tradeoffOpen = !tradeoffOpen"
+          >
+            <ScatterChart :size="13" />
+            <span>{{ tradeoffOpen ? '收起权衡图' : '多轮权衡图' }}</span>
+          </button>
+          <button
+            class="btn btn-sm"
             :class="{ 'btn-primary': compareMode }"
             type="button"
             :disabled="datasetRuns.length < 2"
@@ -811,6 +877,16 @@ onMounted(() => {
           >
             <GitCompareArrows :size="13" />
             <span>{{ compareMode ? '退出 A/B 对比' : 'A/B 跑分对比' }}</span>
+          </button>
+          <button
+            class="btn btn-sm"
+            type="button"
+            :disabled="!displayedRun"
+            title="导出当前评测或 A/B 对比的 Markdown 报告（同时尝试复制到剪贴板）"
+            @click="exportMarkdownReport"
+          >
+            <Download :size="13" />
+            <span>导出报告</span>
           </button>
           <button
             class="btn btn-sm btn-ghost"
@@ -878,6 +954,17 @@ onMounted(() => {
         </div>
       </div>
     </section>
+
+    <!-- 多轮实验「准度 vs 纯耗时」轻量 SVG 权衡视图 -->
+    <EvalTradeoffChart
+      v-if="tradeoffOpen && datasetRuns.length >= 2"
+      :runs="datasetRuns"
+      :active-run-id="activeRun?.id ?? null"
+      :baseline-run-id="baselineRunId"
+      :candidate-run-id="candidateRunId"
+      :compare-mode="compareMode"
+      @select-run="selectRunById"
+    />
 
     <div v-if="!summary || !displayedRun" class="panel">
       <div class="empty-state">

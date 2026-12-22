@@ -22,6 +22,8 @@ class Settings:
     log_dir: Path = Path("logs")
     default_collection: str = "default"
     pdf_parser: str = "markitdown"
+    ingestion_chunk_size: int = 1000
+    ingestion_chunk_overlap: int = 100
     retrieval_top_k: int = 5
     retrieval_candidate_multiplier: int = 3
     retrieval_rrf_rank_constant: int = 60
@@ -113,6 +115,18 @@ class Settings:
         )
         vision_base_url = str(_env("VISION_BASE_URL", _get(raw, "vision.base_url", "")))
         raw_min_rerank_score = _get(raw, "no_answer.min_rerank_score", None)
+        ingestion_chunk_size = int(
+            _env("AGENT_MINI_CHUNK_SIZE", _get(raw, "ingestion.chunk_size", 1000))
+        )
+        ingestion_chunk_overlap = int(
+            _env("AGENT_MINI_CHUNK_OVERLAP", _get(raw, "ingestion.chunk_overlap", 100))
+        )
+        if ingestion_chunk_size <= 0:
+            raise ValueError("ingestion.chunk_size must be positive")
+        if ingestion_chunk_overlap < 0 or ingestion_chunk_overlap >= ingestion_chunk_size:
+            raise ValueError(
+                "ingestion.chunk_overlap must be >= 0 and smaller than ingestion.chunk_size"
+            )
 
         return cls(
             project_name=str(_get(raw, "project.name", "agent-mini")),
@@ -121,6 +135,8 @@ class Settings:
             log_dir=log_dir,
             default_collection=default_collection,
             pdf_parser=str(_env("AGENT_MINI_PDF_PARSER", _get(raw, "pdf.parser", "markitdown"))),
+            ingestion_chunk_size=ingestion_chunk_size,
+            ingestion_chunk_overlap=ingestion_chunk_overlap,
             retrieval_top_k=int(_get(raw, "retrieval.top_k", 5)),
             retrieval_candidate_multiplier=int(_get(raw, "retrieval.candidate_multiplier", 3)),
             retrieval_rrf_rank_constant=int(_get(raw, "retrieval.rrf_rank_constant", 60)),

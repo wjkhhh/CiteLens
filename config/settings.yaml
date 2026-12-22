@@ -12,6 +12,11 @@ pdf:
   # markitdown 默认保留表格；pymupdf 保留真实页码；hybrid 实验性合并表格结构与物理页映射。
   parser: markitdown
 
+ingestion:
+  # 结构化递归切块（优先按页码/标题/段落/句界切分），上限 1000 字 + 100 字重叠，实测兼顾单页完整性、证据覆盖度与精排效果。
+  chunk_size: 1000
+  chunk_overlap: 100
+
 providers:
   embedding: hash
   vector_store: local_chroma
