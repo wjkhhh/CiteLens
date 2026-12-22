@@ -1,38 +1,65 @@
 # agent-mini
 
-一个本地优先的**文档知识库问答系统与可视化工作台**（Python FastAPI + Vue 3 + TypeScript + MCP 工具协议）。
+一个本地优先的**文档知识库检索问答与可观测调试工作台**（Vue 3 + TypeScript + FastAPI + MCP）。
 
-无需外部云账号或数据库，克隆后即可在本地离线运行完整链路：导入 PDF 文档 → 语义与关键词混合检索 → 流式多轮问答与拒答保护 → 点击引用精准跳转 PDF 物理页标黄 → 检索耗时瀑布图与排序变化追踪。需要更强语义能力时，可通过配置无缝切换至外部向量模型、Qdrant、本地精排模型与对话大模型。
+无需外部云账号或数据库，克隆后即可在本地离线运行完整链路：导入 PDF 文档 → 结构化切分与混合检索 → SSE 流式多轮问答与拒答保护 → 点击引用精准跳转 PDF 物理页标黄 → 检索耗时瀑布与排序追踪 → 内存级调参试跑、A/B 对比、帕累托权衡散点图与 Markdown 报告导出。需要更强语义或生成能力时，可通过配置无缝切换至外部向量模型、Qdrant、本地 Cross-Encoder 精排与对话大模型。
+
+![agent-mini 工作台全流程演示](docs/assets/workbench-demo.gif)
+
+## 核心工程亮点
+
+- **流式溯源问答与 PDF 物理页标黄联动**：基于原生 `fetch + ReadableStream` 实现自定义 SSE 帧解析与 `AbortController` 请求取消；集成离线 `pdfjs-dist` 渲染器，通过取消在途渲染任务避免快切页的 Canvas 并发冲突，支持点击引用角标精准跳页、文本层自动标黄、快捷键操作以及基于 Pointer Events 的可拖拽持久化双栏。
+- **零外部图表库的可观测可视化**：手写响应式原生 SVG 实现检索阶段耗时瀑布图、多路召回至精排的排名跃迁对比，以及多轮实验「准度 vs 纯耗时」权衡散点图（内置帕累托甜点前沿计算与 CPU 毫秒抖动容差），并封装无障碍通用下拉组件 `UiSelect` 统一全站交互体验。
+- **安全的内存级调参、A/B 差异对比与实验闭环**：在「效果评测」看板支持不改磁盘配置的 4 项临时试跑参数（融合权重、拒答门槛、初筛倍数、本地精排开关，缺少精排依赖时自动置灰拦截）；服务端实现 Cross-Encoder 进程内内存复用与评测前显式预热，拆分统计预热与纯评测耗时；前端支持 `localStorage` 配额自降级留存、逐题变好/退化筛选及一键导出 Markdown 实验报告。
+- **离线零强依赖与高可信工程底座**：`pyproject.toml` 核心运行时保持 `dependencies = []`；支持公网只读演示模式（`AGENT_MINI_DEMO_READONLY=true` 锁定写操作返回结构化 `403`）；内置结构感知递归切分器、多存储一致性对账与 WAL 崩溃恢复，配套 **53 项前端 Vitest 单测**与 **592 项后端 pytest / E2E 测试**。
 
 ## 工作台实机界面
 
-> 以下截图均来自本地离线模式（零外部 API 费用），演示语料包含《Hello 算法》中文 TypeScript 版、浙大《大模型基础》RAG / Prompt 章节与香港生成式 AI 官方指引（合计 507 页）。
+> 以下截图均来自本地离线模式（零外部 API 费用），中文演示语料包含《Hello 算法》TypeScript 版、浙大《大模型基础》RAG / Prompt 章节与香港生成式 AI 官方指引（共 507 页，67 道人工核验基准题）。
 
-### 1. 多轮流式问答与 PDF 物理页标黄联动
-点击任意引用角标，右侧自动切换对应 PDF、跳至精准物理页并高亮命中原文，支持页码直达、适应宽度与逐处高亮定位：
+### 1. 多轮流式问答、可拖拽分栏与 PDF 物理页标黄联动
+点击任意引用角标，右侧自动切换对应 PDF、跳至精准物理页并高亮命中原文，支持页码直达、适应宽度、逐处高亮切换与拖拽调节左右栏宽：
 
 ![知识问答与 PDF 物理页联动](docs/assets/workbench-workspace.png)
 
 ### 2. 检索过程耗时瀑布与排名变化追踪
-类似浏览器开发者工具的阶段耗时瀑布图，悬停或点击即可查看每步详情、命中数量与精排预热降级状态：
+类似浏览器 DevTools 的阶段耗时瀑布图，悬停或点击即可查看每步耗时占比、候选数量、排名跃迁及精排预热回退状态：
 
 ![检索过程追踪瀑布图](docs/assets/workbench-traces.png)
 
-### 3. 基准测试集离线效果评测
-6 项核心评测指标以 3×2 通俗中文卡片展示，支持按「仅看未命中 / 偏差」快速定位问题用例：
+### 3. 内存级临时调参、本地精排开关与 A/B 跑分对比
+无需改写配置文件或重建索引，即可在 2×2 抽屉内动态调整融合权重、拒答门槛、初筛倍数与本地精排开关，并直观对比两轮实验的指标涨跌、纯推理耗时差异与逐题变好/退化明细：
 
-![效果评测看板](docs/assets/workbench-evaluation.png)
+![临时调参与 A/B 差异对比](docs/assets/workbench-evaluation.png)
+
+### 4. 原生 SVG「准度 vs 纯耗时」权衡散点图与报告导出
+累计跑过 2 轮以上即可展开零依赖原生 SVG 散点图，支持切换 5 项纵轴指标、自动标出帕累托「甜点前沿」，并一键下载/复制结构化 Markdown 实验报告：
+
+![多轮实验权衡散点图与速览矩阵](docs/assets/workbench-evaluation-tradeoff.png)
+
+## 结构化切分实证对比（本地离线基准）
+
+通过工作台 A/B 对比发现旧版固定 `1000` 字硬切存在跨页污染与精排超长截断问题，升级为按 **页码标记 → Markdown 标题 → 空行段落 → 换行/表格行 → 中英文句号 → 逗号/空白** 优先的结构感知切分器（`recursive-structured-v2`）并经 `500 / 800 / 1000` 对照实验锁定默认上限 `1000 / 100`：
+
+| 测试集 | 对比方案 | Hit@5 | MRR | PDF 页码命中 | 证据原文覆盖 | 纯评测耗时 |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: |
+| **中文技术集（67 题）** | 旧版硬切（关精排） | `91.0%` | `91.0%` | `86.9%` | `64.4%` | `4.95 s` |
+| **中文技术集（67 题）** | 旧版硬切（开本地精排） | `91.0%` | `89.6%` *(微跌)* | `88.5%` | `66.8%` | `39.5 s` |
+| **中文技术集（67 题）** | **结构化切分（关精排）** | `91.0%` | `91.0%` | **`88.5%` (+1.6%)** | `62.2%` | `5.85 s` |
+| **中文技术集（67 题）** | **结构化切分（开本地精排）** | `91.0%` | **`91.0%` (零退化)** | **`91.8%` (+4.9%)** | **`66.5%`** | `40.6 s` |
+| **MMLongBench 英文（13 题）** | 旧版硬切 → **结构化切分** | `92.3%` → **`100.0%`** | `84.6%` → **`92.3%`** | `63.6%` → **`72.7%`** | — | `0.41 s` → `0.49 s` |
 
 ## 系统架构一览
 
 ```mermaid
 flowchart LR
     U[Vue 3 + TS 工作台] -->|SSE 流式问答 / REST| API[FastAPI 后端适配层]
-    U -->|PDF 物理页渲染与高亮| PDFJS[pdfjs-dist 离线 Worker]
+    U -->|PDF 物理页渲染与标黄| PDFJS[pdfjs-dist 离线 Worker]
     API --> SVC[DashboardService / RetrievalPipeline]
     API --> MCP[MCP JSON-RPC 2.0 Server]
     SVC --> VEC[向量索引 Chroma / Qdrant]
     SVC --> BM25[关键词索引 BM25]
+    SVC --> RERANK[可选本地 Cross-Encoder 进程缓存]
     SVC --> META[SQLite + 清单 + WAL 崩溃恢复]
     SVC --> TRACE[JSONL 检索与摄取追踪日志]
 ```
@@ -40,7 +67,7 @@ flowchart LR
 ## 本地快速体验（3 步启动）
 
 ```powershell
-# 1. 安装后端依赖（开发 + PDF 解析 + Web 接口）
+# 1. 安装后端依赖（开发 + PDF 解析 + Web 接口；需要本地精排可追加 rerank）
 .\.venv\Scripts\python.exe -m pip install -e ".[dev,pdf,web]"
 
 # 2. 安装前端依赖、跑单元测试并构建
@@ -52,9 +79,18 @@ npm --prefix frontend run build
 powershell -ExecutionPolicy Bypass -File scripts\run_web.ps1 -Mode prod -SeedDemo
 ```
 
+运行全仓自动化验证（Ruff + 592 项 pytest + 构建 + 4 项 E2E）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\verify.ps1
+```
+
 > 核心运行时依赖保持为空（`pyproject.toml` 中 `dependencies = []`），PDF 解析、精排、评测、Dashboard 与 Web 接口均作为可选依赖按需安装；启动时追加 `-DemoReadOnly` 可开启只读演示模式（锁定所有写操作返回结构化 `403`）。
 
 ---
+
+<details>
+<summary><strong>展开查看：完整后端能力清单、CLI 用法、外部服务配置与早期阶段校准记录</strong></summary>
 
 ## 核心工程能力与项目背景
 
@@ -547,6 +583,8 @@ Dense confidence 的正例最低 `0.49345` 与负例最高 `0.50195` 重叠，�
 
 公开样本暴露了阈值外推边界：两个正例被 `min_rerank_score=-3.0` 拒绝（MML `-3.0318`、Finance `-5.8116`），同时 MML 的两个难负例因与正文高度相似而被放行（`1.6995/1.1555`）。因此不直接下调生产阈值；后续应增加 chunk/page 级证据标注与更多语义负例，再评估分数据域阈值或独立 answerability verifier。本轮实现与记录后的完整离线验证通过 Ruff check/format、457 个 pytest、sdist/wheel build 和 4 个离线 E2E。
 
+</details>
+
 ---
 
 ## 阶段 I 专项：FastAPI + Vue 3 + TypeScript 可观测 Web 全栈工作台
@@ -609,10 +647,10 @@ $env:AGENT_MINI_DEMO_READONLY = "true"
 
 ### 5. 六大前端工作台模块
 
-1. **溯源问答与 PDF 联动工作台（`/`）**：原生 `fetch + ReadableStream` 自研 SSE 解析与 `AbortController` 中断控制，实时展示检索阶段进度条、生成答案或离线证据摘要、可解释拒答卡片，以及基于 `pdfjs-dist` 的 PDF 物理页渲染、文本高亮叠加与分块原文对照抽屉。
+1. **溯源问答与 PDF 联动工作台（`/`）**：原生 `fetch + ReadableStream` 自研 SSE 解析与 `AbortController` 中断控制，实时展示检索阶段进度条、生成答案或离线证据摘要、可解释拒答卡片，以及基于 `pdfjs-dist` 的 PDF 物理页渲染、文本高亮叠加、分块原文对照抽屉、键盘快捷键与 Pointer Events 可拖拽持久化双栏。
 2. **检索链路可观测面板（`/traces`）**：阶段耗时瀑布图 + Dense / BM25 / RRF / Rerank 排名跃迁对比矩阵 + Cross-Encoder `warming_up` 非阻塞回退提示 + JSONL 损坏行容错告警。
 3. **文档库与摄取中心（`/documents`）**：Collection 筛选、解析器徽章（`markitdown` / `pymupdf` / `hybrid` 物理页映射统计）、分块检视器、PDF 拖拽上传（只读模式自动锁定）与摄取 Trace。
 4. **多存储一致性对账与崩溃恢复看板（`/consistency`）**：可视化呈现 SQLite、IndexManifest、Vector Store 与 BM25 四方对齐健康度，提供 Reconcile 对账、Repair 修复与 WAL 挂起事务恢复。
 5. **MCP JSON-RPC 2.0 协议沙盒（`/mcp`）**：内置 `initialize`、`tools/list`、`tools/call (query_knowledge_hub)` 与错误边界模板，实时对比原始 JSON-RPC、Markdown 渲染与 `structuredContent`。
-6. **评测基准看板（`/evaluation`）**：选择 `data/golden/*.jsonl` 运行离线轻量评测，展示 `Hit@K`、`MRR`、`Page Hit`、`source_coverage`、`no_answer_correct` 与逐条 Case 明细。
+6. **评测基准与调参对比看板（`/evaluation`）**：支持选择本地基准集运行离线评测；内置 2×2 内存级临时调参抽屉（融合权重、拒答门槛、初筛放大倍数与本地精排开关，缺依赖时自动置灰）、本地跑分留存、A/B 指标/耗时/逐题差异对比、原生 SVG「准度 vs 纯耗时」帕累托甜点散点图，以及一键导出 Markdown 实验报告。
 
