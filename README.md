@@ -174,6 +174,7 @@ powershell -ExecutionPolicy Bypass -File scripts\verify.ps1
 - hybrid 不改变默认模式：它已改善叙述型 PDF 页定位，但财务表格的证据召回仍取决于检索排序；扫描表格、页眉页脚和高级版面还原仍需后续增强。
 - 项目不进行商业发布，因此 PyMuPDF 的商业许可证不是当前项目风险；若未来改为商业分发，需重新复核适用许可。
 - 当前 CLI 支持单文件摄取，目录批量摄取后续扩展。
+- **格式范围与多格式扩展说明**：当前版本聚焦 PDF（严格校验 `.pdf` 扩展名与 `%PDF-` 文件头），把物理页码映射、页眉页脚去噪与右侧跳页标黄做深；加载层已抽象为统一 `BaseLoader` 接口（`src/agent_mini/ingestion/loaders/base.py`），后续若扩展 TXT / Markdown / Word / Excel，只需实现对应加载器并输出统一 `Document`（项目已装 `markitdown` 可转换常见 Office 文档，纯文本无需额外依赖），下游切分、混合索引、Trace 与 MCP 均可直接复用，前端右侧按文档类型切换正文高亮或分块对照视图即可。
 
 ## 本地查询
 
@@ -327,7 +328,20 @@ Server 从 stdin 读取一行一个 JSON-RPC 2.0 请求，并只向 stdout 写�
   - `grounded_qa_with_citations(question, collection?)`：严格基于检索与页码引用的问答工作流模板。
   - `compare_documents(topic, doc_a, doc_b)`：双文档单文件定向检索与对比表格模板。
 
-所有上述方法均可在 Web 工作台的「工具调试 (MCP)」页在线交互验证。
+所有上述方法均可在 Web 工作台的「工具调试 (MCP)」页在线交互验证。外部客户端（如 Cursor、Claude Desktop、OpenCode）挂载示例：
+
+```json
+{
+  "mcpServers": {
+    "citelens": {
+      "command": "<path-to-repo>\\.venv\\Scripts\\python.exe",
+      "args": ["<path-to-repo>\\scripts\\mcp_server.py"]
+    }
+  }
+}
+```
+
+入口脚本在非项目目录启动时会自动锚定仓库根目录的数据与日志路径，并在 Windows 上强制启用 UTF-8 Stdio 传输。
 
 ## 本地 Streamlit Dashboard
 
