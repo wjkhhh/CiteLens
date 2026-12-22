@@ -37,7 +37,7 @@ const presets: PresetTemplate[] = [
     label: '2. 查看可用工具',
     methodTag: 'tools/list',
     desc: '查询当前知识库服务向外暴露了哪些工具、每个工具的功能说明和参数格式（JSON Schema）。',
-    expectHint: '返回 query_knowledge_hub 工具定义与入参约束，供大模型客户端自动识别调用。',
+    expectHint: '返回 query_knowledge_hub、list_collections 与 get_document_summary 三项只读工具定义。',
     payload: {
       jsonrpc: '2.0',
       id: 2,
@@ -46,34 +46,71 @@ const presets: PresetTemplate[] = [
     },
   },
   {
-    key: 'tools_call',
-    label: '3. 调用知识库检索',
-    methodTag: 'tools/call',
-    desc: '模拟大模型客户端真正调用 query_knowledge_hub 工具，从指定文档分组检索相关片段并带回引用来源。',
-    expectHint: '同时返回给大模型读的 Markdown 文本（阅读视图）与给程序解析的结构化字段（结构化数据）。',
+    key: 'list_collections',
+    label: '3. 列出文档集合',
+    methodTag: 'list_collections',
+    desc: '调用只读工具 list_collections，获取当前已入库的全部文档分组、文档数、分块数与文件名清单。',
+    expectHint: '帮助 AI 客户端在检索前先摸清有哪些 collection，再按分组精准提问。',
     payload: {
       jsonrpc: '2.0',
       id: 3,
       method: 'tools/call',
       params: {
+        name: 'list_collections',
+        arguments: {
+          include_documents: true,
+        },
+      },
+    },
+  },
+  {
+    key: 'get_document_summary',
+    label: '4. 查看文档摘要',
+    methodTag: 'get_document_summary',
+    desc: '按文件名或文档 ID 调用 get_document_summary，返回文档页数、解析器、分块数与开头片段摘录。',
+    expectHint: '返回文档元信息与前 2 段内容预览，适合快速确认一份资料的主题与目录结构。',
+    payload: {
+      jsonrpc: '2.0',
+      id: 4,
+      method: 'tools/call',
+      params: {
+        name: 'get_document_summary',
+        arguments: {
+          source: 'Hello_Algo_TS.pdf',
+          max_chunks: 2,
+        },
+      },
+    },
+  },
+  {
+    key: 'tools_call',
+    label: '5. 调用知识库检索',
+    methodTag: 'query_knowledge_hub',
+    desc: '模拟大模型客户端真正调用 query_knowledge_hub 工具，从指定文档分组检索相关片段并带回引用来源。',
+    expectHint: '同时返回给大模型读的 Markdown 文本（阅读视图）与给程序解析的结构化字段（结构化数据）。',
+    payload: {
+      jsonrpc: '2.0',
+      id: 5,
+      method: 'tools/call',
+      params: {
         name: 'query_knowledge_hub',
         arguments: {
-          query: '混合检索 RRF 融合与精排机制是什么？',
+          query: '开放寻址哈希表为什么不能直接删除元素？TOMBSTONE 懒删除怎么解决？',
           top_k: 3,
-          collection: 'default',
+          collection: 'cn-tech-docs',
         },
       },
     },
   },
   {
     key: 'invalid_method',
-    label: '4. 测试无效方法',
+    label: '6. 测试无效方法',
     methodTag: '-32601',
     desc: '故意发送一个不存在的方法名，验证服务端能否按 JSON-RPC 2.0 规范返回标准错误码而不是崩溃。',
     expectHint: '返回包含 code: -32601 (Method not found) 的标准 error 响应对象。',
     payload: {
       jsonrpc: '2.0',
-      id: 4,
+      id: 6,
       method: 'tools/nonexistent',
       params: {},
     },
@@ -82,9 +119,9 @@ const presets: PresetTemplate[] = [
 
 const activePreset = ref<string>('tools_call')
 const activePresetInfo = computed(
-  () => presets.find((p) => p.key === activePreset.value) ?? presets[2]!,
+  () => presets.find((p) => p.key === activePreset.value) ?? presets[4]!,
 )
-const requestJson = ref<string>(JSON.stringify(presets[2]!.payload, null, 2))
+const requestJson = ref<string>(JSON.stringify(presets[4]!.payload, null, 2))
 const running = ref(false)
 const parseError = ref<string | null>(null)
 const rpcResult = ref<McpRpcEnvelope | null>(null)

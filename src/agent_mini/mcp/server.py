@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import sys
 from collections.abc import Callable, Iterable
+from pathlib import Path
 from typing import Any, TextIO
 
 from agent_mini.retrieval.pipeline import RetrievalPipeline, RetrievalResponse
@@ -13,10 +14,12 @@ from agent_mini.retrieval.pipeline import RetrievalPipeline, RetrievalResponse
 JSONRPC_VERSION = "2.0"
 PROTOCOL_VERSION = "2025-06-18"
 TOOL_NAME = "query_knowledge_hub"
+LIST_COLLECTIONS_TOOL_NAME = "list_collections"
+GET_DOCUMENT_SUMMARY_TOOL_NAME = "get_document_summary"
 
 
 class McpServer:
-    """Handles the MVP MCP methods required by Stage E."""
+    """Handles MCP JSON-RPC methods and read-only knowledge hub tools."""
 
     def __init__(
         self,
@@ -24,11 +27,15 @@ class McpServer:
         *,
         default_top_k: int = 5,
         default_collection: str = "default",
+        list_documents_fn: Callable[[str | None], list[dict[str, Any]]] | None = None,
+        get_document_fn: Callable[[str], dict[str, Any] | None] | None = None,
     ) -> None:
         self._pipeline_factory = pipeline_factory
         self._pipeline: RetrievalPipeline | None = None
         self.default_top_k = default_top_k
         self.default_collection = default_collection
+        self._list_documents_fn = list_documents_fn
+        self._get_document_fn = get_document_fn
 
     def handle_message(
         self,
@@ -53,7 +60,16 @@ class McpServer:
             if method == "initialize":
                 return _result(request_id, self._initialize(params))
             if method == "tools/list":
-                return _result(request_id, {"tools": [_query_tool_schema()]})
+                return _result(
+                    request_id,
+                    {
+                        "tools": [
+                            _query_tool_schema(),
+                            _list_collections_tool_schema(),
+                            _get_document_summary_tool_schema(),
+                        ]
+                    },
+                )
             if method == "tools/call":
                 return _result(request_id, self._call_tool(params))
             return _error(request_id, -32601, f"Method not found: {method}")
@@ -79,11 +95,18 @@ class McpServer:
     def _call_tool(self, params: dict[str, Any]) -> dict[str, Any]:
         name = params.get("name")
         arguments = params.get("arguments", {})
-        if name != TOOL_NAME:
-            raise ValueError(f"Unknown tool: {name}")
         if not isinstance(arguments, dict):
             raise ValueError("Tool arguments must be an object.")
 
+        if name == TOOL_NAME:
+            return self._call_query_tool(arguments)
+        if name == LIST_COLLECTIONS_TOOL_NAME:
+            return self._call_list_collections_tool(arguments)
+        if name == GET_DOCUMENT_SUMMARY_TOOL_NAME:
+            return self._call_get_document_summary_tool(arguments)
+        raise ValueError(f"Unknown tool: {name}")
+
+    def _call_query_tool(self, arguments: dict[str, Any]) -> dict[str, Any]:
         query = arguments.get("query")
         if not isinstance(query, str) or not query.strip():
             raise ValueError("query must be a non-empty string.")
@@ -99,6 +122,145 @@ class McpServer:
             collection=collection or None,
         )
         return _tool_result(response)
+
+    def _call_list_collections_tool(self, arguments: dict[str, Any]) -> dict[str, Any]:
+        include_documents = arguments.get("include_documents", True)
+        if not isinstance(include_documents, bool):
+            raise ValueError("include_documents must be a boolean.")
+
+        documents = self._list_documents_fn(None) if self._list_documents_fn is not None else []
+        grouped: dict[str, list[dict[str, Any]]] = {}
+        for doc in documents:
+            coll = str(doc.get("collection") or "default")
+            grouped.setdefault(coll, []).append(doc)
+
+        collections_payload: list[dict[str, Any]] = []
+        for coll in sorted(grouped):
+            items = grouped[coll]
+            entry: dict[str, Any] = {
+                "collection": coll,
+                "document_count": len(items),
+                "chunk_count": sum(int(item.get("chunk_count") or 0) for item in items),
+            }
+            if include_documents:
+                entry["documents"] = [
+                    {
+                        "document_id": str(item.get("document_id", "")),
+                        "filename": Path(str(item.get("source_path", ""))).name,
+                        "chunk_count": int(item.get("chunk_count") or 0),
+                    }
+                    for item in items[:20]
+                ]
+            collections_payload.append(entry)
+
+        structured = {
+            "collection_count": len(collections_payload),
+            "total_documents": len(documents),
+            "total_chunks": sum(int(c["chunk_count"]) for c in collections_payload),
+            "collections": collections_payload,
+        }
+        return {
+            "content": [{"type": "text", "text": _format_collections_markdown(structured)}],
+            "structuredContent": structured,
+            "isError": False,
+        }
+
+    def _call_get_document_summary_tool(self, arguments: dict[str, Any]) -> dict[str, Any]:
+        document_id = arguments.get("document_id")
+        source = arguments.get("source")
+        collection = arguments.get("collection")
+        max_chunks = _coerce_bounded_int(
+            arguments.get("max_chunks"), default=2, minimum=1, maximum=5, name="max_chunks"
+        )
+        if document_id is not None and not isinstance(document_id, str):
+            raise ValueError("document_id must be a string.")
+        if source is not None and not isinstance(source, str):
+            raise ValueError("source must be a string.")
+        if collection is not None and not isinstance(collection, str):
+            raise ValueError("collection must be a string.")
+
+        clean_doc_id = (document_id or "").strip()
+        clean_source = (source or "").strip()
+        clean_collection = (collection or "").strip() or None
+        if not clean_doc_id and not clean_source:
+            raise ValueError("Either document_id or source must be provided.")
+
+        resolved_doc_id = clean_doc_id
+        if not resolved_doc_id and self._list_documents_fn is not None:
+            candidates = self._list_documents_fn(clean_collection)
+            target_lower = clean_source.lower()
+            for item in candidates:
+                src_path = str(item.get("source_path", ""))
+                if src_path.lower() == target_lower or Path(src_path).name.lower() == target_lower:
+                    resolved_doc_id = str(item.get("document_id", ""))
+                    break
+
+        detail = (
+            self._get_document_fn(resolved_doc_id)
+            if resolved_doc_id and self._get_document_fn is not None
+            else None
+        )
+        if not detail:
+            structured = {
+                "found": False,
+                "document_id": resolved_doc_id or None,
+                "source": clean_source or None,
+                "collection": clean_collection,
+            }
+            return {
+                "content": [
+                    {
+                        "type": "text",
+                        "text": (
+                            f"## Document Summary\n\nDocument not found: "
+                            f"`{clean_doc_id or clean_source}`."
+                        ),
+                    }
+                ],
+                "structuredContent": structured,
+                "isError": False,
+            }
+
+        manifest = detail.get("manifest", {})
+        chunks = detail.get("chunks", [])
+        if not isinstance(manifest, dict):
+            manifest = {}
+        if not isinstance(chunks, list):
+            chunks = []
+
+        first_meta = chunks[0].get("metadata", {}) if chunks and isinstance(chunks[0], dict) else {}
+        source_path = str(manifest.get("source_path", ""))
+        excerpts = []
+        for chunk in chunks[:max_chunks]:
+            if not isinstance(chunk, dict):
+                continue
+            raw_text = str(chunk.get("text") or "").strip()
+            snippet = raw_text[:360] + ("..." if len(raw_text) > 360 else "")
+            meta = chunk.get("metadata", {}) if isinstance(chunk.get("metadata"), dict) else {}
+            excerpts.append(
+                {
+                    "chunk_id": str(chunk.get("chunk_id", "")),
+                    "page": meta.get("page"),
+                    "text": snippet,
+                }
+            )
+
+        structured = {
+            "found": True,
+            "document_id": str(manifest.get("document_id", resolved_doc_id)),
+            "filename": Path(source_path).name if source_path else resolved_doc_id,
+            "source_path": source_path,
+            "collection": str(manifest.get("collection", "default")),
+            "chunk_count": len(chunks),
+            "page_count": first_meta.get("page_count") if isinstance(first_meta, dict) else None,
+            "parser": first_meta.get("parser") if isinstance(first_meta, dict) else None,
+            "excerpts": excerpts,
+        }
+        return {
+            "content": [{"type": "text", "text": _format_document_summary_markdown(structured)}],
+            "structuredContent": structured,
+            "isError": False,
+        }
 
     @property
     def _pipeline_instance(self) -> RetrievalPipeline:
@@ -152,7 +314,7 @@ def _query_tool_schema() -> dict[str, Any]:
     return {
         "name": TOOL_NAME,
         "title": "Query Knowledge Hub",
-        "description": "Query the local agent-mini knowledge hub and return citations.",
+        "description": "Query the local CiteLens knowledge hub and return citations.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -174,6 +336,104 @@ def _query_tool_schema() -> dict[str, Any]:
             "additionalProperties": False,
         },
     }
+
+
+def _list_collections_tool_schema() -> dict[str, Any]:
+    return {
+        "name": LIST_COLLECTIONS_TOOL_NAME,
+        "title": "List Collections",
+        "description": (
+            "List all indexed document collections with document counts and chunk counts."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "include_documents": {
+                    "type": "boolean",
+                    "description": "Whether to include document filenames under each collection.",
+                },
+            },
+            "additionalProperties": False,
+        },
+    }
+
+
+def _get_document_summary_tool_schema() -> dict[str, Any]:
+    return {
+        "name": GET_DOCUMENT_SUMMARY_TOOL_NAME,
+        "title": "Get Document Summary",
+        "description": (
+            "Retrieve metadata and opening chunk excerpts for an indexed document by "
+            "document_id or source filename."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "document_id": {
+                    "type": "string",
+                    "description": "Indexed document SHA256 ID.",
+                },
+                "source": {
+                    "type": "string",
+                    "description": "Document filename (e.g. Hello_Algo_TS.pdf) or source path.",
+                },
+                "collection": {
+                    "type": "string",
+                    "description": "Optional collection filter when resolving by source.",
+                },
+                "max_chunks": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 5,
+                    "description": "Number of opening chunks to preview (1-5, default 2).",
+                },
+            },
+            "additionalProperties": False,
+        },
+    }
+
+
+def _format_collections_markdown(structured: dict[str, Any]) -> str:
+    collections = structured.get("collections", [])
+    if not collections:
+        return "## Indexed Collections\n\nNo indexed collections found."
+    lines = [
+        "## Indexed Collections",
+        "",
+        f"Total: **{structured['collection_count']}** collections, "
+        f"**{structured['total_documents']}** documents, "
+        f"**{structured['total_chunks']}** chunks.",
+        "",
+    ]
+    for item in collections:
+        lines.append(
+            f"- **{item['collection']}**: {item['document_count']} docs, "
+            f"{item['chunk_count']} chunks"
+        )
+        for doc in item.get("documents", []):
+            lines.append(f"  - `{doc['filename']}` ({doc['chunk_count']} chunks)")
+    return "\n".join(lines)
+
+
+def _format_document_summary_markdown(structured: dict[str, Any]) -> str:
+    lines = [
+        f"## Document Summary: {structured['filename']}",
+        "",
+        f"- **Collection**: `{structured['collection']}`",
+        f"- **Document ID**: `{structured['document_id']}`",
+        f"- **Chunks**: {structured['chunk_count']}",
+    ]
+    if structured.get("page_count") is not None:
+        lines.append(f"- **Pages**: {structured['page_count']}")
+    if structured.get("parser"):
+        lines.append(f"- **Parser**: `{structured['parser']}`")
+    excerpts = structured.get("excerpts", [])
+    if excerpts:
+        lines.extend(["", "### Opening Excerpts", ""])
+        for idx, ex in enumerate(excerpts, start=1):
+            page_tag = f" (p.{ex['page']})" if ex.get("page") is not None else ""
+            lines.extend([f"{idx}. `{ex['chunk_id']}`{page_tag}", "", str(ex["text"]), ""])
+    return "\n".join(lines).strip()
 
 
 def _tool_result(response: RetrievalResponse) -> dict[str, Any]:
@@ -247,6 +507,23 @@ def _coerce_top_k(value: object, default: int) -> int:
         raise ValueError("top_k must be an integer.")
     if value < 1:
         raise ValueError("top_k must be greater than or equal to 1.")
+    return value
+
+
+def _coerce_bounded_int(
+    value: object,
+    *,
+    default: int,
+    minimum: int,
+    maximum: int,
+    name: str,
+) -> int:
+    if value is None:
+        return default
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"{name} must be an integer.")
+    if value < minimum or value > maximum:
+        raise ValueError(f"{name} must be between {minimum} and {maximum}.")
     return value
 
 

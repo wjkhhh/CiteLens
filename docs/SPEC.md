@@ -99,9 +99,9 @@ M2 用于增强可视化、评估和检索质量：
 - Loader 输出统一 `Document` 对象，至少包含 `id`、`source`、`text`、`metadata`。
 - metadata 至少包含 `source_path`、`doc_type`、`page` 或等价定位信息、标题/层级信息、图片引用列表。
 - Loader 不负责切分，只负责格式统一、结构抽取和引用收集。
-- Splitter 当前默认使用无外部依赖的 `RecursiveSplitter`；LangChain `RecursiveCharacterTextSplitter` 作为后续可替换实现。
+- Splitter 当前默认使用无外部依赖的结构感知递归切分器 `RecursiveSplitter`（`recursive-structured-v2`，按页码标记/标题/段落/换行/句界优先切分，块长与重叠通过 `ingestion.chunk_size` / `chunk_overlap` 配置）。
 - Chunk 必须保留稳定定位信息，例如 `source`、`chunk_index`、`start_offset`、`end_offset`。
-- Transform 在 MVP 只保留规则清洗和 metadata 规范化；ChunkRefiner、OCR、ImageCaptioning 放入后续扩展。
+- Transform 阶段已内置零外部依赖的规则清洗 `clean_pdf_pages`（自动识别多页 PDF 重复页眉页脚、孤立页码行与不可见控制字符并安全剥离）；基于 LLM 的 ChunkRefiner 与 OCR 继续保持可选/后续扩展。
 - Image Caption 不应默认直接污染正文检索字段；应保留为 `image_captions` 或 metadata，并由配置决定是否参与检索。
 - Embed 与 Upsert 应支持批处理、幂等 upsert、metadata 写入和失败回退。
 - Dense 向量当前默认写入本地 JSON 版 `ChromaStore`，保留 `BaseVectorStore` 接口以便后续替换为真实 Chroma。
@@ -113,7 +113,7 @@ M2 用于增强可视化、评估和检索质量：
 - 查询链路默认假设上游 MCP Client 已完成会话上下文补全和指代消歧。
 - QueryProcessor 负责关键词提取、过滤条件解析和查询结构构造。
 - DenseRetriever 通过 Embedding + VectorStore 查询语义相似 Chunk。
-- SparseRetriever 通过 BM25 查询关键词候选，并能根据 chunk id 回查文本和 metadata。
+- SparseRetriever 通过 BM25 查询关键词候选，支持零依赖中英文二元组分词与轻量疑问/助词停用词过滤（`cjk-bigram-stopwords-v3`，自动迁移旧索引），并能根据 chunk id 回查文本和 metadata。
 - Fusion 使用 RRF（Reciprocal Rank Fusion）融合 Dense 与 Sparse 结果。
 - MVP 默认策略为 hybrid；dense only、sparse only、hybrid + rerank 可配置预留。
 - Rerank 支持三种模式：none、Cross-Encoder、LLM Rerank；可配置原 fusion 与 reranker 排名的加权 RRF，默认权重 `0.0` 保持纯 reranker 兼容行为。
@@ -129,8 +129,7 @@ M2 用于增强可视化、评估和检索质量：
 - 本地传输协议优先采用 Stdio。
 - stdout 仅输出合法 MCP 消息，日志和调试信息必须输出到 stderr 或日志文件。
 - 支持 JSON-RPC 2.0 协议处理和 `initialize` 阶段能力协商。
-- MVP 至少暴露 `query_knowledge_hub(query, top_k?, collection?)`。
-- M1/M2 可继续暴露 `list_collections()`、`get_document_summary(document_id | source_path)`。
+- MCP Server 已暴露三项只读工具：`query_knowledge_hub(query, top_k?, collection?)`、`list_collections(include_documents?)` 与 `get_document_summary(document_id? | source?, collection?, max_chunks?)`，同时服务 Stdio 与 FastAPI `/api/mcp/rpc` 协议沙盒。
 - MCP Tool 返回应优先包含清晰 Markdown 文本，并附带结构化 citations。
 - 对支持多模态内容的 Client，可在 M2 返回图片资源链接或图片内容作为补充。
 

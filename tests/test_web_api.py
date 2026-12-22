@@ -1002,10 +1002,45 @@ def test_mcp_rpc_initialize_tools_list_call_and_unknown_method(
         )
         assert listed.status_code == 200
         tools = listed.json()["response"]["result"]["tools"]
-        assert [tool["name"] for tool in tools] == ["query_knowledge_hub"]
+        assert [tool["name"] for tool in tools] == [
+            "query_knowledge_hub",
+            "list_collections",
+            "get_document_summary",
+        ]
         schema = tools[0]["inputSchema"]
         assert set(schema["properties"]) == {"query", "top_k", "collection"}
         assert schema["required"] == ["query"]
+
+        collections_call = client.post(
+            "/api/mcp/rpc",
+            json={
+                "jsonrpc": "2.0",
+                "id": 21,
+                "method": "tools/call",
+                "params": {"name": "list_collections", "arguments": {}},
+            },
+        )
+        assert collections_call.status_code == 200
+        coll_structured = collections_call.json()["response"]["result"]["structuredContent"]
+        assert coll_structured["collection_count"] >= 1
+        assert coll_structured["total_documents"] >= 1
+
+        summary_call = client.post(
+            "/api/mcp/rpc",
+            json={
+                "jsonrpc": "2.0",
+                "id": 22,
+                "method": "tools/call",
+                "params": {
+                    "name": "get_document_summary",
+                    "arguments": {"document_id": indexed_env.document_id, "max_chunks": 1},
+                },
+            },
+        )
+        assert summary_call.status_code == 200
+        summary_structured = summary_call.json()["response"]["result"]["structuredContent"]
+        assert summary_structured["found"] is True
+        assert summary_structured["document_id"] == indexed_env.document_id
 
         called = client.post(
             "/api/mcp/rpc",

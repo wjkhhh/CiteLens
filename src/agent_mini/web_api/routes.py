@@ -81,10 +81,16 @@ def build_api_router(
             raise DemoReadOnlyError()
 
     def build_mcp_server() -> McpServer:
+        def get_doc_payload(document_id: str) -> dict[str, Any] | None:
+            res = service.get_document(document_id)
+            return res.payload if res.status == "ok" else None
+
         return McpServer(
             pipeline_factory=lambda: service.factories.retrieval_pipeline(service.settings),
             default_top_k=service.settings.retrieval_top_k,
             default_collection=service.settings.default_collection,
+            list_documents_fn=service.list_documents,
+            get_document_fn=get_doc_payload,
         )
 
     @router.get("/health")

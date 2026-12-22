@@ -11,7 +11,7 @@
 - **流式溯源问答与 PDF 物理页标黄联动**：基于原生 `fetch + ReadableStream` 实现自定义 SSE 帧解析与 `AbortController` 请求取消；集成离线 `pdfjs-dist` 渲染器，通过取消在途渲染任务避免快切页的 Canvas 并发冲突，支持点击引用角标精准跳页、文本层自动标黄、快捷键操作以及基于 Pointer Events 的可拖拽持久化双栏。
 - **零外部图表库的可观测可视化**：手写响应式原生 SVG 实现检索阶段耗时瀑布图、多路召回至精排的排名跃迁对比，以及多轮实验「准度 vs 纯耗时」权衡散点图（内置帕累托甜点前沿计算与 CPU 毫秒抖动容差），并封装无障碍通用下拉组件 `UiSelect` 统一全站交互体验。
 - **安全的内存级调参、A/B 差异对比与实验闭环**：在「效果评测」看板支持不改磁盘配置的 4 项临时试跑参数（融合权重、拒答门槛、初筛倍数、本地精排开关，缺少精排依赖时自动置灰拦截）；服务端实现 Cross-Encoder 进程内内存复用与评测前显式预热，拆分统计预热与纯评测耗时；前端支持 `localStorage` 配额自降级留存、逐题变好/退化筛选及一键导出 Markdown 实验报告。
-- **离线零强依赖与高可信工程底座**：`pyproject.toml` 核心运行时保持 `dependencies = []`；支持公网只读演示模式（`AGENT_MINI_DEMO_READONLY=true` 锁定写操作返回结构化 `403`）；内置结构感知递归切分器、多存储一致性对账与 WAL 崩溃恢复，配套 **53 项前端 Vitest 单测**与 **592 项后端 pytest / E2E 测试**。
+- **离线零强依赖与高可信工程底座**：`pyproject.toml` 核心运行时保持 `dependencies = []`；支持公网只读演示模式（`AGENT_MINI_DEMO_READONLY=true` 锁定写操作返回结构化 `403`）；内置**规则版 PDF 页眉页脚去噪**、**结构感知递归切分**、**BM25 双语停用词过滤**、**MCP 三只读工具**（`query_knowledge_hub` / `list_collections` / `get_document_summary`）、多存储一致性对账与 WAL 崩溃恢复，配套 **53 项前端 Vitest 单测**与 **596 项后端 pytest / E2E 测试**。
 
 ## 工作台实机界面
 
@@ -79,7 +79,7 @@ npm --prefix frontend run build
 powershell -ExecutionPolicy Bypass -File scripts\run_web.ps1 -Mode prod -SeedDemo
 ```
 
-运行全仓自动化验证（Ruff + 592 项 pytest + 构建 + 4 项 E2E）：
+运行全仓自动化验证（Ruff + pytest + 构建 + 4 项 E2E）：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\verify.ps1
@@ -651,6 +651,6 @@ $env:AGENT_MINI_DEMO_READONLY = "true"
 2. **检索链路可观测面板（`/traces`）**：阶段耗时瀑布图 + Dense / BM25 / RRF / Rerank 排名跃迁对比矩阵 + Cross-Encoder `warming_up` 非阻塞回退提示 + JSONL 损坏行容错告警。
 3. **文档库与摄取中心（`/documents`）**：Collection 筛选、解析器徽章（`markitdown` / `pymupdf` / `hybrid` 物理页映射统计）、分块检视器、PDF 拖拽上传（只读模式自动锁定）与摄取 Trace。
 4. **多存储一致性对账与崩溃恢复看板（`/consistency`）**：可视化呈现 SQLite、IndexManifest、Vector Store 与 BM25 四方对齐健康度，提供 Reconcile 对账、Repair 修复与 WAL 挂起事务恢复。
-5. **MCP JSON-RPC 2.0 协议沙盒（`/mcp`）**：内置 `initialize`、`tools/list`、`tools/call (query_knowledge_hub)` 与错误边界模板，实时对比原始 JSON-RPC、Markdown 渲染与 `structuredContent`。
+5. **MCP JSON-RPC 2.0 协议沙盒（`/mcp`）**：内置 `initialize`、`tools/list`、`query_knowledge_hub`、`list_collections`、`get_document_summary` 与错误边界共 6 套预设模板，实时对比原始 JSON-RPC、Markdown 渲染与 `structuredContent`。
 6. **评测基准与调参对比看板（`/evaluation`）**：支持选择本地基准集运行离线评测；内置 2×2 内存级临时调参抽屉（融合权重、拒答门槛、初筛放大倍数与本地精排开关，缺依赖时自动置灰）、本地跑分留存、A/B 指标/耗时/逐题差异对比、原生 SVG「准度 vs 纯耗时」帕累托甜点散点图，以及一键导出 Markdown 实验报告。
 

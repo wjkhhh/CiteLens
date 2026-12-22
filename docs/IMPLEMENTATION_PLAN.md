@@ -246,3 +246,10 @@ rebuild-by-source 不承担首次摄取；source_missing 返回后不改变存�
 - [x] 复现：设置 `HF_HUB_OFFLINE=1`、`TRANSFORMERS_OFFLINE=1`，使用 `evaluate_finance_rerankers.py evaluate --candidate-selection-profile finance_period --candidate-pool 15 --rank-constant 60 --top-k 3`；完整两组命令和验收见 [财务校准记录](FINANCE_RERANKER_CALIBRATION.md#2026-09-06-财务期间候选选择m2)。固定快照只读，无下载、外部 API 或 Qdrant 写入。
 - [x] Python 3.11.7 下完整验证通过：Ruff check/format（178 files）、560 tests、sdist/wheel build 和 4 E2E 全通过。
 - [ ] 下一任务：评估财务/表格 reranker 并扩充公司、年份、表格及语义负例；当前小样本、来源年份偏差及词元覆盖指标不能保证最终答案正确，不据此放宽阈值。
+
+## 13. 阶段 I 专项：CiteLens Web 全栈工作台、切分去噪与 MCP 三工具收口
+
+- [x] 新增 FastAPI 后端适配层（`src/agent_mini/web_api/`，作为 `[project.optional-dependencies] web` 引入，保持核心 `dependencies = []`），覆盖只读演示模式（`AGENT_MINI_DEMO_READONLY=true` 写操作统一返回结构化 `403`）、SSE 流式检索问答、安全 PDF 预览、Trace 查询、一致性维护、MCP RPC 转发与 SPA 静态托管。
+- [x] 搭建 Vue 3 + TypeScript + Pinia + Vite + `pdfjs-dist` 六大工作台页面，完成自研 SSE 帧解析与中断、PDF 物理页跳页标黄与 Canvas 并发渲染取消、Pointer Events 可拖拽双栏、无障碍自定义 `UiSelect`、纯原生 SVG 耗时瀑布与帕累托甜点散点图、2×2 内存级临时调参抽屉（含本地精排开关、无依赖自动置灰、进程内缓存复用与预热/纯推理耗时拆分）、A/B 差异对比与 Markdown 报告导出。
+- [x] 升级结构感知递归切分器（`recursive-structured-v2`，接入 `ingestion.chunk_size` / `chunk_overlap` 配置）、新增零依赖多页 PDF 规则去噪（`clean_pdf_pages`）与 BM25 双语轻量停用词过滤（`cjk-bigram-stopwords-v3`）。
+- [x] 扩展 MCP Server 只读工具集：在 `query_knowledge_hub` 之外新增 `list_collections` 与 `get_document_summary`，并同步更新 Web MCP 调试沙盒 6 套预设模板、对外品牌 `CiteLens`、高清截图与 8 分镜演示动图。

@@ -63,9 +63,89 @@ def test_tools_list_exposes_query_knowledge_hub_schema():
     response = server.handle_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
 
     tools = response["result"]["tools"]
-    assert tools[0]["name"] == "query_knowledge_hub"
+    assert [tool["name"] for tool in tools] == [
+        "query_knowledge_hub",
+        "list_collections",
+        "get_document_summary",
+    ]
     assert tools[0]["inputSchema"]["required"] == ["query"]
     assert tools[0]["inputSchema"]["properties"]["top_k"]["type"] == "integer"
+
+
+def test_list_collections_and_get_document_summary_tools():
+    docs = [
+        {
+            "document_id": "doc-1",
+            "source_path": "data/uploads/cn-tech-docs/Hello_Algo_TS.pdf",
+            "collection": "cn-tech-docs",
+            "chunk_count": 12,
+        }
+    ]
+    details = {
+        "doc-1": {
+            "manifest": {
+                "document_id": "doc-1",
+                "source_path": "data/uploads/cn-tech-docs/Hello_Algo_TS.pdf",
+                "collection": "cn-tech-docs",
+            },
+            "chunks": [
+                {
+                    "chunk_id": "doc-1:0",
+                    "text": "哈希表通过哈希函数映射键到数组桶位。",
+                    "metadata": {"page": "1", "page_count": 359, "parser": "pymupdf"},
+                }
+            ],
+        }
+    }
+    server = McpServer(
+        lambda: FakePipeline(_answerable_response()),
+        list_documents_fn=lambda coll: [d for d in docs if coll is None or d["collection"] == coll],
+        get_document_fn=lambda doc_id: details.get(doc_id),
+    )
+
+    list_resp = server.handle_message(
+        {
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "tools/call",
+            "params": {"name": "list_collections", "arguments": {"include_documents": True}},
+        }
+    )
+    assert list_resp is not None
+    listed = list_resp["result"]["structuredContent"]
+    assert listed["collection_count"] == 1
+    assert listed["collections"][0]["collection"] == "cn-tech-docs"
+    assert listed["collections"][0]["documents"][0]["filename"] == "Hello_Algo_TS.pdf"
+
+    summary_resp = server.handle_message(
+        {
+            "jsonrpc": "2.0",
+            "id": 11,
+            "method": "tools/call",
+            "params": {
+                "name": "get_document_summary",
+                "arguments": {"source": "Hello_Algo_TS.pdf", "max_chunks": 1},
+            },
+        }
+    )
+    assert summary_resp is not None
+    summary = summary_resp["result"]["structuredContent"]
+    assert summary["found"] is True
+    assert summary["filename"] == "Hello_Algo_TS.pdf"
+    assert summary["page_count"] == 359
+    assert len(summary["excerpts"]) == 1
+    assert "哈希表" in summary["excerpts"][0]["text"]
+
+    missing_args = server.handle_message(
+        {
+            "jsonrpc": "2.0",
+            "id": 12,
+            "method": "tools/call",
+            "params": {"name": "get_document_summary", "arguments": {}},
+        }
+    )
+    assert missing_args is not None
+    assert missing_args["error"]["code"] == -32602
 
 
 def test_tools_call_returns_markdown_and_structured_citations():

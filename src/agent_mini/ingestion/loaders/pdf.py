@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Literal, TypedDict
 
 from agent_mini.core.types import Document, ImageCaption
+from agent_mini.ingestion.cleaning import clean_pdf_pages
 from agent_mini.ingestion.file_integrity import compute_file_sha256
 from agent_mini.ingestion.image_caption_service import (
     ImageCaptionExtractionReport,
@@ -97,7 +98,7 @@ class PdfLoader(BaseLoader):
             quality_report,
             parser_details,
         ) = self._convert(pdf_path)
-        pages = _split_pages(raw_text)
+        pages = clean_pdf_pages(_split_pages(raw_text))
         markdown = _to_canonical_markdown(title=pdf_path.stem, pages=pages)
         file_hash = compute_file_sha256(pdf_path)
         image_captions, image_caption_report = self._extract_image_captions(pdf_path)

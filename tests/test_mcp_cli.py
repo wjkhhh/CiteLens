@@ -37,9 +37,14 @@ def test_mcp_cli_loads_explicit_env_before_creating_pipeline(tmp_path, monkeypat
             *,
             default_top_k: int,
             default_collection: str,
+            list_documents_fn=None,
+            get_document_fn=None,
         ) -> None:
             captured["default_top_k"] = default_top_k
             captured["default_collection"] = default_collection
+            captured["has_document_tools"] = callable(list_documents_fn) and callable(
+                get_document_fn
+            )
             self.pipeline_factory = pipeline_factory
 
     def fake_run_stdio_server(server: FakeServer) -> int:
@@ -64,4 +69,5 @@ def test_mcp_cli_loads_explicit_env_before_creating_pipeline(tmp_path, monkeypat
         "api_key": "mcp-secret",
         "default_top_k": 5,
         "default_collection": "default",
+        "has_document_tools": True,
     }
