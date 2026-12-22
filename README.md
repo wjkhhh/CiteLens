@@ -1,10 +1,10 @@
-# agent-mini
+# CiteLens
 
 一个本地优先的**文档知识库检索问答与可观测调试工作台**（Vue 3 + TypeScript + FastAPI + MCP）。
 
 无需外部云账号或数据库，克隆后即可在本地离线运行完整链路：导入 PDF 文档 → 结构化切分与混合检索 → SSE 流式多轮问答与拒答保护 → 点击引用精准跳转 PDF 物理页标黄 → 检索耗时瀑布与排序追踪 → 内存级调参试跑、A/B 对比、帕累托权衡散点图与 Markdown 报告导出。需要更强语义或生成能力时，可通过配置无缝切换至外部向量模型、Qdrant、本地 Cross-Encoder 精排与对话大模型。
 
-![agent-mini 工作台全流程演示](docs/assets/workbench-demo.gif)
+![CiteLens 工作台全流程演示](docs/assets/workbench-demo.gif)
 
 ## 核心工程亮点
 
@@ -85,7 +85,7 @@ powershell -ExecutionPolicy Bypass -File scripts\run_web.ps1 -Mode prod -SeedDem
 powershell -ExecutionPolicy Bypass -File scripts\verify.ps1
 ```
 
-> 核心运行时依赖保持为空（`pyproject.toml` 中 `dependencies = []`），PDF 解析、精排、评测、Dashboard 与 Web 接口均作为可选依赖按需安装；启动时追加 `-DemoReadOnly` 可开启只读演示模式（锁定所有写操作返回结构化 `403`）。
+> 核心运行时依赖保持为空（`pyproject.toml` 中 `dependencies = []`，内部 Python 包名为 `agent_mini`），PDF 解析、精排、评测、Dashboard 与 Web 接口均作为可选依赖按需安装；启动时追加 `-DemoReadOnly` 可开启只读演示模式（锁定所有写操作返回结构化 `403`）。
 
 ---
 

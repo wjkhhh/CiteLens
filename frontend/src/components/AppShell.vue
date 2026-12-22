@@ -78,9 +78,9 @@ async function handleGlobalRefresh() {
   <div class="shell">
     <aside class="sidebar">
       <div class="brand">
-        <div class="brand-mark mono">am</div>
+        <div class="brand-mark mono">CL</div>
         <div class="brand-text">
-          <div class="brand-name">agent-mini</div>
+          <div class="brand-name">CiteLens</div>
           <div class="brand-sub">文档检索与调试台</div>
         </div>
       </div>

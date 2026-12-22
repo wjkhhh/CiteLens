@@ -21,7 +21,7 @@ class SettingsTests(unittest.TestCase):
 
         settings = Settings.load()
 
-        self.assertEqual(settings.project_name, "agent-mini")
+        self.assertEqual(settings.project_name, "citelens")
         self.assertEqual(settings.data_dir, Path("data"))
         self.assertEqual(settings.log_dir, Path("logs"))
         self.assertEqual(settings.retrieval_top_k, 5)

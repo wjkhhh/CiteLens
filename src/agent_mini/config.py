@@ -16,7 +16,7 @@ DEFAULT_SETTINGS_PATH = Path("config/settings.yaml")
 
 @dataclass(frozen=True)
 class Settings:
-    project_name: str = "agent-mini"
+    project_name: str = "citelens"
     settings_path: Path | None = None
     data_dir: Path = Path("data")
     log_dir: Path = Path("logs")
@@ -129,7 +129,7 @@ class Settings:
             )
 
         return cls(
-            project_name=str(_get(raw, "project.name", "agent-mini")),
+            project_name=str(_get(raw, "project.name", "citelens")),
             settings_path=settings_path,
             data_dir=data_dir,
             log_dir=log_dir,

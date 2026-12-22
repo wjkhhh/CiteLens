@@ -56,9 +56,9 @@ def create_app(
     readonly_enabled = is_demo_readonly(demo_readonly)
 
     app = FastAPI(
-        title="agent-mini Web Workbench API",
+        title="CiteLens Web Workbench API",
         version="0.1.0",
-        description="Observable RAG & MCP Web Workbench backend powered by FastAPI.",
+        description="CiteLens observable retrieval & MCP workbench backend powered by FastAPI.",
     )
     app.state.settings = resolved_settings
     app.state.service = resolved_service

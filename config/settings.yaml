@@ -1,5 +1,5 @@
 project:
-  name: agent-mini
+  name: citelens
 
 paths:
   data_dir: data
