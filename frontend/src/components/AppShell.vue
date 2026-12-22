@@ -15,6 +15,7 @@ import {
 } from 'lucide-vue-next'
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
+import { prefetchRoute } from '@/router'
 import { useWorkbenchStore } from '@/stores/workbench'
 
 const store = useWorkbenchStore()
@@ -69,7 +70,10 @@ const modeSummary = computed(() => {
 })
 
 async function handleGlobalRefresh() {
-  await Promise.all([store.refreshOverview(), store.refreshDocuments()])
+  await Promise.all([
+    store.refreshOverview({ force: true }),
+    store.refreshDocuments(undefined, { force: true }),
+  ])
   store.notify('info', '已同步最新索引与运行状态')
 }
 </script>
@@ -92,6 +96,8 @@ async function handleGlobalRefresh() {
           :to="item.to"
           class="nav-item"
           :class="{ active: route.path === item.to }"
+          @mouseenter="prefetchRoute(item.to)"
+          @focus="prefetchRoute(item.to)"
         >
           <component :is="item.icon" :size="15" class="nav-icon" />
           <div class="nav-copy">

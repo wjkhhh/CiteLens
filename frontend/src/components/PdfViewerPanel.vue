@@ -1,4 +1,4 @@
-<!-- 功能：基于 pdfjs-dist 渲染 PDF 物理页，支持自适应宽度缩放、命中文本高亮并自动滚动定位，以及分块对照抽屉。 -->
+<!-- 功能：基于按需加载的 pdfjs-dist 渲染 PDF 物理页，支持文档实例 LRU 缓存、分块抽屉懒加载与高亮定位。 -->
 <script setup lang="ts">
 import {
   ChevronDown,
@@ -12,17 +12,34 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-vue-next'
-import * as pdfjsLib from 'pdfjs-dist'
 import type { PDFDocumentProxy, RenderTask, TextItem } from 'pdfjs-dist/types/src/display/api'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { apiClient } from '@/api/client'
 import type { DocumentChunkItem } from '@/types/api'
 import { clampPdfPage, cleanPdfChunkText, extractHighlightTokens } from '@/utils/pdfHighlight'
 
-pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
-  'pdfjs-dist/build/pdf.worker.min.mjs',
-  import.meta.url,
-).toString()
+type PdfJsModule = typeof import('pdfjs-dist')
+
+const MAX_CACHED_PDF_DOCS = 3
+const MAX_CACHED_DOC_CHUNKS = 8
+
+let pdfjsModulePromise: Promise<PdfJsModule> | null = null
+let resolvedPdfjsModule: PdfJsModule | null = null
+
+async function loadPdfjs(): Promise<PdfJsModule> {
+  if (resolvedPdfjsModule) return resolvedPdfjsModule
+  if (!pdfjsModulePromise) {
+    pdfjsModulePromise = import('pdfjs-dist').then((mod) => {
+      mod.GlobalWorkerOptions.workerSrc = new URL(
+        'pdfjs-dist/build/pdf.worker.min.mjs',
+        import.meta.url,
+      ).toString()
+      resolvedPdfjsModule = mod
+      return mod
+    })
+  }
+  return pdfjsModulePromise
+}
 
 interface HighlightBox {
   left: number
@@ -61,9 +78,14 @@ const viewportSize = ref({ width: 0, height: 0 })
 
 const drawerOpen = ref(false)
 const docChunks = ref<DocumentChunkItem[]>([])
+const chunksLoaded = ref(false)
 const loadingChunks = ref(false)
+const pdfDocCache = new Map<string, PDFDocumentProxy>()
+const docChunksCache = new Map<string, DocumentChunkItem[]>()
+let loadedKey: string | null = null
 let renderGeneration = 0
 let loadGeneration = 0
+let chunksLoadGeneration = 0
 let activeRenderTask: RenderTask | null = null
 let resizeObserver: ResizeObserver | null = null
 let resizeTimer: number | null = null
@@ -82,63 +104,156 @@ async function cancelActiveRender() {
   }
 }
 
-async function destroyPdf() {
-  await cancelActiveRender()
-  if (pdfDoc.value) {
-    try {
-      await pdfDoc.value.destroy()
-    } catch {
-      // ignore teardown errors
+function rememberPdfDoc(docId: string, doc: PDFDocumentProxy) {
+  pdfDocCache.delete(docId)
+  pdfDocCache.set(docId, doc)
+  while (pdfDocCache.size > MAX_CACHED_PDF_DOCS) {
+    const oldestKey = pdfDocCache.keys().next().value as string | undefined
+    if (!oldestKey || oldestKey === docId) break
+    const evicted = pdfDocCache.get(oldestKey)
+    pdfDocCache.delete(oldestKey)
+    if (evicted && evicted !== pdfDoc.value) {
+      void evicted.destroy().catch(() => undefined)
     }
-    pdfDoc.value = null
   }
-  pageCount.value = 0
-  highlightBoxes.value = []
 }
 
-async function loadDocument(docId: string | null) {
+function rememberDocChunks(docId: string, chunks: DocumentChunkItem[]) {
+  docChunksCache.delete(docId)
+  docChunksCache.set(docId, chunks)
+  while (docChunksCache.size > MAX_CACHED_DOC_CHUNKS) {
+    const oldestKey = docChunksCache.keys().next().value as string | undefined
+    if (!oldestKey) break
+    docChunksCache.delete(oldestKey)
+  }
+}
+
+async function destroyAllCachedPdfs() {
+  await cancelActiveRender()
+  const docs = new Set<PDFDocumentProxy>(pdfDocCache.values())
+  if (pdfDoc.value) docs.add(pdfDoc.value)
+  pdfDocCache.clear()
+  pdfDoc.value = null
+  pageCount.value = 0
+  highlightBoxes.value = []
+  await Promise.all(
+    Array.from(docs, (doc) =>
+      doc.destroy().catch(() => {
+        // ignore teardown errors
+      }),
+    ),
+  )
+}
+
+async function ensureDocChunks(docId: string | null) {
+  if (!docId) {
+    docChunks.value = []
+    chunksLoaded.value = false
+    loadingChunks.value = false
+    return
+  }
+  const cached = docChunksCache.get(docId)
+  if (cached) {
+    docChunksCache.delete(docId)
+    docChunksCache.set(docId, cached)
+    docChunks.value = cached
+    chunksLoaded.value = true
+    loadingChunks.value = false
+    return
+  }
+  const myGen = ++chunksLoadGeneration
+  loadingChunks.value = true
+  try {
+    const detail = await apiClient.getDocument(docId)
+    if (myGen !== chunksLoadGeneration || props.documentId !== docId) return
+    rememberDocChunks(docId, detail.payload.chunks)
+    docChunks.value = detail.payload.chunks
+    chunksLoaded.value = true
+  } catch {
+    if (myGen !== chunksLoadGeneration || props.documentId !== docId) return
+    docChunks.value = []
+    chunksLoaded.value = false
+  } finally {
+    if (myGen === chunksLoadGeneration) {
+      loadingChunks.value = false
+    }
+  }
+}
+
+async function loadDocument(docId: string | null, pdfAvailable: boolean) {
+  const nextKey = `${docId ?? ''}:${pdfAvailable ? '1' : '0'}`
+  if (nextKey === loadedKey && (docId === null || pdfDoc.value !== null || pdfError.value !== null)) {
+    return
+  }
+  loadedKey = nextKey
   const myLoadGen = ++loadGeneration
-  await destroyPdf()
+  await cancelActiveRender()
   if (myLoadGen !== loadGeneration) return
   pdfError.value = null
-  docChunks.value = []
 
-  if (!docId) return
-
-  loadingChunks.value = true
-  apiClient
-    .getDocument(docId)
-    .then((detail) => {
-      if (myLoadGen !== loadGeneration) return
-      docChunks.value = detail.payload.chunks
-    })
-    .catch(() => {
-      if (myLoadGen !== loadGeneration) return
-      docChunks.value = []
-    })
-    .finally(() => {
-      if (myLoadGen === loadGeneration) {
-        loadingChunks.value = false
-      }
-    })
-
-  if (!props.pdfAvailable) {
-    pdfError.value = '该文档源 PDF 暂不可读取，已为你打开分块原文对照。'
-    drawerOpen.value = true
+  if (!docId) {
+    pdfDoc.value = null
+    pageCount.value = 0
+    highlightBoxes.value = []
+    docChunks.value = []
+    chunksLoaded.value = false
     return
   }
 
+  const cachedChunks = docChunksCache.get(docId)
+  if (cachedChunks) {
+    docChunks.value = cachedChunks
+    chunksLoaded.value = true
+  } else {
+    docChunks.value = []
+    chunksLoaded.value = false
+    if (drawerOpen.value || !pdfAvailable) {
+      void ensureDocChunks(docId)
+    }
+  }
+
+  if (!pdfAvailable) {
+    pdfDoc.value = null
+    pageCount.value = 0
+    highlightBoxes.value = []
+    pdfError.value = '该文档源 PDF 暂不可读取，已为你打开分块原文对照。'
+    drawerOpen.value = true
+    void ensureDocChunks(docId)
+    return
+  }
+
+  const cachedDoc = pdfDocCache.get(docId)
+  if (cachedDoc) {
+    rememberPdfDoc(docId, cachedDoc)
+    pdfDoc.value = cachedDoc
+    pageCount.value = cachedDoc.numPages
+    const initial = clampPdfPage(props.targetPage ?? props.targetPages[0] ?? 1, cachedDoc.numPages)
+    currentPage.value = initial
+    pageInput.value = String(initial)
+    loadingPdf.value = false
+    await nextTick()
+    if (myLoadGen !== loadGeneration) return
+    await renderCurrentPage(true)
+    return
+  }
+
+  pdfDoc.value = null
+  pageCount.value = 0
+  highlightBoxes.value = []
   loadingPdf.value = true
   try {
+    const pdfjsLib = await loadPdfjs()
+    if (myLoadGen !== loadGeneration) return
     const task = pdfjsLib.getDocument({
       url: apiClient.getDocumentPdfUrl(docId),
       withCredentials: false,
     })
     const loaded = await task.promise
     if (myLoadGen !== loadGeneration) {
-      await loaded.destroy()
+      rememberPdfDoc(docId, loaded)
       return
     }
+    rememberPdfDoc(docId, loaded)
     pdfDoc.value = loaded
     pageCount.value = loaded.numPages
     const initial = clampPdfPage(props.targetPage ?? props.targetPages[0] ?? 1, loaded.numPages)
@@ -153,6 +268,7 @@ async function loadDocument(docId: string | null) {
     pdfError.value = err instanceof Error ? `PDF 渲染失败：${err.message}` : 'PDF 渲染失败。'
     drawerOpen.value = true
     loadingPdf.value = false
+    void ensureDocChunks(docId)
   }
 }
 
@@ -231,6 +347,7 @@ async function computeHighlights(
     return
   }
   try {
+    const pdfjsLib = await loadPdfjs()
     const content = await page.getTextContent()
     if (gen !== renderGeneration) return
     const boxes: HighlightBox[] = []
@@ -334,11 +451,17 @@ function handleDrawerChunkClick(chunk: DocumentChunkItem) {
 
 watch(
   () => [props.documentId, props.pdfAvailable] as const,
-  ([docId]) => {
-    void loadDocument(docId)
+  ([docId, pdfAvailable]) => {
+    void loadDocument(docId, pdfAvailable)
   },
   { immediate: true },
 )
+
+watch(drawerOpen, (open) => {
+  if (open && props.documentId && !chunksLoaded.value && !loadingChunks.value) {
+    void ensureDocChunks(props.documentId)
+  }
+})
 
 watch(
   () => [props.targetPage, props.targetPages.join(','), props.highlightSnippet] as const,
@@ -356,7 +479,9 @@ watch(
 onMounted(() => {
   if (typeof ResizeObserver !== 'undefined' && stageRef.value) {
     resizeObserver = new ResizeObserver(() => {
-      if (!fitWidth.value || !pdfDoc.value) return
+      if (!fitWidth.value || !pdfDoc.value || !stageRef.value || stageRef.value.clientWidth <= 80) {
+        return
+      }
       if (resizeTimer !== null) window.clearTimeout(resizeTimer)
       resizeTimer = window.setTimeout(() => {
         void renderCurrentPage(false)
@@ -369,7 +494,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (resizeTimer !== null) window.clearTimeout(resizeTimer)
   resizeObserver?.disconnect()
-  void destroyPdf()
+  void destroyAllCachedPdfs()
 })
 </script>
 
@@ -456,7 +581,7 @@ onBeforeUnmount(() => {
           @click="drawerOpen = !drawerOpen"
         >
           <Layers :size="13" />
-          <span>原文分块 ({{ docChunks.length }})</span>
+          <span>原文分块<template v-if="chunksLoaded"> ({{ docChunks.length }})</template></span>
         </button>
       </div>
     </header>

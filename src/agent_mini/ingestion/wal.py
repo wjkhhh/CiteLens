@@ -79,71 +79,77 @@ class JsonlIngestionWal:
         self._append({"event": "recovered", "transaction_id": transaction_id})
 
     def pending_entries(self) -> list[IngestionWalEntry]:
-        entries: dict[str, IngestionWalEntry] = {}
+        raw_begins: dict[str, dict[str, object]] = {}
+        new_ids_by_tx: dict[str, list[str]] = {}
+        new_manifest_by_tx: dict[str, str] = {}
         terminal_ids: set[str] = set()
-        for event in self._events():
+        for event in self._iter_events():
             kind = event.get("event")
             if kind == "begin":
-                entry = _entry_from_dict(event.get("entry"))
-                entries[entry.transaction_id] = entry
+                raw_entry = event.get("entry")
+                if not isinstance(raw_entry, dict):
+                    raise IngestionWalError("WAL begin event must contain an entry object.")
+                tx_id = _required_string(raw_entry, "transaction_id")
+                raw_begins[tx_id] = raw_entry
+                new_ids_by_tx.pop(tx_id, None)
+                new_manifest_by_tx.pop(tx_id, None)
             elif kind == "new_ids":
                 transaction_id = _required_string(event, "transaction_id")
-                existing = entries.get(transaction_id)
-                if existing is None:
+                if transaction_id not in raw_begins:
                     raise IngestionWalError("WAL recorded IDs before its begin event.")
                 new_ids = event.get("new_ids")
                 if not isinstance(new_ids, list) or not all(
                     isinstance(chunk_id, str) for chunk_id in new_ids
                 ):
                     raise IngestionWalError("WAL new_ids must be a string list.")
-                entries[transaction_id] = IngestionWalEntry(
-                    transaction_id=existing.transaction_id,
-                    source_path=existing.source_path,
-                    collection=existing.collection,
-                    content_hash=existing.content_hash,
-                    snapshot=existing.snapshot,
-                    new_ids=list(new_ids),
-                    new_manifest_id=existing.new_manifest_id,
-                )
+                new_ids_by_tx[transaction_id] = list(new_ids)
             elif kind == "new_manifest":
                 transaction_id = _required_string(event, "transaction_id")
-                existing = entries.get(transaction_id)
-                if existing is None:
+                if transaction_id not in raw_begins:
                     raise IngestionWalError("WAL recorded a manifest before its begin event.")
-                entries[transaction_id] = IngestionWalEntry(
-                    transaction_id=existing.transaction_id,
-                    source_path=existing.source_path,
-                    collection=existing.collection,
-                    content_hash=existing.content_hash,
-                    snapshot=existing.snapshot,
-                    new_ids=existing.new_ids,
-                    new_manifest_id=_required_string(event, "document_id"),
-                )
+                new_manifest_by_tx[transaction_id] = _required_string(event, "document_id")
             elif kind in {"committed", "recovered"}:
-                terminal_ids.add(_required_string(event, "transaction_id"))
+                tx_id = _required_string(event, "transaction_id")
+                terminal_ids.add(tx_id)
+                raw_begins.pop(tx_id, None)
+                new_ids_by_tx.pop(tx_id, None)
+                new_manifest_by_tx.pop(tx_id, None)
             else:
                 raise IngestionWalError("WAL contains an unsupported event.")
-        return [
-            entry
-            for transaction_id, entry in sorted(entries.items())
-            if transaction_id not in terminal_ids
-        ]
 
-    def _events(self) -> list[dict[str, object]]:
-        if not self.path.exists():
-            return []
-        events: list[dict[str, object]] = []
-        for line_number, line in enumerate(self.path.read_text(encoding="utf-8").splitlines(), 1):
-            if not line.strip():
+        pending: list[IngestionWalEntry] = []
+        for transaction_id in sorted(raw_begins):
+            if transaction_id in terminal_ids:
                 continue
-            try:
-                event = json.loads(line)
-            except json.JSONDecodeError as exc:
-                raise IngestionWalError(f"WAL line {line_number} is invalid JSON.") from exc
-            if not isinstance(event, dict):
-                raise IngestionWalError(f"WAL line {line_number} must be an object.")
-            events.append(event)
-        return events
+            base = _entry_from_dict(raw_begins[transaction_id])
+            pending.append(
+                IngestionWalEntry(
+                    transaction_id=base.transaction_id,
+                    source_path=base.source_path,
+                    collection=base.collection,
+                    content_hash=base.content_hash,
+                    snapshot=base.snapshot,
+                    new_ids=new_ids_by_tx.get(transaction_id, []),
+                    new_manifest_id=new_manifest_by_tx.get(transaction_id),
+                )
+            )
+        return pending
+
+    def _iter_events(self):
+        if not self.path.exists():
+            return
+        with self.path.open("r", encoding="utf-8") as handle:
+            for line_number, raw_line in enumerate(handle, 1):
+                line = raw_line.strip()
+                if not line:
+                    continue
+                try:
+                    event = json.loads(line)
+                except json.JSONDecodeError as exc:
+                    raise IngestionWalError(f"WAL line {line_number} is invalid JSON.") from exc
+                if not isinstance(event, dict):
+                    raise IngestionWalError(f"WAL line {line_number} must be an object.")
+                yield event
 
     def _append(self, event: dict[str, object]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)

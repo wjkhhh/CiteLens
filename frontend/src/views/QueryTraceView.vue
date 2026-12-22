@@ -1,7 +1,7 @@
 <!-- 功能：实现检索过程追踪页面，提供记录筛选、阶段耗时瀑布详情与候选排名变化视图。 -->
 <script setup lang="ts">
 import { Activity, AlertTriangle, RefreshCw, Search } from 'lucide-vue-next'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onActivated, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { apiClient } from '@/api/client'
 import RankFlowMatrix from '@/components/RankFlowMatrix.vue'
@@ -99,6 +99,9 @@ function formatTime(iso: string): string {
   return date.toLocaleString('zh-CN', { hour12: false })
 }
 
+const TRACE_FRESHNESS_MS = 8_000
+let lastFetchedAt = 0
+
 async function fetchTraces() {
   loading.value = true
   try {
@@ -111,6 +114,7 @@ async function fetchTraces() {
     total.value = resp.total
     invalidLines.value = resp.invalid_lines
     missingFile.value = resp.missing
+    lastFetchedAt = Date.now()
 
     const queryTraceId = typeof route.query.traceId === 'string' ? route.query.traceId : null
     if (queryTraceId && resp.records.some((r) => r.trace_id === queryTraceId)) {
@@ -129,8 +133,35 @@ watch(statusFilter, () => {
   void fetchTraces()
 })
 
+watch(
+  () => route.query.traceId,
+  (nextTraceId) => {
+    if (typeof nextTraceId !== 'string' || !nextTraceId) return
+    if (records.value.some((r) => r.trace_id === nextTraceId)) {
+      selectedTraceId.value = nextTraceId
+    } else {
+      void fetchTraces()
+    }
+  },
+)
+
 onMounted(() => {
   void fetchTraces()
+})
+
+onActivated(() => {
+  const queryTraceId = typeof route.query.traceId === 'string' ? route.query.traceId : null
+  if (queryTraceId) {
+    if (records.value.some((r) => r.trace_id === queryTraceId)) {
+      selectedTraceId.value = queryTraceId
+      return
+    }
+    void fetchTraces()
+    return
+  }
+  if (Date.now() - lastFetchedAt > TRACE_FRESHNESS_MS) {
+    void fetchTraces()
+  }
 })
 </script>
 

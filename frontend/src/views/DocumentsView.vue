@@ -97,7 +97,11 @@ async function handleFiles(files: FileList | null) {
       skipped ? '文件未变化，已通过 SHA256 跳过重复摄取' : 'PDF 上传并摄取完成',
       file.name,
     )
-    await Promise.all([store.refreshOverview(), store.refreshDocuments(), loadIngestionTraces()])
+    await Promise.all([
+      store.refreshOverview({ force: true }),
+      store.refreshDocuments(undefined, { force: true }),
+      loadIngestionTraces(),
+    ])
   } catch (err) {
     store.handleActionError(err, 'PDF 上传或摄取失败')
   } finally {
@@ -129,7 +133,11 @@ async function handleRebuild(doc: DocumentSummary) {
       resp.status === 'ok' ? '文档重建完成' : `重建状态：${resp.message}`,
       doc.source_name,
     )
-    await Promise.all([store.refreshOverview(), store.refreshDocuments(), loadIngestionTraces()])
+    await Promise.all([
+      store.refreshOverview({ force: true }),
+      store.refreshDocuments(undefined, { force: true }),
+      loadIngestionTraces(),
+    ])
   } catch (err) {
     store.handleActionError(err, '重建文档失败')
   }
@@ -151,7 +159,10 @@ async function handleDelete(doc: DocumentSummary) {
       selectedDoc.value = null
       chunks.value = []
     }
-    await Promise.all([store.refreshOverview(), store.refreshDocuments()])
+    await Promise.all([
+      store.refreshOverview({ force: true }),
+      store.refreshDocuments(undefined, { force: true }),
+    ])
   } catch (err) {
     store.handleActionError(err, '删除文档失败')
   }
@@ -231,7 +242,7 @@ onMounted(() => {
         <button
           class="btn"
           type="button"
-          @click="Promise.all([store.refreshDocuments(), loadIngestionTraces()])"
+          @click="Promise.all([store.refreshDocuments(undefined, { force: true }), loadIngestionTraces()])"
         >
           <RefreshCw :size="14" />
           <span>刷新</span>

@@ -1,6 +1,7 @@
-# 功能：创建 FastAPI Web 工作台应用，装配 CORS、只读门控、API 路由与前端 SPA 托管。
+# 功能：创建 FastAPI Web 工作台应用，装配 CORS、GZip 压缩、只读门控、API 路由与缓存化 SPA 托管。
 from __future__ import annotations
 
+import inspect
 import os
 from collections.abc import Callable
 from pathlib import Path
@@ -8,8 +9,11 @@ from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.middleware import gzip as starlette_gzip
+from starlette.responses import Response
 
 from agent_mini.config import Settings
 from agent_mini.dashboard.services import DashboardService
@@ -18,6 +22,20 @@ from agent_mini.runtime_config import RUNTIME_ENV_FILE_ENV, load_runtime_setting
 from agent_mini.web_api import WEB_CORS_ORIGINS_ENV, is_demo_readonly
 from agent_mini.web_api.routes import build_api_router
 from agent_mini.web_api.schemas import DemoReadOnlyError
+
+IMMUTABLE_ASSET_CACHE_CONTROL = "public, max-age=31536000, immutable"
+HTML_NO_CACHE_CONTROL = "no-cache"
+
+
+class _ImmutableAssetsStaticFiles(StaticFiles):
+    """Serve content-hashed Vite assets with long-lived immutable browser caching."""
+
+    async def get_response(self, path: str, scope: Any) -> Response:
+        response = await super().get_response(path, scope)
+        if response.status_code == 200 and "cache-control" not in response.headers:
+            response.headers["Cache-Control"] = IMMUTABLE_ASSET_CACHE_CONTROL
+        return response
+
 
 DEFAULT_CORS_ORIGINS = [
     "http://localhost:5173",
@@ -73,6 +91,11 @@ def create_app(
             allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
             allow_headers=["*"],
         )
+    gzip_kwargs: dict[str, Any] = {"minimum_size": 1024, "compresslevel": 6}
+    if "exclude_content_types" in inspect.signature(GZipMiddleware.__init__).parameters:
+        default_excluded = getattr(starlette_gzip, "DEFAULT_EXCLUDED_CONTENT_TYPES", ())
+        gzip_kwargs["exclude_content_types"] = tuple(default_excluded) + ("application/pdf",)
+    app.add_middleware(GZipMiddleware, **gzip_kwargs)
 
     @app.exception_handler(DemoReadOnlyError)
     async def handle_demo_readonly(_request: Request, exc: DemoReadOnlyError) -> JSONResponse:
@@ -99,11 +122,15 @@ def _mount_frontend_spa(app: FastAPI, dist_dir: Path) -> None:
 
     assets_dir = dist_dir / "assets"
     if assets_dir.is_dir():
-        app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="frontend-assets")
+        app.mount(
+            "/assets",
+            _ImmutableAssetsStaticFiles(directory=str(assets_dir)),
+            name="frontend-assets",
+        )
 
     @app.get("/", include_in_schema=False)
     async def serve_spa_root() -> FileResponse:
-        return FileResponse(str(index_html))
+        return FileResponse(str(index_html), headers={"Cache-Control": HTML_NO_CACHE_CONTROL})
 
     @app.get("/{full_path:path}", include_in_schema=False, response_model=None)
     async def serve_spa_fallback(full_path: str) -> FileResponse | JSONResponse:
@@ -112,7 +139,7 @@ def _mount_frontend_spa(app: FastAPI, dist_dir: Path) -> None:
         candidate = (dist_dir / full_path).resolve(strict=False)
         if candidate.is_relative_to(dist_dir) and candidate.is_file():
             return FileResponse(str(candidate))
-        return FileResponse(str(index_html))
+        return FileResponse(str(index_html), headers={"Cache-Control": HTML_NO_CACHE_CONTROL})
 
 
 def create_default_app() -> FastAPI:

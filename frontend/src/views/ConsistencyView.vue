@@ -62,7 +62,10 @@ async function runReconcile(repair: boolean) {
       repair ? '索引修复完成' : '对账检查完成',
       resp.message,
     )
-    await Promise.all([store.refreshOverview(), store.refreshDocuments()])
+    await Promise.all([
+      store.refreshOverview({ force: true }),
+      store.refreshDocuments(undefined, { force: true }),
+    ])
   } catch (err) {
     store.handleActionError(err, repair ? '执行修复失败' : '执行对账失败')
   } finally {
@@ -88,7 +91,10 @@ async function runRecoverWal() {
       '写前事务日志恢复完成',
       `已恢复挂起事务：${resp.payload?.recovered_count ?? 0} 条`,
     )
-    await Promise.all([store.refreshOverview(), store.refreshDocuments()])
+    await Promise.all([
+      store.refreshOverview({ force: true }),
+      store.refreshDocuments(undefined, { force: true }),
+    ])
   } catch (err) {
     store.handleActionError(err, '执行写前事务日志恢复失败')
   } finally {

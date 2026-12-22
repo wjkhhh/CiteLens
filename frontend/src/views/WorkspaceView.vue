@@ -13,7 +13,16 @@ import {
   Square,
   Trash2,
 } from 'lucide-vue-next'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import {
+  computed,
+  nextTick,
+  onActivated,
+  onBeforeUnmount,
+  onDeactivated,
+  onMounted,
+  ref,
+  watch,
+} from 'vue'
 import { useRouter } from 'vue-router'
 import MarkdownPreview from '@/components/MarkdownPreview.vue'
 import PdfViewerPanel from '@/components/PdfViewerPanel.vue'
@@ -342,13 +351,24 @@ function handleGlobalKeydown(event: KeyboardEvent) {
   }
 }
 
-onMounted(() => {
-  window.addEventListener('keydown', handleGlobalKeydown)
-})
+let keydownAttached = false
 
-onBeforeUnmount(() => {
+function attachGlobalKeydown() {
+  if (keydownAttached) return
+  window.addEventListener('keydown', handleGlobalKeydown)
+  keydownAttached = true
+}
+
+function detachGlobalKeydown() {
+  if (!keydownAttached) return
   window.removeEventListener('keydown', handleGlobalKeydown)
-})
+  keydownAttached = false
+}
+
+onMounted(attachGlobalKeydown)
+onActivated(attachGlobalKeydown)
+onDeactivated(detachGlobalKeydown)
+onBeforeUnmount(detachGlobalKeydown)
 
 async function copyTurnContent(turn: ChatTurn) {
   const text =

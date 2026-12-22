@@ -6,6 +6,7 @@ import json
 import sqlite3
 import threading
 import time
+from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -24,7 +25,12 @@ from agent_mini.libs.reranker.cross_encoder import (
     resolve_local_cross_encoder_source,
 )
 from agent_mini.mcp.server import McpServer
-from agent_mini.providers.factory import create_retrieval_pipeline
+from agent_mini.providers.factory import (
+    create_bm25,
+    create_manifest_store,
+    create_retrieval_pipeline,
+    create_vector_store,
+)
 from agent_mini.web_api.schemas import (
     DeleteDocumentRequest,
     DemoReadOnlyError,
@@ -41,6 +47,12 @@ from agent_mini.web_api.streaming import enrich_retrieval_payload, stream_query_
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 PDF_MAGIC = b"%PDF-"
 REPO_ROOT = Path(__file__).resolve().parents[3]
+_DOC_LIST_CACHE_MAX = 16
+_DOC_DETAIL_CACHE_MAX = 16
+_WAL_STATS_CACHE_MAX = 8
+_RERANKER_PROBE_TTL_SECONDS = 60.0
+_WAL_STATS_CACHE: OrderedDict[tuple[str, int, int], dict[str, Any]] = OrderedDict()
+_WAL_STATS_CACHE_LOCK = threading.Lock()
 
 
 def build_api_router(
@@ -52,9 +64,26 @@ def build_api_router(
 ) -> APIRouter:
     """Create the /api router bound to a DashboardService and read-only guard."""
     router = APIRouter(prefix="/api")
+    custom_capability_probe = reranker_capability_probe is not None
     capability_probe = reranker_capability_probe or _probe_local_reranker_capability
     reranker_cache: dict[tuple[str, int], CrossEncoderReranker] = {}
     reranker_cache_lock = threading.Lock()
+    reranker_probe_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+
+    can_cache_local_reads = _can_use_local_read_cache(service)
+    read_cache_lock = threading.Lock()
+    cache_epoch = 0
+    overview_cache: tuple[tuple[Any, ...], dict[str, Any]] | None = None
+    documents_cache: OrderedDict[tuple[Any, ...], list[dict[str, Any]]] = OrderedDict()
+    document_detail_cache: OrderedDict[tuple[Any, ...], dict[str, Any]] = OrderedDict()
+
+    def invalidate_read_cache() -> None:
+        nonlocal cache_epoch, overview_cache
+        with read_cache_lock:
+            cache_epoch += 1
+            overview_cache = None
+            documents_cache.clear()
+            document_detail_cache.clear()
 
     def get_cached_cross_encoder(model_name: str, max_length: int) -> CrossEncoderReranker:
         cache_key = (model_name, max_length)
@@ -69,7 +98,20 @@ def build_api_router(
             return cached
 
     def current_reranker_capability(target_settings: Settings) -> dict[str, Any]:
-        info = dict(capability_probe(target_settings))
+        if custom_capability_probe:
+            info = dict(capability_probe(target_settings))
+        else:
+            now = time.monotonic()
+            model_key = target_settings.reranker_model
+            with reranker_cache_lock:
+                probe_entry = reranker_probe_cache.get(model_key)
+            if probe_entry is not None and now - probe_entry[0] < _RERANKER_PROBE_TTL_SECONDS:
+                info = dict(probe_entry[1])
+            else:
+                probed = dict(capability_probe(target_settings))
+                with reranker_cache_lock:
+                    reranker_probe_cache[model_key] = (now, dict(probed))
+                info = probed
         cache_key = (target_settings.reranker_model, target_settings.reranker_max_length)
         with reranker_cache_lock:
             cached = reranker_cache.get(cache_key)
@@ -103,6 +145,15 @@ def build_api_router(
 
     @router.get("/overview")
     def overview() -> dict[str, Any]:
+        nonlocal overview_cache
+        cache_key: tuple[Any, ...] | None = None
+        if can_cache_local_reads:
+            fingerprint = _storage_fingerprint(service.settings)
+            with read_cache_lock:
+                cache_key = (cache_epoch, fingerprint)
+                if overview_cache is not None and overview_cache[0] == cache_key:
+                    return dict(overview_cache[1])
+
         summary = service.system_overview()
         manifests = service.factories.manifest_store(service.settings).list_all()
         collections = sorted(
@@ -147,10 +198,40 @@ def build_api_router(
                 "wal": wal_stats,
             }
         )
+        if cache_key is not None:
+            with read_cache_lock:
+                if cache_key[0] == cache_epoch:
+                    overview_cache = (cache_key, dict(summary))
         return summary
 
     @router.get("/documents")
     def list_documents(collection: Annotated[str | None, Query()] = None) -> dict[str, Any]:
+        normalized_collection = collection or ""
+        cache_key: tuple[Any, ...] | None = None
+        if can_cache_local_reads:
+            fingerprint = _storage_fingerprint(service.settings)
+            with read_cache_lock:
+                cache_key = (cache_epoch, normalized_collection, fingerprint)
+                cached_docs = documents_cache.get(cache_key)
+                if cached_docs is not None:
+                    documents_cache.move_to_end(cache_key)
+                    refreshed = [
+                        {
+                            **item,
+                            "pdf_available": (
+                                _is_valid_pdf_file(Path(str(item.get("source_path", ""))))
+                                if item.get("source_path")
+                                else False
+                            ),
+                        }
+                        for item in cached_docs
+                    ]
+                    return {
+                        "documents": refreshed,
+                        "total": len(refreshed),
+                        "demo_readonly": demo_readonly,
+                    }
+
         docs = service.list_documents(collection=collection or None)
         vector_store = service.factories.vector_store(service.settings)
         bm25 = service.factories.bm25(service.settings)
@@ -164,6 +245,13 @@ def build_api_router(
             parser_meta = _extract_parser_meta(first_ids, vector_store, bm25)
             item["parser_meta"] = parser_meta
             enriched.append(item)
+        if cache_key is not None:
+            with read_cache_lock:
+                if cache_key[0] == cache_epoch:
+                    documents_cache[cache_key] = [dict(item) for item in enriched]
+                    documents_cache.move_to_end(cache_key)
+                    while len(documents_cache) > _DOC_LIST_CACHE_MAX:
+                        documents_cache.popitem(last=False)
         return {
             "documents": enriched,
             "total": len(enriched),
@@ -172,6 +260,28 @@ def build_api_router(
 
     @router.get("/documents/{document_id}")
     def get_document(document_id: str) -> dict[str, Any]:
+        cache_key: tuple[Any, ...] | None = None
+        if can_cache_local_reads:
+            fingerprint = _storage_fingerprint(service.settings)
+            with read_cache_lock:
+                cache_key = (cache_epoch, document_id, fingerprint)
+                cached_detail = document_detail_cache.get(cache_key)
+                if cached_detail is not None:
+                    document_detail_cache.move_to_end(cache_key)
+                    cached_payload = cached_detail["payload"]
+                    manifest = cached_payload.get("manifest", {})
+                    source_path = str(manifest.get("source_path", ""))
+                    live_pdf_available = (
+                        _is_valid_pdf_file(Path(source_path)) if source_path else False
+                    )
+                    return {
+                        **cached_detail,
+                        "payload": {
+                            **cached_payload,
+                            "pdf_available": live_pdf_available,
+                        },
+                    }
+
         result = service.get_document(document_id)
         if result.status == "skip" and result.message == "document_not_found":
             raise HTTPException(status_code=404, detail="Document not found.")
@@ -183,11 +293,19 @@ def build_api_router(
         payload["source_name"] = Path(source_path).name if source_path else "unknown"
         payload["pdf_available"] = _is_valid_pdf_file(Path(source_path)) if source_path else False
         payload["parser_meta"] = parser_meta
-        return {
+        response = {
             "status": result.status,
             "message": result.message,
             "payload": payload,
         }
+        if cache_key is not None:
+            with read_cache_lock:
+                if cache_key[0] == cache_epoch:
+                    document_detail_cache[cache_key] = response
+                    document_detail_cache.move_to_end(cache_key)
+                    while len(document_detail_cache) > _DOC_DETAIL_CACHE_MAX:
+                        document_detail_cache.popitem(last=False)
+        return response
 
     @router.get("/documents/{document_id}/pdf")
     def get_document_pdf(document_id: str) -> FileResponse:
@@ -215,6 +333,7 @@ def build_api_router(
                 "Content-Disposition": (
                     f"inline; filename=\"{ascii_name}\"; filename*=UTF-8''{encoded_name}"
                 ),
+                "Cache-Control": "private, max-age=300",
                 "X-Content-Type-Options": "nosniff",
             },
         )
@@ -247,6 +366,7 @@ def build_api_router(
                 collection=collection,
                 force=force,
             ).to_dict()
+            invalidate_read_cache()
         return {
             "status": "ok",
             "message": "upload_complete",
@@ -267,27 +387,34 @@ def build_api_router(
             collection=request.collection,
             force=request.force,
         )
+        invalidate_read_cache()
         return result.to_dict()
 
     @router.delete("/documents")
     def delete_document(request: DeleteDocumentRequest) -> dict[str, Any]:
         require_writable()
-        return service.delete_document(
+        payload = service.delete_document(
             request.source,
             request.collection,
             confirmed=request.confirmed,
         ).to_dict()
+        invalidate_read_cache()
+        return payload
 
     @router.post("/documents/rebuild")
     def rebuild_document(request: RebuildDocumentRequest) -> dict[str, Any]:
         require_writable()
-        return service.rebuild_document(request.source, request.collection).to_dict()
+        payload = service.rebuild_document(request.source, request.collection).to_dict()
+        invalidate_read_cache()
+        return payload
 
     @router.post("/maintenance/reconcile")
     def reconcile(request: ReconcileRequest) -> dict[str, Any]:
         if request.repair:
             require_writable()
         result = service.reconcile(repair=request.repair, confirmed=request.confirmed)
+        if request.repair:
+            invalidate_read_cache()
         payload = result.to_dict()
         payload["sqlite"] = _read_sqlite_stats(
             service.settings.data_dir / "ingestion_history.sqlite3"
@@ -299,6 +426,7 @@ def build_api_router(
     def recover(request: RecoverRequest) -> dict[str, Any]:
         require_writable()
         result = service.recover(confirmed=request.confirmed)
+        invalidate_read_cache()
         payload = result.to_dict()
         payload["wal"] = _read_wal_stats(service.settings.data_dir / "db" / "ingestion.wal.jsonl")
         return payload
@@ -648,29 +776,74 @@ def _read_sqlite_stats(db_path: Path) -> dict[str, Any]:
         connection.close()
 
 
+def _can_use_local_read_cache(service: DashboardService) -> bool:
+    return (
+        service.settings.vector_store_provider.strip().lower() == "local_chroma"
+        and service.settings.sparse_store_provider.strip().lower() == "bm25"
+        and service.factories.manifest_store is create_manifest_store
+        and service.factories.vector_store is create_vector_store
+        and service.factories.bm25 is create_bm25
+    )
+
+
+def _file_stat_token(path: Path) -> tuple[bool, int, int]:
+    try:
+        stat = path.stat()
+    except OSError:
+        return (False, 0, 0)
+    return (True, stat.st_mtime_ns, stat.st_size)
+
+
+def _storage_fingerprint(settings: Settings) -> tuple[tuple[bool, int, int], ...]:
+    data_dir = settings.data_dir
+    return (
+        _file_stat_token(data_dir / "db" / "manifests" / "index.json"),
+        _file_stat_token(data_dir / "db" / "chroma" / "records.json"),
+        _file_stat_token(data_dir / "db" / "bm25" / "index.json"),
+        _file_stat_token(data_dir / "ingestion_history.sqlite3"),
+        _file_stat_token(data_dir / "ingestion_history.sqlite3-wal"),
+        _file_stat_token(data_dir / "db" / "ingestion.wal.jsonl"),
+    )
+
+
 def _read_wal_stats(wal_path: Path) -> dict[str, Any]:
-    if not wal_path.is_file():
+    try:
+        stat = wal_path.stat()
+    except OSError:
         return {"exists": False, "pending_count": 0, "pending": [], "error": None}
+    cache_key = (str(wal_path.resolve(strict=False)), stat.st_mtime_ns, stat.st_size)
+    with _WAL_STATS_CACHE_LOCK:
+        cached = _WAL_STATS_CACHE.get(cache_key)
+        if cached is not None:
+            _WAL_STATS_CACHE.move_to_end(cache_key)
+            return {**cached, "pending": list(cached["pending"])}
     try:
         pending = JsonlIngestionWal(wal_path).pending_entries()
     except IngestionWalError as exc:
-        return {"exists": True, "pending_count": 0, "pending": [], "error": str(exc)}
-    return {
-        "exists": True,
-        "pending_count": len(pending),
-        "pending": [
-            {
-                "transaction_id": entry.transaction_id,
-                "source_path": entry.source_path,
-                "source_name": Path(entry.source_path).name,
-                "collection": entry.collection,
-                "new_ids_count": len(entry.new_ids),
-                "new_manifest_id": entry.new_manifest_id,
-            }
-            for entry in pending
-        ],
-        "error": None,
-    }
+        result = {"exists": True, "pending_count": 0, "pending": [], "error": str(exc)}
+    else:
+        result = {
+            "exists": True,
+            "pending_count": len(pending),
+            "pending": [
+                {
+                    "transaction_id": entry.transaction_id,
+                    "source_path": entry.source_path,
+                    "source_name": Path(entry.source_path).name,
+                    "collection": entry.collection,
+                    "new_ids_count": len(entry.new_ids),
+                    "new_manifest_id": entry.new_manifest_id,
+                }
+                for entry in pending
+            ],
+            "error": None,
+        }
+    with _WAL_STATS_CACHE_LOCK:
+        _WAL_STATS_CACHE[cache_key] = result
+        _WAL_STATS_CACHE.move_to_end(cache_key)
+        while len(_WAL_STATS_CACHE) > _WAL_STATS_CACHE_MAX:
+            _WAL_STATS_CACHE.popitem(last=False)
+    return {**result, "pending": list(result["pending"])}
 
 
 def _extract_parser_meta(chunk_ids: list[str], vector_store: Any, bm25: Any) -> dict[str, Any]:

@@ -74,3 +74,29 @@ def test_trace_reader_uses_original_line_as_tie_breaker(tmp_path) -> None:
     result = read_trace_jsonl(path)
 
     assert [item["trace_id"] for item in result.records] == ["first", "second"]
+
+
+def test_trace_reader_caches_unchanged_file_and_invalidates_on_append(tmp_path) -> None:
+    path = tmp_path / "cached_traces.jsonl"
+    path.write_text(
+        json.dumps({"trace_id": "t1", "trace_type": "query", "started_at": "2026-01-01T00:00:00Z"})
+        + "\n",
+        encoding="utf-8",
+    )
+
+    first = read_trace_jsonl(path, trace_type="query")
+    second = read_trace_jsonl(path, trace_type="query")
+    assert first is second
+    assert [item["trace_id"] for item in first.records] == ["t1"]
+
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(
+            json.dumps(
+                {"trace_id": "t2", "trace_type": "query", "started_at": "2026-02-01T00:00:00Z"}
+            )
+            + "\n"
+        )
+
+    third = read_trace_jsonl(path, trace_type="query")
+    assert third is not first
+    assert [item["trace_id"] for item in third.records] == ["t2", "t1"]

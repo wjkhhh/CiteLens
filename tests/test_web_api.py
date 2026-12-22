@@ -1605,3 +1605,68 @@ def test_evaluation_reranker_warmup_memory_cache_and_unavailable_guard(
         assert len(load_calls) == 1
 
     assert indexed_env.settings.reranker_provider == "none"
+
+
+def test_web_api_gzip_static_cache_headers_and_read_cache_invalidation(
+    tmp_path: Path, indexed_env: SimpleNamespace
+) -> None:
+    dist_dir = tmp_path / "dist"
+    assets_dir = dist_dir / "assets"
+    assets_dir.mkdir(parents=True)
+    (dist_dir / "index.html").write_text(
+        "<!doctype html><html><body>CiteLens</body></html>", encoding="utf-8"
+    )
+    (assets_dir / "app-abc12345.js").write_text("console.log('ok');\n" * 120, encoding="utf-8")
+
+    with _make_client(indexed_env.service, frontend_dist=dist_dir) as client:
+        # 1. HTML uses no-cache; content-hashed /assets/* uses immutable caching + gzip
+        root_resp = client.get("/", headers={"Accept-Encoding": "gzip"})
+        assert root_resp.status_code == 200
+        assert root_resp.headers.get("cache-control") == "no-cache"
+
+        asset_resp = client.get("/assets/app-abc12345.js", headers={"Accept-Encoding": "gzip"})
+        assert asset_resp.status_code == 200
+        assert asset_resp.headers.get("cache-control") == "public, max-age=31536000, immutable"
+        assert asset_resp.headers.get("content-encoding") == "gzip"
+
+        # 2. Large JSON payloads are gzip-compressed; PDF gets private short cache
+        docs_resp = client.get("/api/documents", headers={"Accept-Encoding": "gzip"})
+        assert docs_resp.status_code == 200
+        docs_payload = docs_resp.json()
+        assert docs_payload["total"] == 1
+        doc_id = docs_payload["documents"][0]["document_id"]
+
+        detail_resp = client.get(f"/api/documents/{doc_id}", headers={"Accept-Encoding": "gzip"})
+        assert detail_resp.status_code == 200
+        assert detail_resp.headers.get("content-encoding") == "gzip"
+
+        pdf_resp = client.get(f"/api/documents/{doc_id}/pdf", headers={"Accept-Encoding": "gzip"})
+        assert pdf_resp.status_code == 200
+        assert pdf_resp.headers.get("cache-control") == "private, max-age=300"
+        assert pdf_resp.headers.get("content-encoding") is None
+
+        # 3. SSE streaming endpoint stays uncompressed text/event-stream
+        sse_resp = client.post(
+            "/api/query/stream",
+            json={"query": ANSWERABLE_QUERY, "top_k": 3},
+            headers={"Accept-Encoding": "gzip"},
+        )
+        assert sse_resp.status_code == 200
+        assert "text/event-stream" in sse_resp.headers.get("content-type", "")
+        assert sse_resp.headers.get("content-encoding") is None
+        frames = _parse_sse(sse_resp.text)
+        assert frames[-1][0] == "done"
+
+        # 4. Cached /api/overview & /api/documents immediately invalidate after write mutation
+        ov_before = client.get("/api/overview").json()
+        assert ov_before["documents"] == 1
+        upload = client.post(
+            "/api/documents/upload",
+            files={"file": ("second.pdf", TINY_PDF + b"%extra\n", "application/pdf")},
+            data={"collection": "default", "auto_ingest": "true", "force": "false"},
+        )
+        assert upload.status_code == 200
+        ov_after = client.get("/api/overview").json()
+        assert ov_after["documents"] == 2
+        docs_after = client.get("/api/documents").json()
+        assert docs_after["total"] == 2
