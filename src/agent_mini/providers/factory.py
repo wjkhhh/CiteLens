@@ -298,9 +298,13 @@ def create_ingestion_pipeline(settings: Settings) -> IngestionPipeline:
     )
 
 
-def create_retrieval_pipeline(settings: Settings) -> RetrievalPipeline:
+def create_retrieval_pipeline(
+    settings: Settings,
+    *,
+    reranker: BaseReranker | None = None,
+) -> RetrievalPipeline:
     llm = create_llm(settings) if settings.llm_answer_enabled else None
-    reranker = create_reranker(settings)
+    resolved_reranker = reranker if reranker is not None else create_reranker(settings)
     return RetrievalPipeline(
         embedding=create_embedding(settings),
         vector_store=create_vector_store(settings),
@@ -317,7 +321,7 @@ def create_retrieval_pipeline(settings: Settings) -> RetrievalPipeline:
         query_expansion_collections=settings.retrieval_query_expansion_collections,
         candidate_selection_profile=settings.retrieval_candidate_selection_profile,
         candidate_selection_collections=settings.retrieval_candidate_selection_collections,
-        reranker=reranker,
+        reranker=resolved_reranker,
         rerank_top_m=settings.reranker_top_m,
         reranker_fusion_rank_weight=settings.reranker_fusion_rank_weight,
         rerank_timeout_seconds=settings.reranker_timeout_seconds,

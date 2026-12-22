@@ -1,9 +1,12 @@
 # 功能：实现 FastAPI REST/SSE 路由，委托 DashboardService、TraceReader 与 McpServer 处理请求。
 from __future__ import annotations
 
+import importlib.util
 import json
 import sqlite3
+import threading
 import time
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import Annotated, Any
@@ -12,10 +15,16 @@ from urllib.parse import quote
 from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 
+from agent_mini.config import Settings
 from agent_mini.dashboard.services import DashboardService
 from agent_mini.dashboard.trace_reader import read_trace_jsonl
 from agent_mini.ingestion.wal import IngestionWalError, JsonlIngestionWal
+from agent_mini.libs.reranker.cross_encoder import (
+    CrossEncoderReranker,
+    resolve_local_cross_encoder_source,
+)
 from agent_mini.mcp.server import McpServer
+from agent_mini.providers.factory import create_retrieval_pipeline
 from agent_mini.web_api.schemas import (
     DeleteDocumentRequest,
     DemoReadOnlyError,
@@ -38,9 +47,34 @@ def build_api_router(
     service: DashboardService,
     *,
     demo_readonly: bool,
+    reranker_capability_probe: Callable[[Settings], dict[str, Any]] | None = None,
+    cross_encoder_factory: Callable[[str, int], CrossEncoderReranker] | None = None,
 ) -> APIRouter:
     """Create the /api router bound to a DashboardService and read-only guard."""
     router = APIRouter(prefix="/api")
+    capability_probe = reranker_capability_probe or _probe_local_reranker_capability
+    reranker_cache: dict[tuple[str, int], CrossEncoderReranker] = {}
+    reranker_cache_lock = threading.Lock()
+
+    def get_cached_cross_encoder(model_name: str, max_length: int) -> CrossEncoderReranker:
+        cache_key = (model_name, max_length)
+        with reranker_cache_lock:
+            cached = reranker_cache.get(cache_key)
+            if cached is None:
+                builder = cross_encoder_factory or (
+                    lambda m, ml: CrossEncoderReranker(model_name=m, max_length=ml)
+                )
+                cached = builder(model_name, max_length)
+                reranker_cache[cache_key] = cached
+            return cached
+
+    def current_reranker_capability(target_settings: Settings) -> dict[str, Any]:
+        info = dict(capability_probe(target_settings))
+        cache_key = (target_settings.reranker_model, target_settings.reranker_max_length)
+        with reranker_cache_lock:
+            cached = reranker_cache.get(cache_key)
+        info["warmed_up"] = bool(cached is not None and cached.warmup_state == "ready")
+        return info
 
     def require_writable() -> None:
         if demo_readonly:
@@ -369,7 +403,9 @@ def build_api_router(
                 "min_score": service.settings.no_answer_min_score,
                 "top_k": service.settings.retrieval_top_k,
                 "candidate_multiplier": service.settings.retrieval_candidate_multiplier,
+                "reranker_provider": _normalize_eval_reranker(service.settings.reranker_provider),
             },
+            "reranker_capability": current_reranker_capability(service.settings),
         }
 
     @router.post("/evaluation/run")
@@ -414,32 +450,89 @@ def build_api_router(
             if request.candidate_multiplier is not None
             else service.settings.retrieval_candidate_multiplier
         )
+        if request.reranker_provider is not None:
+            requested_reranker = request.reranker_provider.strip().lower()
+            if requested_reranker in {"cross-encoder", "crossencoder"}:
+                requested_reranker = "cross_encoder"
+            if requested_reranker not in {"none", "cross_encoder"}:
+                raise HTTPException(
+                    status_code=400,
+                    detail="reranker_provider must be 'none' or 'cross_encoder'.",
+                )
+            effective_reranker = requested_reranker
+        else:
+            effective_reranker = _normalize_eval_reranker(service.settings.reranker_provider)
+
+        eval_settings = replace(
+            service.settings,
+            retrieval_dense_weight=effective_dense,
+            retrieval_sparse_weight=effective_sparse,
+            no_answer_min_score=effective_min_score,
+            retrieval_candidate_multiplier=effective_multiplier,
+            reranker_provider=effective_reranker,
+        )
+
+        warmup_ms = 0.0
+        reranker_cache_hit: bool | None = None
+        eval_factories = service.factories
+
+        if effective_reranker == "cross_encoder":
+            capability = current_reranker_capability(eval_settings)
+            if not capability.get("available", False):
+                raise HTTPException(
+                    status_code=400,
+                    detail=str(
+                        capability.get("reason") or "当前环境未安装本地精排依赖，无法开启本地精排。"
+                    ),
+                )
+            cached_reranker = get_cached_cross_encoder(
+                eval_settings.reranker_model,
+                eval_settings.reranker_max_length,
+            )
+            was_ready = cached_reranker.warmup_state == "ready"
+            warm_started = time.perf_counter()
+            warm_state = cached_reranker.warm_up(wait=True, retry_failed=True)
+            warmup_ms = round((time.perf_counter() - warm_started) * 1000, 1)
+            if warm_state != "ready":
+                raise HTTPException(
+                    status_code=503,
+                    detail="本地精排模型预热加载失败，请检查本机模型缓存或运行环境。",
+                )
+            reranker_cache_hit = was_ready
+
+            def _build_eval_pipeline(
+                target_settings: Settings,
+                *,
+                _reranker: CrossEncoderReranker = cached_reranker,
+            ) -> Any:
+                if service.factories.retrieval_pipeline is create_retrieval_pipeline:
+                    return create_retrieval_pipeline(target_settings, reranker=_reranker)
+                pipeline = service.factories.retrieval_pipeline(target_settings)
+                if hasattr(pipeline, "reranker"):
+                    pipeline.reranker = _reranker
+                return pipeline
+
+            eval_factories = replace(service.factories, retrieval_pipeline=_build_eval_pipeline)
+
         has_override = (
             request.dense_weight is not None
             or request.sparse_weight is not None
             or request.min_score is not None
             or request.candidate_multiplier is not None
+            or request.reranker_provider is not None
+            or effective_reranker == "cross_encoder"
         )
         eval_service = (
-            DashboardService(
-                replace(
-                    service.settings,
-                    retrieval_dense_weight=effective_dense,
-                    retrieval_sparse_weight=effective_sparse,
-                    no_answer_min_score=effective_min_score,
-                    retrieval_candidate_multiplier=effective_multiplier,
-                ),
-                factories=service.factories,
-            )
-            if has_override
-            else service
+            DashboardService(eval_settings, factories=eval_factories) if has_override else service
         )
+        eval_started = time.perf_counter()
         result = eval_service.run_evaluation(
             resolved,
             top_k=request.top_k,
             quality_provider=normalized_provider,
             confirmed_external=request.confirmed_external,
         ).to_dict()
+        eval_elapsed_ms = round((time.perf_counter() - eval_started) * 1000, 1)
         payload = result.get("payload")
         if result.get("status") == "ok" and isinstance(payload, dict):
             payload["retrieval_params"] = {
@@ -448,10 +541,47 @@ def build_api_router(
                 "min_score": effective_min_score,
                 "top_k": request.top_k,
                 "candidate_multiplier": effective_multiplier,
+                "reranker_provider": effective_reranker,
+                "reranker_model": (
+                    eval_settings.reranker_model if effective_reranker == "cross_encoder" else None
+                ),
+            }
+            payload["timing"] = {
+                "total_ms": round(warmup_ms + eval_elapsed_ms, 1),
+                "eval_ms": eval_elapsed_ms,
+                "warmup_ms": warmup_ms,
+                "reranker_cache_hit": reranker_cache_hit,
             }
         return result
 
     return router
+
+
+def _normalize_eval_reranker(provider: str) -> str:
+    normalized = provider.strip().lower()
+    if normalized in {"cross_encoder", "cross-encoder", "crossencoder"}:
+        return "cross_encoder"
+    return "none"
+
+
+def _probe_local_reranker_capability(settings: Settings) -> dict[str, Any]:
+    has_st = importlib.util.find_spec("sentence_transformers") is not None
+    has_torch = importlib.util.find_spec("torch") is not None
+    model_name = settings.reranker_model
+    if not (has_st and has_torch):
+        return {
+            "available": False,
+            "model": model_name,
+            "cached_locally": False,
+            "reason": "当前环境未安装本地精排依赖（sentence-transformers / torch），无法开启",
+        }
+    _, cached_locally = resolve_local_cross_encoder_source(model_name)
+    return {
+        "available": True,
+        "model": model_name,
+        "cached_locally": cached_locally,
+        "reason": None,
+    }
 
 
 def _is_valid_pdf_file(path: Path) -> bool:

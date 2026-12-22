@@ -343,6 +343,23 @@ export interface EvaluationRetrievalParams {
   min_score: number
   top_k: number
   candidate_multiplier?: number
+  reranker_provider?: 'none' | 'cross_encoder' | string
+  reranker_model?: string | null
+}
+
+export interface RerankerCapability {
+  available: boolean
+  model: string
+  cached_locally: boolean
+  warmed_up: boolean
+  reason: string | null
+}
+
+export interface EvaluationTiming {
+  total_ms: number
+  eval_ms: number
+  warmup_ms: number
+  reranker_cache_hit: boolean | null
 }
 
 export interface EvaluationSummaryPayload {
@@ -350,6 +367,7 @@ export interface EvaluationSummaryPayload {
   averages: Record<string, number>
   cases: EvaluationCaseResult[]
   retrieval_params?: EvaluationRetrievalParams
+  timing?: EvaluationTiming
   quality?: {
     provider: string
     status: string

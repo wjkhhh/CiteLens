@@ -9,6 +9,7 @@ import type {
   McpRpcEnvelope,
   OperationResultResponse,
   OverviewResponse,
+  RerankerCapability,
   TracesListResponse,
 } from '@/types/api'
 
@@ -167,6 +168,7 @@ export const apiClient = {
     datasets: EvaluationDatasetItem[]
     demo_readonly: boolean
     defaults?: EvaluationRetrievalParams
+    reranker_capability?: RerankerCapability
   }> {
     return requestJson('/api/evaluation/datasets')
   },
@@ -180,6 +182,7 @@ export const apiClient = {
     sparse_weight?: number
     min_score?: number
     candidate_multiplier?: number
+    reranker_provider?: 'none' | 'cross_encoder'
   }): Promise<OperationResultResponse<EvaluationSummaryPayload>> {
     const body: Record<string, unknown> = {
       golden_path: params.golden_path,
@@ -192,6 +195,9 @@ export const apiClient = {
     if (typeof params.min_score === 'number') body.min_score = params.min_score
     if (typeof params.candidate_multiplier === 'number') {
       body.candidate_multiplier = params.candidate_multiplier
+    }
+    if (params.reranker_provider) {
+      body.reranker_provider = params.reranker_provider
     }
     return requestJson<OperationResultResponse<EvaluationSummaryPayload>>('/api/evaluation/run', {
       method: 'POST',

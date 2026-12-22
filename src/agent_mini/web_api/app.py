@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -11,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 
 from agent_mini.config import Settings
 from agent_mini.dashboard.services import DashboardService
+from agent_mini.libs.reranker.cross_encoder import CrossEncoderReranker
 from agent_mini.runtime_config import RUNTIME_ENV_FILE_ENV, load_runtime_settings
 from agent_mini.web_api import WEB_CORS_ORIGINS_ENV, is_demo_readonly
 from agent_mini.web_api.routes import build_api_router
@@ -44,6 +47,8 @@ def create_app(
     demo_readonly: bool | None = None,
     frontend_dist: str | Path | None = None,
     cors_origins: list[str] | None = None,
+    reranker_capability_probe: Callable[[Settings], dict[str, Any]] | None = None,
+    cross_encoder_factory: Callable[[str, int], CrossEncoderReranker] | None = None,
 ) -> FastAPI:
     """Create the FastAPI application wrapping DashboardService and MCP tools."""
     resolved_settings = settings or (service.settings if service is not None else Settings.load())
@@ -73,7 +78,14 @@ def create_app(
     async def handle_demo_readonly(_request: Request, exc: DemoReadOnlyError) -> JSONResponse:
         return JSONResponse(status_code=403, content=exc.payload)
 
-    app.include_router(build_api_router(resolved_service, demo_readonly=readonly_enabled))
+    app.include_router(
+        build_api_router(
+            resolved_service,
+            demo_readonly=readonly_enabled,
+            reranker_capability_probe=reranker_capability_probe,
+            cross_encoder_factory=cross_encoder_factory,
+        )
+    )
 
     dist_dir = Path(frontend_dist).resolve() if frontend_dist else _default_frontend_dist()
     _mount_frontend_spa(app, dist_dir)

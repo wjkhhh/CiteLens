@@ -6,10 +6,28 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 from agent_mini.core.types import RetrievalResult, TraceContext
 from agent_mini.libs.reranker.base import BaseReranker
+
+
+def resolve_local_cross_encoder_source(model_name: str) -> tuple[str, bool]:
+    """优先解析本机已缓存的模型快照路径，避免 transformers 触发多余联网校验。"""
+    if not model_name:
+        return model_name, False
+    if Path(model_name).exists():
+        return model_name, True
+    try:
+        from huggingface_hub import snapshot_download
+
+        snapshot_path = snapshot_download(model_name, local_files_only=True)
+        if snapshot_path:
+            return snapshot_path, True
+    except Exception:
+        pass
+    return model_name, False
 
 
 def _load_cross_encoder(model_name: str, max_length: int) -> Any:
@@ -19,7 +37,10 @@ def _load_cross_encoder(model_name: str, max_length: int) -> Any:
         raise RuntimeError(
             "Cross-Encoder reranking requires the agent-mini[rerank] extra."
         ) from exc
-    return CrossEncoder(model_name, max_length=max_length)
+    resolved_source, is_local = resolve_local_cross_encoder_source(model_name)
+    if is_local:
+        return CrossEncoder(resolved_source, max_length=max_length, local_files_only=True)
+    return CrossEncoder(resolved_source, max_length=max_length)
 
 
 class RerankerWarmingUpError(RuntimeError):

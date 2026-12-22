@@ -38,6 +38,15 @@ export interface CaseDiffItem {
   changes: string[]
 }
 
+export interface TimingDiffItem {
+  baselineMs: number
+  candidateMs: number
+  deltaMs: number
+  deltaText: string
+  direction: 'faster' | 'slower' | 'flat'
+  summaryText: string
+}
+
 export interface EvalComparisonReport {
   baseline: EvalRunRecord
   candidate: EvalRunRecord
@@ -48,16 +57,31 @@ export interface EvalComparisonReport {
   mixedCount: number
   unchangedCount: number
   paramDiffs: string[]
+  timingDiff: TimingDiffItem | null
 }
 
 export const DEFAULT_CANDIDATE_MULTIPLIER = 3
+
+export function isRerankerEnabled(params: EvaluationRetrievalParams): boolean {
+  const provider = (params.reranker_provider ?? 'none').toLowerCase()
+  return provider === 'cross_encoder' || provider === 'cross-encoder' || provider === 'crossencoder'
+}
+
+export function formatDurationMs(ms: number | undefined | null): string {
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return '—'
+  if (ms < 1000) return `${Math.round(ms)} ms`
+  const sec = ms / 1000
+  if (sec < 10) return `${sec.toFixed(2)} s`
+  return `${sec.toFixed(1)} s`
+}
 
 export function formatRunParamsShort(params: EvaluationRetrievalParams): string {
   const densePct = Math.round(params.dense_weight * 100)
   const sparsePct = Math.round(params.sparse_weight * 100)
   const mult = params.candidate_multiplier ?? DEFAULT_CANDIDATE_MULTIPLIER
   const multSuffix = mult !== DEFAULT_CANDIDATE_MULTIPLIER ? ` · 初筛${mult}×` : ''
-  return `语义${densePct}/词法${sparsePct} · 门槛${params.min_score.toFixed(2)} · Top ${params.top_k}${multSuffix}`
+  const rerankSuffix = isRerankerEnabled(params) ? ' · 精排开' : ''
+  return `语义${densePct}/词法${sparsePct} · 门槛${params.min_score.toFixed(2)} · Top ${params.top_k}${multSuffix}${rerankSuffix}`
 }
 
 export function formatRunOptionLabel(run: EvalRunRecord): string {
@@ -286,6 +310,37 @@ export function compareEvalRuns(
   if (baseMult !== candMult) {
     paramDiffs.push(`初筛倍数：${baseMult}× → ${candMult}×`)
   }
+  const baseRerank = isRerankerEnabled(baseline.params)
+  const candRerank = isRerankerEnabled(candidate.params)
+  if (baseRerank !== candRerank) {
+    paramDiffs.push(`本地精排：${baseRerank ? '开启' : '关闭'} → ${candRerank ? '开启' : '关闭'}`)
+  }
+
+  let timingDiff: TimingDiffItem | null = null
+  const baseMs = baseline.summary.timing?.eval_ms
+  const candMs = candidate.summary.timing?.eval_ms
+  if (typeof baseMs === 'number' && typeof candMs === 'number') {
+    const deltaMs = candMs - baseMs
+    const absDelta = Math.abs(deltaMs)
+    const direction: 'faster' | 'slower' | 'flat' =
+      absDelta < 20 ? 'flat' : deltaMs > 0 ? 'slower' : 'faster'
+    const deltaText =
+      direction === 'flat'
+        ? '耗时持平'
+        : `${deltaMs > 0 ? '+' : '-'}${formatDurationMs(absDelta)}`
+    const ratioNote =
+      direction === 'slower' && baseMs >= 10 && candMs / baseMs >= 1.5
+        ? `，约 ${(candMs / baseMs).toFixed(1)}×`
+        : ''
+    timingDiff = {
+      baselineMs: baseMs,
+      candidateMs: candMs,
+      deltaMs,
+      deltaText,
+      direction,
+      summaryText: `评测耗时：${formatDurationMs(baseMs)} → ${formatDurationMs(candMs)}（${deltaText}${ratioNote}）`,
+    }
+  }
 
   return {
     baseline,
@@ -297,5 +352,6 @@ export function compareEvalRuns(
     mixedCount,
     unchangedCount,
     paramDiffs,
+    timingDiff,
   }
 }

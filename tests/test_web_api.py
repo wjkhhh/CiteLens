@@ -154,6 +154,8 @@ def _make_client(
     *,
     demo_readonly: bool = False,
     frontend_dist: Path | None = None,
+    reranker_capability_probe: Any = None,
+    cross_encoder_factory: Any = None,
 ) -> Any:
     from fastapi.testclient import TestClient
 
@@ -164,6 +166,8 @@ def _make_client(
         demo_readonly=demo_readonly,
         frontend_dist=frontend_dist,
         cors_origins=[],
+        reranker_capability_probe=reranker_capability_probe,
+        cross_encoder_factory=cross_encoder_factory,
     )
     return TestClient(app)
 
@@ -1407,7 +1411,10 @@ def test_evaluation_datasets_discovers_benchmark_goldens(web_env: SimpleNamespac
             "min_score": web_env.settings.no_answer_min_score,
             "top_k": web_env.settings.retrieval_top_k,
             "candidate_multiplier": web_env.settings.retrieval_candidate_multiplier,
+            "reranker_provider": "none",
         }
+        assert "available" in body["reranker_capability"]
+        assert "warmed_up" in body["reranker_capability"]
 
 
 def test_evaluation_run_supports_in_memory_overrides_and_readonly_safety(
@@ -1454,7 +1461,12 @@ def test_evaluation_run_supports_in_memory_overrides_and_readonly_safety(
             "min_score": 0.99,
             "top_k": 3,
             "candidate_multiplier": 6,
+            "reranker_provider": "none",
+            "reranker_model": None,
         }
+        assert strict_body["payload"]["timing"]["eval_ms"] >= 0.0
+        assert strict_body["payload"]["timing"]["warmup_ms"] == 0.0
+        assert strict_body["payload"]["timing"]["reranker_cache_hit"] is None
         assert strict_body["payload"]["cases"][0]["answered"] is False
 
         bad_weights = client.post(
@@ -1471,3 +1483,90 @@ def test_evaluation_run_supports_in_memory_overrides_and_readonly_safety(
     assert indexed_env.settings.retrieval_dense_weight == orig_dense
     assert indexed_env.settings.no_answer_min_score == orig_min
     assert indexed_env.settings.retrieval_candidate_multiplier == orig_multiplier
+
+
+def test_evaluation_reranker_warmup_memory_cache_and_unavailable_guard(
+    indexed_env: SimpleNamespace,
+) -> None:
+    pytest.importorskip("fastapi")
+    from agent_mini.libs.reranker.cross_encoder import CrossEncoderReranker
+
+    golden = indexed_env.settings.data_dir / "golden" / "rerank_eval.jsonl"
+    golden.parent.mkdir(parents=True, exist_ok=True)
+    golden.write_text(
+        json.dumps(
+            {
+                "query": ANSWERABLE_QUERY,
+                "expected_chunk_ids": [],
+                "expected_sources": [indexed_env.source_path],
+                "expected_answerable": True,
+                "collection": "default",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    # 1. 无精排依赖时：/datasets 报告不可用，强行开启 /run 返回 400
+    unavailable_probe = lambda s: {  # noqa: E731
+        "available": False,
+        "model": s.reranker_model,
+        "cached_locally": False,
+        "reason": "当前环境未安装本地精排依赖，无法开启",
+    }
+    with _make_client(indexed_env.service, reranker_capability_probe=unavailable_probe) as client:
+        ds = client.get("/api/evaluation/datasets").json()
+        assert ds["reranker_capability"]["available"] is False
+        blocked = client.post(
+            "/api/evaluation/run",
+            json={"golden_path": str(golden), "top_k": 3, "reranker_provider": "cross_encoder"},
+        )
+        assert blocked.status_code == 400
+
+    # 2. 有依赖时：首次显式预热加载 1 次，第二次直接复用内存缓存（loader 仅调用 1 次）
+    load_calls: list[tuple[str, int]] = []
+
+    class _FakeCrossModel:
+        def predict(self, pairs: list[tuple[str, str]]) -> list[float]:
+            return [float(len(pairs) - i) for i in range(len(pairs))]
+
+    def fake_loader(model_name: str, max_length: int) -> _FakeCrossModel:
+        load_calls.append((model_name, max_length))
+        return _FakeCrossModel()
+
+    available_probe = lambda s: {  # noqa: E731
+        "available": True,
+        "model": s.reranker_model,
+        "cached_locally": True,
+        "reason": None,
+    }
+    with _make_client(
+        indexed_env.service,
+        reranker_capability_probe=available_probe,
+        cross_encoder_factory=lambda m, ml: CrossEncoderReranker(
+            model_name=m, max_length=ml, loader=fake_loader
+        ),
+    ) as client:
+        first = client.post(
+            "/api/evaluation/run",
+            json={"golden_path": str(golden), "top_k": 3, "reranker_provider": "cross_encoder"},
+        )
+        assert first.status_code == 200, first.text
+        first_payload = first.json()["payload"]
+        assert first_payload["retrieval_params"]["reranker_provider"] == "cross_encoder"
+        assert first_payload["timing"]["reranker_cache_hit"] is False
+        assert len(load_calls) == 1
+
+        ds_after = client.get("/api/evaluation/datasets").json()
+        assert ds_after["reranker_capability"]["warmed_up"] is True
+
+        second = client.post(
+            "/api/evaluation/run",
+            json={"golden_path": str(golden), "top_k": 3, "reranker_provider": "cross_encoder"},
+        )
+        assert second.status_code == 200, second.text
+        second_payload = second.json()["payload"]
+        assert second_payload["timing"]["reranker_cache_hit"] is True
+        assert len(load_calls) == 1
+
+    assert indexed_env.settings.reranker_provider == "none"

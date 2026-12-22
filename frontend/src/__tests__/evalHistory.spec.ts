@@ -4,6 +4,7 @@ import {
   EVAL_HISTORY_STORAGE_KEY,
   clearEvalHistory,
   compareEvalRuns,
+  formatDurationMs,
   formatRunParamsShort,
   loadEvalHistory,
   saveEvalHistory,
@@ -29,6 +30,12 @@ function makeRun(
     },
     summary: {
       case_count: 3,
+      timing: {
+        total_ms: 220,
+        eval_ms: 220,
+        warmup_ms: 0,
+        reranker_cache_hit: null,
+      },
       averages: {
         hit: 0.67,
         mrr: 0.5,
@@ -83,9 +90,16 @@ describe('evalHistory & A/B diff utilities', () => {
         min_score: 0.36,
         top_k: 5,
         candidate_multiplier: 6,
+        reranker_provider: 'cross_encoder',
       },
       summary: {
         case_count: 3,
+        timing: {
+          total_ms: 5600,
+          eval_ms: 4400,
+          warmup_ms: 1200,
+          reranker_cache_hit: false,
+        },
         averages: {
           hit: 0.67,
           mrr: 0.67,
@@ -141,7 +155,10 @@ describe('evalHistory & A/B diff utilities', () => {
       '检索权重：70/30 → 50/50',
       '拒答门槛：0.20 → 0.36',
       '初筛倍数：3× → 6×',
+      '本地精排：关闭 → 开启',
     ])
+    expect(report.timingDiff?.direction).toBe('slower')
+    expect(report.timingDiff?.summaryText).toContain('220 ms → 4.40 s')
     expect(report.improvedCount).toBe(2) // Q2 + Q3
     expect(report.regressedCount).toBe(1) // Q1 mrr dropped 1.0 -> 0.5
     expect(report.unchangedCount).toBe(0)
@@ -198,7 +215,11 @@ describe('evalHistory & A/B diff utilities', () => {
         min_score: 0.2,
         top_k: 5,
         candidate_multiplier: 5,
+        reranker_provider: 'cross_encoder',
       }),
-    ).toBe('语义70/词法30 · 门槛0.20 · Top 5 · 初筛5×')
+    ).toBe('语义70/词法30 · 门槛0.20 · Top 5 · 初筛5× · 精排开')
+    expect(formatDurationMs(345)).toBe('345 ms')
+    expect(formatDurationMs(2350)).toBe('2.35 s')
+    expect(formatDurationMs(18420)).toBe('18.4 s')
   })
 })

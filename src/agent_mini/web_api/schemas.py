@@ -87,6 +87,10 @@ class EvaluationRunRequest(BaseModel):
         le=10,
         description="可选：本次评测临时覆盖的初筛放大倍数（仅内存生效）",
     )
+    reranker_provider: str | None = Field(
+        default=None,
+        description="可选：本次评测临时切换的精排模式（none / cross_encoder，仅内存生效）",
+    )
 
 
 class McpRpcResponse(BaseModel):

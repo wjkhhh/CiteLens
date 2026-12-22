@@ -3,6 +3,7 @@
 import {
   BarChart3,
   CheckCircle2,
+  Clock,
   GitCompareArrows,
   Play,
   RotateCcw,
@@ -18,12 +19,15 @@ import type {
   EvaluationCaseResult,
   EvaluationDatasetItem,
   EvaluationRetrievalParams,
+  RerankerCapability,
 } from '@/types/api'
 import {
   clearEvalHistory,
   compareEvalRuns,
+  formatDurationMs,
   formatRunOptionLabel,
   formatRunParamsShort,
+  isRerankerEnabled,
   loadEvalHistory,
   saveEvalHistory,
   type CaseDiffStatus,
@@ -46,11 +50,20 @@ const defaultParams = ref<EvaluationRetrievalParams>({
   min_score: 0.2,
   top_k: 5,
   candidate_multiplier: 3,
+  reranker_provider: 'none',
+})
+const rerankerCapability = ref<RerankerCapability>({
+  available: false,
+  model: 'cross-encoder/mmarco-mMiniLMv2-L12-H384-v1',
+  cached_locally: false,
+  warmed_up: false,
+  reason: '正在检测本地精排环境...',
 })
 const tuningOpen = ref(false)
 const densePct = ref(70)
 const minScore = ref(0.2)
 const candidateMultiplier = ref(3)
+const rerankerEnabled = ref(false)
 
 // 本地评测历史与 A/B 对比状态
 const history = ref<EvalRunRecord[]>(loadEvalHistory())
@@ -81,13 +94,21 @@ const topKOptions: UiSelectOption<number>[] = [
 
 const sparsePct = computed(() => Math.max(0, 100 - densePct.value))
 
+const rerankerShortModel = computed(() => {
+  const full = rerankerCapability.value.model || ''
+  const parts = full.split('/')
+  return parts[parts.length - 1] || full
+})
+
 const hasCustomParams = computed(() => {
   const defDensePct = Math.round(defaultParams.value.dense_weight * 100)
   const defMult = defaultParams.value.candidate_multiplier ?? 3
+  const defRerank = isRerankerEnabled(defaultParams.value)
   return (
     Math.abs(densePct.value - defDensePct) >= 1 ||
     Math.abs(minScore.value - defaultParams.value.min_score) >= 0.005 ||
-    candidateMultiplier.value !== defMult
+    candidateMultiplier.value !== defMult ||
+    rerankerEnabled.value !== defRerank
   )
 })
 
@@ -276,6 +297,8 @@ function resetTuningParams() {
   densePct.value = Math.round(defaultParams.value.dense_weight * 100)
   minScore.value = defaultParams.value.min_score
   candidateMultiplier.value = defaultParams.value.candidate_multiplier ?? 3
+  rerankerEnabled.value =
+    rerankerCapability.value.available && isRerankerEnabled(defaultParams.value)
 }
 
 function applyWeightPreset(pct: number) {
@@ -288,6 +311,11 @@ function applyThresholdPreset(val: number) {
 
 function applyMultiplierPreset(val: number) {
   candidateMultiplier.value = val
+}
+
+function setRerankerEnabled(enabled: boolean) {
+  if (enabled && !rerankerCapability.value.available) return
+  rerankerEnabled.value = enabled
 }
 
 function syncCompareSelectionForDataset() {
@@ -326,11 +354,16 @@ async function loadDatasets() {
   try {
     const resp = await apiClient.listEvaluationDatasets()
     datasets.value = resp.datasets
+    if (resp.reranker_capability) {
+      rerankerCapability.value = resp.reranker_capability
+    }
     if (resp.defaults) {
       defaultParams.value = resp.defaults
       densePct.value = Math.round(resp.defaults.dense_weight * 100)
       minScore.value = resp.defaults.min_score
       candidateMultiplier.value = resp.defaults.candidate_multiplier ?? 3
+      rerankerEnabled.value =
+        rerankerCapability.value.available && isRerankerEnabled(resp.defaults)
     }
     if (resp.datasets.length && !resp.datasets.some((d) => d.path === selectedPath.value)) {
       selectedPath.value = resp.datasets[0]!.path
@@ -347,6 +380,8 @@ async function runEval() {
   try {
     const denseWeight = Number((densePct.value / 100).toFixed(2))
     const sparseWeight = Number((1 - denseWeight).toFixed(2))
+    const desiredReranker: 'none' | 'cross_encoder' =
+      rerankerEnabled.value && rerankerCapability.value.available ? 'cross_encoder' : 'none'
     const resp = await apiClient.runEvaluation({
       golden_path: selectedPath.value,
       top_k: topK.value,
@@ -355,8 +390,12 @@ async function runEval() {
       sparse_weight: sparseWeight,
       min_score: Number(minScore.value.toFixed(2)),
       candidate_multiplier: candidateMultiplier.value,
+      reranker_provider: desiredReranker,
     })
     if (resp.status === 'ok') {
+      if (desiredReranker === 'cross_encoder') {
+        rerankerCapability.value = { ...rerankerCapability.value, warmed_up: true }
+      }
       const matched = datasets.value.find((d) => d.path === selectedPath.value)
       const nextNum =
         history.value.reduce((max, item) => Math.max(max, item.runNumber), 0) + 1
@@ -366,6 +405,7 @@ async function runEval() {
         min_score: Number(minScore.value.toFixed(2)),
         top_k: topK.value,
         candidate_multiplier: candidateMultiplier.value,
+        reranker_provider: desiredReranker,
       }
       const prevSameDataset = datasetRuns.value[0] ?? null
       const record: EvalRunRecord = {
@@ -386,10 +426,13 @@ async function runEval() {
         candidateRunId.value = record.id
         baselineRunId.value = prevSameDataset.id
       }
+      const timingNote = resp.payload.timing
+        ? ` · 耗时 ${formatDurationMs(resp.payload.timing.eval_ms)}`
+        : ''
       store.notify(
         'success',
         `离线评测 #${nextNum} 完成`,
-        `共评估 ${resp.payload.case_count} 题 · ${formatRunParamsShort(effectiveParams)}`,
+        `共评估 ${resp.payload.case_count} 题 · ${formatRunParamsShort(effectiveParams)}${timingNote}`,
       )
     } else {
       store.notify('warning', `评测未执行 (${resp.message})`)
@@ -476,7 +519,9 @@ onMounted(() => {
         </button>
         <button class="btn btn-primary" type="button" :disabled="running" @click="runEval">
           <Play :size="14" />
-          <span>{{ running ? '评测中...' : '运行离线评测' }}</span>
+          <span>
+            {{ running ? (rerankerEnabled ? '精排评测中...' : '评测中...') : '运行离线评测' }}
+          </span>
         </button>
       </div>
     </div>
@@ -663,6 +708,75 @@ onMounted(() => {
             决定语义与关键词两路初筛各多捞几倍候选再合并；平时保持默认 3× 即可，怀疑某题“差一点没进候选池”时可调大排查。
           </p>
         </div>
+
+        <div class="tuning-field" :class="{ 'tuning-field-disabled': !rerankerCapability.available }">
+          <div class="tuning-label-row">
+            <span class="tuning-label">本地精排模型（Cross-Encoder）</span>
+            <span
+              class="tuning-value mono"
+              :class="{ 'tuning-value-muted': !rerankerCapability.available }"
+            >
+              {{
+                !rerankerCapability.available
+                  ? '环境不可用'
+                  : rerankerEnabled
+                    ? rerankerCapability.warmed_up
+                      ? '开启 · 内存已就绪'
+                      : '开启 · 首次将预热'
+                    : '关闭（默认）'
+              }}
+            </span>
+          </div>
+
+          <div
+            class="rerank-toggle-group"
+            role="radiogroup"
+            aria-label="是否开启本地精排模型"
+            :title="!rerankerCapability.available ? (rerankerCapability.reason || '当前环境缺少精排依赖，无法开启') : ''"
+          >
+            <button
+              type="button"
+              role="radio"
+              class="rerank-option"
+              :aria-checked="!rerankerEnabled"
+              :class="{ active: !rerankerEnabled }"
+              @click="setRerankerEnabled(false)"
+            >
+              关闭（秒跑初筛）
+            </button>
+            <button
+              type="button"
+              role="radio"
+              class="rerank-option"
+              :aria-checked="rerankerEnabled"
+              :class="{ active: rerankerEnabled, disabled: !rerankerCapability.available }"
+              :disabled="!rerankerCapability.available"
+              :title="!rerankerCapability.available ? (rerankerCapability.reason || '当前环境缺少精排依赖，无法开启') : `使用本机 ${rerankerCapability.model} 对候选片段重新打分排序`"
+              @click="setRerankerEnabled(true)"
+            >
+              开启本地精排
+            </button>
+          </div>
+
+          <div class="rerank-meta-row">
+            <span v-if="!rerankerCapability.available" class="rerank-unavail-note">
+              {{ rerankerCapability.reason || '当前环境未安装本地精排依赖，无法开启' }}
+            </span>
+            <template v-else>
+              <span class="badge mono">{{ rerankerShortModel }}</span>
+              <span v-if="rerankerCapability.warmed_up" class="badge badge-success">
+                内存已驻留 · 免重复加载
+              </span>
+              <span v-else-if="rerankerCapability.cached_locally" class="badge">
+                已离线缓存 · 首次预热约 1~3 秒
+              </span>
+            </template>
+          </div>
+
+          <p class="tuning-hint">
+            开启后会把初筛靠前的候选片段逐条送入本地交叉编码模型细读重排，通常能把正确答案顶得更靠前，但纯 CPU 耗时也会明显增加，适合 A/B 对比“准度 vs 延迟”。
+          </p>
+        </div>
       </div>
     </section>
 
@@ -681,6 +795,9 @@ onMounted(() => {
           >
             <span class="mono run-chip-num">#{{ run.runNumber }}</span>
             <span>{{ formatRunParamsShort(run.params) }}</span>
+            <span v-if="run.summary.timing" class="mono run-chip-time">
+              {{ formatDurationMs(run.summary.timing.eval_ms) }}
+            </span>
           </button>
         </div>
         <div class="history-actions">
@@ -738,6 +855,20 @@ onMounted(() => {
             {{ pDiff }}
           </span>
           <span v-if="!comparison.paramDiffs.length" class="badge">两次参数一致</span>
+          <span
+            v-if="comparison.timingDiff"
+            class="badge mono"
+            :class="
+              comparison.timingDiff.direction === 'faster'
+                ? 'badge-success'
+                : comparison.timingDiff.direction === 'slower'
+                  ? 'badge-warning'
+                  : ''
+            "
+          >
+            <Clock :size="11" />
+            <span>{{ comparison.timingDiff.summaryText }}</span>
+          </span>
           <span class="badge badge-success">变好 {{ comparison.improvedCount }} 题</span>
           <span class="badge badge-danger">退化 {{ comparison.regressedCount }} 题</span>
           <span v-if="comparison.mixedCount" class="badge badge-warning">
@@ -778,6 +909,25 @@ onMounted(() => {
             <span class="run-meta-key">生效参数</span>
             <strong class="mono">{{ formatRunParamsShort(displayedRun.params) }}</strong>
           </span>
+          <template v-if="displayedRun.summary.timing">
+            <span class="run-meta-sep" />
+            <span class="run-meta-item">
+              <span class="run-meta-key">评测耗时</span>
+              <strong class="mono">{{ formatDurationMs(displayedRun.summary.timing.eval_ms) }}</strong>
+              <span
+                v-if="displayedRun.summary.timing.warmup_ms > 5"
+                class="timing-sub mono"
+              >
+                （另含首次预热 {{ formatDurationMs(displayedRun.summary.timing.warmup_ms) }}）
+              </span>
+              <span
+                v-else-if="displayedRun.summary.timing.reranker_cache_hit"
+                class="timing-sub"
+              >
+                （精排模型复用内存缓存）
+              </span>
+            </span>
+          </template>
         </div>
         <span class="run-meta-note">所有指标均为 0% ~ 100%，数值越高表示效果越好</span>
       </div>
@@ -1047,14 +1197,90 @@ onMounted(() => {
 .tuning-grid {
   padding: 14px 16px;
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 18px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px 22px;
 }
 
 .tuning-field {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.tuning-field-disabled {
+  opacity: 0.78;
+}
+
+.tuning-value-muted {
+  color: var(--text-muted);
+}
+
+.rerank-toggle-group {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding: 3px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+}
+
+.rerank-option {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  border-radius: calc(var(--radius-sm) - 2px);
+  padding: 5px 10px;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.rerank-option:hover:not(:disabled) {
+  color: var(--text-primary);
+}
+
+.rerank-option.active {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+}
+
+.rerank-option:disabled,
+.rerank-option.disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+  color: var(--text-muted);
+  background: transparent;
+}
+
+.rerank-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-height: 22px;
+}
+
+.rerank-unavail-note {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.run-chip-time {
+  color: var(--text-muted);
+  font-size: 11px;
+  padding-left: 4px;
+  border-left: 1px solid var(--border-subtle);
+}
+
+.timing-sub {
+  font-size: 11.5px;
+  color: var(--text-muted);
 }
 
 .tuning-label-row {
