@@ -12,9 +12,21 @@ from typing import Any
 
 from agent_mini.core.types import IndexManifest, TraceContext, TraceStage
 from agent_mini.dashboard.services import DashboardService
+from agent_mini.retrieval.agentic import (
+    AgenticRetrievalOrchestrator,
+    AgentStepRecord,
+)
+from agent_mini.retrieval.claim_verifier import (
+    ClaimVerificationReport,
+    build_extractive_summary,
+    verify_answer_claims,
+)
 
 STAGE_LABELS: dict[str, str] = {
     "started": "初始化混合检索管线",
+    "agent_plan": "多跳子问题规划",
+    "agent_search": "多跳并行检索与融合",
+    "agent_expand": "上下文相邻分块扩窗",
     "dense_retrieve": "向量语义召回 (Dense)",
     "sparse_retrieve": "BM25 词法召回 (Sparse)",
     "fusion": "RRF 多路融合",
@@ -22,6 +34,7 @@ STAGE_LABELS: dict[str, str] = {
     "rerank": "精排重打分 (Rerank)",
     "no_answer": "拒答阈值门控判定",
     "answer_synthesis": "LLM 答案合成",
+    "claim_verify": "句级引证核验",
     "error": "执行异常",
 }
 
@@ -248,20 +261,39 @@ async def stream_query_events(
     query: str,
     top_k: int,
     collection: str | None = None,
+    mode: str = "standard",
+    max_steps: int = 3,
+    verify_claims: bool = False,
     delta_delay_seconds: float = 0.012,
 ) -> AsyncIterator[str]:
-    """Execute retrieval via existing pipeline and emit structured SSE events per stage."""
+    """Execute standard or agentic retrieval and emit structured SSE events per stage/step."""
     cleaned_query = query.strip()
+    normalized_mode = "agentic" if mode.strip().lower() == "agentic" else "standard"
+    effective_verify = verify_claims or normalized_mode == "agentic"
     started = time.perf_counter()
     yield format_sse(
         "stage",
         {
             "stage": "started",
-            "label": STAGE_LABELS["started"],
-            "method": "RetrievalPipeline",
+            "label": (
+                "初始化 Agentic 多跳检索编排器"
+                if normalized_mode == "agentic"
+                else STAGE_LABELS["started"]
+            ),
+            "method": (
+                "AgenticRetrievalOrchestrator"
+                if normalized_mode == "agentic"
+                else "RetrievalPipeline"
+            ),
             "elapsed_ms": 0.0,
             "status": "running",
-            "details": {"query": cleaned_query, "top_k": top_k, "collection": collection},
+            "details": {
+                "query": cleaned_query,
+                "top_k": top_k,
+                "collection": collection,
+                "mode": normalized_mode,
+                "max_steps": max_steps if normalized_mode == "agentic" else 1,
+            },
             "error": None,
         },
     )
@@ -269,13 +301,51 @@ async def stream_query_events(
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
     emitted_stages: list[dict[str, Any]] = []
+    emitted_steps: list[dict[str, Any]] = []
 
     def on_stage(stage: TraceStage) -> None:
         loop.call_soon_threadsafe(queue.put_nowait, ("stage", _stage_to_event_payload(stage)))
 
+    def on_step(step: AgentStepRecord) -> None:
+        loop.call_soon_threadsafe(queue.put_nowait, ("agent_step", step.to_dict()))
+
     def worker() -> None:
         try:
             pipeline = service.factories.retrieval_pipeline(service.settings)
+            manifest_store = service.factories.manifest_store(service.settings)
+            manifests = manifest_store.list_all()
+            if normalized_mode == "agentic":
+                orchestrator = AgenticRetrievalOrchestrator(
+                    pipeline=pipeline,
+                    manifests=manifests,
+                    max_steps=max_steps,
+                )
+                agentic_result = orchestrator.run(
+                    cleaned_query,
+                    top_k=top_k,
+                    collection=collection,
+                    max_steps=max_steps,
+                    include_extractive_summary=effective_verify,
+                    verify_claims=False,  # verified after enrichment so document_id/pages align
+                    step_callback=on_step,
+                    stage_callback=on_stage,
+                )
+                loop.call_soon_threadsafe(
+                    queue.put_nowait,
+                    (
+                        "complete",
+                        (
+                            agentic_result.response,
+                            manifests,
+                            agentic_result.trace,
+                            agentic_result.answer_source,
+                            agentic_result.sub_queries,
+                            agentic_result.planner,
+                        ),
+                    ),
+                )
+                return
+
             tee_logger: _TeeTraceLogger | None = None
             original_logger = getattr(pipeline, "trace_logger", None)
             if hasattr(pipeline, "trace_logger"):
@@ -298,11 +368,16 @@ async def stream_query_events(
             finally:
                 if tee_logger is not None:
                     pipeline.trace_logger = original_logger
-            manifests = service.factories.manifest_store(service.settings).list_all()
             captured_trace = tee_logger.last_trace if tee_logger is not None else None
+            answer_source = (
+                "llm"
+                if isinstance(getattr(response, "answer", None), str)
+                and str(response.answer).strip()
+                else None
+            )
             loop.call_soon_threadsafe(
                 queue.put_nowait,
-                ("complete", (response, manifests, captured_trace)),
+                ("complete", (response, manifests, captured_trace, answer_source, [], None)),
             )
         except Exception as exc:
             loop.call_soon_threadsafe(queue.put_nowait, ("error", exc))
@@ -313,12 +388,18 @@ async def stream_query_events(
     response = None
     manifests: list[IndexManifest] = []
     captured_trace: TraceContext | None = None
+    answer_source: str | None = None
+    sub_queries: list[str] = []
+    planner_kind: str | None = None
 
     while True:
         kind, item = await queue.get()
         if kind == "stage":
             emitted_stages.append(item)
             yield format_sse("stage", item)
+        elif kind == "agent_step":
+            emitted_steps.append(item)
+            yield format_sse("agent_step", item)
         elif kind == "error":
             elapsed_ms = (time.perf_counter() - started) * 1000
             yield format_sse(
@@ -341,7 +422,7 @@ async def stream_query_events(
             )
             return
         elif kind == "complete":
-            response, manifests, captured_trace = item
+            response, manifests, captured_trace, answer_source, sub_queries, planner_kind = item
             break
 
     total_elapsed_ms = (time.perf_counter() - started) * 1000
@@ -370,24 +451,47 @@ async def stream_query_events(
     enriched = enrich_retrieval_payload(raw_payload, manifests, collection=collection)
     trace_summary = _build_trace_summary(captured_trace, total_elapsed_ms)
 
-    yield format_sse(
-        "results",
-        {
-            "query": cleaned_query,
-            "collection": collection,
-            "top_k": top_k,
-            "answerable": bool(enriched.get("answerable", False)),
-            "no_answer_reason": enriched.get("no_answer_reason"),
-            "results": enriched.get("results", []),
-            "citations": enriched.get("citations", []),
-            "trace_id": trace_summary.get("trace_id"),
-            "trace_summary": trace_summary,
-            "stages": emitted_stages,
-        },
-    )
+    answer_text = enriched.get("answer")
+    if (
+        enriched.get("answerable")
+        and effective_verify
+        and not (isinstance(answer_text, str) and answer_text.strip())
+    ):
+        extractive = build_extractive_summary(
+            cleaned_query,
+            enriched.get("results", []),
+            enriched.get("citations", []),
+            max_sentences=4,
+            sub_queries=sub_queries or None,
+        )
+        if extractive:
+            answer_text = extractive
+            answer_source = "extractive"
 
+    results_event_payload: dict[str, Any] = {
+        "query": cleaned_query,
+        "collection": collection,
+        "top_k": top_k,
+        "answerable": bool(enriched.get("answerable", False)),
+        "no_answer_reason": enriched.get("no_answer_reason"),
+        "results": enriched.get("results", []),
+        "citations": enriched.get("citations", []),
+        "trace_id": trace_summary.get("trace_id"),
+        "trace_summary": trace_summary,
+        "stages": emitted_stages,
+    }
+    if normalized_mode == "agentic" or effective_verify:
+        results_event_payload["mode"] = normalized_mode
+        results_event_payload["answer_source"] = answer_source
+        if normalized_mode == "agentic":
+            results_event_payload["agent_steps"] = emitted_steps
+            results_event_payload["sub_queries"] = sub_queries
+            results_event_payload["planner"] = planner_kind
+
+    yield format_sse("results", results_event_payload)
+
+    verification_report: ClaimVerificationReport | None = None
     if enriched.get("answerable"):
-        answer_text = enriched.get("answer")
         if isinstance(answer_text, str) and answer_text.strip():
             accumulated = 0
             for index, delta in enumerate(_chunk_text_deltas(answer_text)):
@@ -402,6 +506,44 @@ async def stream_query_events(
                 )
                 if delta_delay_seconds > 0:
                     await asyncio.sleep(delta_delay_seconds)
+            if effective_verify:
+                verification_report = verify_answer_claims(
+                    answer_text,
+                    enriched.get("results", []),
+                    enriched.get("citations", []),
+                    answer_source=answer_source or "extractive",
+                )
+                if normalized_mode == "agentic":
+                    verify_step = AgentStepRecord(
+                        step_index=len(emitted_steps) + 1,
+                        action="verify_claims",
+                        tool="claim_verifier",
+                        title=(
+                            f"句级引证核验：{verification_report.supported_count}/"
+                            f"{verification_report.total_claims} 句有原文支撑"
+                        ),
+                        status="done",
+                        elapsed_ms=verification_report.elapsed_ms,
+                        summary=(
+                            f"已验证 {verification_report.supported_count} 句 · "
+                            f"部分支撑 {verification_report.weak_count} 句 · "
+                            f"待核实 {verification_report.unsupported_count} 句"
+                        ),
+                        input={
+                            "claim_count": verification_report.total_claims,
+                            "answer_source": verification_report.answer_source,
+                        },
+                        output={
+                            "supported_count": verification_report.supported_count,
+                            "weak_count": verification_report.weak_count,
+                            "unsupported_count": verification_report.unsupported_count,
+                            "supported_ratio": verification_report.supported_ratio,
+                            "grounded_ratio": verification_report.grounded_ratio,
+                        },
+                    )
+                    emitted_steps.append(verify_step.to_dict())
+                    yield format_sse("agent_step", verify_step.to_dict())
+                yield format_sse("verification", verification_report.to_dict())
         else:
             yield format_sse(
                 "synthesis_skipped",
@@ -448,13 +590,16 @@ async def stream_query_events(
         )
 
     final_elapsed_ms = (time.perf_counter() - started) * 1000
-    yield format_sse(
-        "done",
-        {
-            "trace_id": trace_summary.get("trace_id"),
-            "answerable": bool(enriched.get("answerable", False)),
-            "no_answer_reason": enriched.get("no_answer_reason"),
-            "elapsed_ms": round(final_elapsed_ms, 2),
-            "stage_count": len(emitted_stages),
-        },
-    )
+    done_payload: dict[str, Any] = {
+        "trace_id": trace_summary.get("trace_id"),
+        "answerable": bool(enriched.get("answerable", False)),
+        "no_answer_reason": enriched.get("no_answer_reason"),
+        "elapsed_ms": round(final_elapsed_ms, 2),
+        "stage_count": len(emitted_stages),
+    }
+    if normalized_mode == "agentic" or effective_verify:
+        done_payload["mode"] = normalized_mode
+        done_payload["step_count"] = len(emitted_steps)
+        if verification_report is not None:
+            done_payload["supported_ratio"] = verification_report.supported_ratio
+    yield format_sse("done", done_payload)

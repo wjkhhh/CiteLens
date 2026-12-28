@@ -27,9 +27,11 @@ import type {
 import {
   clearEvalHistory,
   compareEvalRuns,
+  DEFAULT_AGENTIC_MAX_STEPS,
   formatDurationMs,
   formatRunOptionLabel,
   formatRunParamsShort,
+  isAgenticMode,
   isRerankerEnabled,
   loadEvalHistory,
   saveEvalHistory,
@@ -55,6 +57,8 @@ const defaultParams = ref<EvaluationRetrievalParams>({
   top_k: 5,
   candidate_multiplier: 3,
   reranker_provider: 'none',
+  retrieval_mode: 'standard',
+  agentic_max_steps: DEFAULT_AGENTIC_MAX_STEPS,
 })
 const rerankerCapability = ref<RerankerCapability>({
   available: false,
@@ -68,6 +72,8 @@ const densePct = ref(70)
 const minScore = ref(0.2)
 const candidateMultiplier = ref(3)
 const rerankerEnabled = ref(false)
+const evalRetrievalMode = ref<'standard' | 'agentic'>('standard')
+const evalAgenticMaxSteps = ref(3)
 
 // 本地评测历史与 A/B 对比状态
 const history = ref<EvalRunRecord[]>(loadEvalHistory())
@@ -109,11 +115,15 @@ const hasCustomParams = computed(() => {
   const defDensePct = Math.round(defaultParams.value.dense_weight * 100)
   const defMult = defaultParams.value.candidate_multiplier ?? 3
   const defRerank = isRerankerEnabled(defaultParams.value)
+  const defAgentic = isAgenticMode(defaultParams.value)
+  const defSteps = defaultParams.value.agentic_max_steps ?? DEFAULT_AGENTIC_MAX_STEPS
   return (
     Math.abs(densePct.value - defDensePct) >= 1 ||
     Math.abs(minScore.value - defaultParams.value.min_score) >= 0.005 ||
     candidateMultiplier.value !== defMult ||
-    rerankerEnabled.value !== defRerank
+    rerankerEnabled.value !== defRerank ||
+    (evalRetrievalMode.value === 'agentic') !== defAgentic ||
+    (evalRetrievalMode.value === 'agentic' && evalAgenticMaxSteps.value !== defSteps)
   )
 })
 
@@ -227,6 +237,14 @@ const metricCards = computed<MetricCardItem[]>(() => {
         '对比召回片段的正文与标准答案所需的关键原文词条，衡量找回来的内容是不是真的包含解题依据。',
       hint: '如果文档找对了但这项偏低，通常说明切块位置偏了，或只沾到了标题/目录。',
     },
+    {
+      key: 'claim_grounded_rate',
+      title: '回答句级引证核验率',
+      techTag: '句级核验',
+      summary:
+        '将可答题生成的回答拆成逐条陈述，校验每句话在检索原文中的词项与数值支撑比例，衡量抗幻觉能力。',
+      hint: '越接近 100% 说明每句结论都能在右侧 PDF 原文中找到直接出处。',
+    },
   ]
   const diffs = comparison.value?.metricDiffs ?? {}
   return defs
@@ -304,6 +322,8 @@ function resetTuningParams() {
   candidateMultiplier.value = defaultParams.value.candidate_multiplier ?? 3
   rerankerEnabled.value =
     rerankerCapability.value.available && isRerankerEnabled(defaultParams.value)
+  evalRetrievalMode.value = isAgenticMode(defaultParams.value) ? 'agentic' : 'standard'
+  evalAgenticMaxSteps.value = defaultParams.value.agentic_max_steps ?? DEFAULT_AGENTIC_MAX_STEPS
 }
 
 function applyWeightPreset(pct: number) {
@@ -396,6 +416,8 @@ async function runEval() {
       min_score: Number(minScore.value.toFixed(2)),
       candidate_multiplier: candidateMultiplier.value,
       reranker_provider: desiredReranker,
+      retrieval_mode: evalRetrievalMode.value,
+      agentic_max_steps: evalRetrievalMode.value === 'agentic' ? evalAgenticMaxSteps.value : undefined,
     })
     if (resp.status === 'ok') {
       if (desiredReranker === 'cross_encoder') {
@@ -411,6 +433,8 @@ async function runEval() {
         top_k: topK.value,
         candidate_multiplier: candidateMultiplier.value,
         reranker_provider: desiredReranker,
+        retrieval_mode: evalRetrievalMode.value,
+        agentic_max_steps: evalRetrievalMode.value === 'agentic' ? evalAgenticMaxSteps.value : null,
       }
       const prevSameDataset = datasetRuns.value[0] ?? null
       const record: EvalRunRecord = {
@@ -830,6 +854,65 @@ onMounted(() => {
 
           <p class="tuning-hint">
             开启后会把初筛靠前的候选片段逐条送入本地交叉编码模型细读重排，通常能把正确答案顶得更靠前，但纯 CPU 耗时也会明显增加，适合 A/B 对比“准度 vs 延迟”。
+          </p>
+        </div>
+
+        <div class="tuning-field tuning-field-wide">
+          <div class="tuning-label-row">
+            <span class="tuning-label">检索编排模式（单跳 vs Agentic 多跳）</span>
+            <span class="tuning-value mono">
+              {{
+                evalRetrievalMode === 'agentic'
+                  ? `Agentic 多跳 · 最多 ${evalAgenticMaxSteps} 步`
+                  : '标准单跳（默认）'
+              }}
+            </span>
+          </div>
+
+          <div class="agentic-control-row">
+            <div
+              class="rerank-toggle-group"
+              role="radiogroup"
+              aria-label="选择检索编排模式"
+            >
+              <button
+                type="button"
+                role="radio"
+                class="rerank-option"
+                :aria-checked="evalRetrievalMode === 'standard'"
+                :class="{ active: evalRetrievalMode === 'standard' }"
+                @click="evalRetrievalMode = 'standard'"
+              >
+                标准单跳（极速基线）
+              </button>
+              <button
+                type="button"
+                role="radio"
+                class="rerank-option"
+                :aria-checked="evalRetrievalMode === 'agentic'"
+                :class="{ active: evalRetrievalMode === 'agentic' }"
+                @click="evalRetrievalMode = 'agentic'"
+              >
+                Agentic 多跳（子查询拆解 + 扩窗）
+              </button>
+            </div>
+
+            <div v-if="evalRetrievalMode === 'agentic'" class="preset-chips">
+              <button
+                v-for="stepCap in [2, 3, 4]"
+                :key="stepCap"
+                type="button"
+                class="preset-chip"
+                :class="{ active: evalAgenticMaxSteps === stepCap }"
+                @click="evalAgenticMaxSteps = stepCap"
+              >
+                {{ stepCap }} 步{{ stepCap === 3 ? '（推荐）' : '' }}
+              </button>
+            </div>
+          </div>
+
+          <p class="tuning-hint">
+            针对跨文档对比与长跨页复合问题（如 cn_multihop_benchmark.jsonl），Agentic 多跳会拆分子查询并行检索并自动扩充相邻分块上下文，可在多轮权衡图中直观对比「来源覆盖 / 证据召回 vs 耗时」甜点前沿。
           </p>
         </div>
       </div>
@@ -1292,6 +1375,23 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.tuning-field-wide {
+  grid-column: 1 / -1;
+  padding-top: 12px;
+  border-top: 1px dashed var(--border-subtle);
+}
+
+.agentic-control-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.agentic-control-row .rerank-toggle-group {
+  flex: 1 1 340px;
 }
 
 .tuning-field-disabled {

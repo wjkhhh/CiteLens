@@ -452,4 +452,44 @@ describe('useSseQuery', () => {
     expect(sse.answerText.value).toBe('')
     expect(sse.currentQuery.value).toBe('')
   })
+
+  it('handles agent_step and verification SSE frames and forwards mode/verify_claims payload', async () => {
+    const rawFrames = [
+      'event: agent_step\ndata: {"step_index":1,"action":"plan_subqueries","tool":"query_planner","title":"拆解为 2 个子问题","status":"done","elapsed_ms":1.1,"summary":"拆解成功","input":{},"output":{"sub_queries":["Q1","Q2"]},"hits":[]}\n\n',
+      `event: results\ndata: ${JSON.stringify({ ...makeResultsPayload(), mode: 'agentic', answer_source: 'extractive', sub_queries: ['Q1', 'Q2'] })}\n\n`,
+      'event: answer_delta\ndata: {"index":0,"delta":"RAG 架构结合检索与生成 [1]。","accumulated_length":16}\n\n',
+      'event: verification\ndata: {"answer_source":"extractive","method":"deterministic_lexical_numeric_v1","total_claims":1,"supported_count":1,"weak_count":0,"unsupported_count":0,"supported_ratio":1,"grounded_ratio":1,"elapsed_ms":0.9,"claims":[{"index":1,"text":"RAG 架构结合检索与生成 [1]。","status":"supported","support_score":0.92,"cited_indices":[1],"matched_chunk_id":"chunk-1","matched_document_id":"doc-1","matched_source_name":"handbook.pdf","matched_page":2,"matched_pages":[2],"evidence_snippet":"检索命中内容片段","reason":"吻合"}]}\n\n',
+      'event: done\ndata: {"trace_id":"trace-001","answerable":true,"no_answer_reason":null,"elapsed_ms":55,"stage_count":2,"mode":"agentic","step_count":1,"supported_ratio":1}\n\n',
+    ]
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(createChunkedStream(rawFrames), { status: 200 }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const sse = useSseQuery()
+    await sse.startQuery({
+      query: '复合多跳问题',
+      topK: 5,
+      collection: 'cn-tech-docs',
+      mode: 'agentic',
+      maxSteps: 3,
+      verifyClaims: true,
+    })
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const sentBody = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))
+    expect(sentBody).toMatchObject({
+      query: '复合多跳问题',
+      top_k: 5,
+      mode: 'agentic',
+      max_steps: 3,
+      verify_claims: true,
+    })
+    expect(sse.mode.value).toBe('agentic')
+    expect(sse.agentSteps.value).toHaveLength(1)
+    expect(sse.subQueries.value).toEqual(['Q1', 'Q2'])
+    expect(sse.answerSource.value).toBe('extractive')
+    expect(sse.verification.value?.supported_count).toBe(1)
+    expect(sse.status.value).toBe('done')
+  })
 })

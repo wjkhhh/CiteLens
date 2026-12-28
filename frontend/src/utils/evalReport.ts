@@ -98,6 +98,7 @@ export function buildEvaluationMarkdownReport(options: BuildReportOptions): stri
       ['page_hit', 'PDF 页码定得准不准 (Page Hit)'],
       ['no_answer_correct', '该答就答 / 该拒答就拒答 (拒答判定)'],
       ['evidence_text_recall', '关键证据原文覆盖度 (证据召回)'],
+      ['claim_grounded_rate', '回答句级引证核验率 (句级核验)'],
     ]
     for (const [key, label] of metricRows) {
       const diff = comparison.metricDiffs[key]
@@ -147,6 +148,9 @@ export function buildEvaluationMarkdownReport(options: BuildReportOptions): stri
     lines.push(`| PDF 页码定得准不准 (Page Hit) | ${pct(avg.page_hit)} |`)
     lines.push(`| 该答就答 / 该拒答就拒答 (拒答判定) | ${pct(avg.no_answer_correct)} |`)
     lines.push(`| 关键证据原文覆盖度 (证据召回) | ${pct(avg.evidence_text_recall)} |`)
+    if (typeof avg.claim_grounded_rate === 'number') {
+      lines.push(`| 回答句级引证核验率 (句级核验) | ${pct(avg.claim_grounded_rate)} |`)
+    }
   }
 
   if (runs.length >= 2) {

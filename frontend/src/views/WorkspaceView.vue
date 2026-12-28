@@ -10,8 +10,10 @@ import {
   RotateCw,
   Send,
   ShieldAlert,
+  Sparkles,
   Square,
   Trash2,
+  Zap,
 } from 'lucide-vue-next'
 import {
   computed,
@@ -24,14 +26,22 @@ import {
   watch,
 } from 'vue'
 import { useRouter } from 'vue-router'
-import MarkdownPreview from '@/components/MarkdownPreview.vue'
+import AgentTimelineCard from '@/components/AgentTimelineCard.vue'
+import ClaimVerifiedAnswer from '@/components/ClaimVerifiedAnswer.vue'
 import PdfViewerPanel from '@/components/PdfViewerPanel.vue'
 import StagePipelineBar from '@/components/StagePipelineBar.vue'
 import UiSelect, { type UiSelectOption } from '@/components/UiSelect.vue'
 import { useSseQuery } from '@/composables/useSseQuery'
 import { type ChatTurn, useChatStore } from '@/stores/chat'
 import { useWorkbenchStore } from '@/stores/workbench'
-import type { CitationItem, DocumentChunkItem, RetrievalResultItem } from '@/types/api'
+import type {
+  AgentStepHit,
+  CitationItem,
+  DocumentChunkItem,
+  RetrievalMode,
+  RetrievalResultItem,
+  VerifiedClaimItem,
+} from '@/types/api'
 import {
   DEFAULT_QA_RATIO,
   MAX_QA_RATIO,
@@ -51,6 +61,8 @@ const queryInput = ref('')
 const textareaRef = ref<HTMLTextAreaElement | null>(null)
 const selectedCollection = ref<string>('')
 const topK = ref<number>(5)
+const retrievalMode = ref<RetrievalMode>('agentic')
+const agenticMaxSteps = ref<number>(3)
 
 const collectionOptions = computed<UiSelectOption<string>[]>(() => [
   { value: '', label: '全部集合' },
@@ -160,15 +172,14 @@ const examplePrompts = computed(() => {
     (!selectedCollection.value && store.collections.includes('cn-tech-docs'))
   ) {
     return [
+      '向量检索工具 Faiss 与 Milvus、Qdrant 有什么区别？《Hello 算法》中开放寻址哈希表的 TOMBSTONE 懒删除机制如何避免性能退化？（测多跳跨文档）',
       'REPLUG LSR 在黑盒增强环境下如何微调检索器？',
-      '开放寻址哈希表为什么不能直接删除元素？TOMBSTONE 懒删除怎么解决？',
       '香港生成式人工智能指引的四层风险分类系统分为哪四个层级？',
       '火星轨道空间站 2099 年所得税率是多少？（测拒答）',
     ]
   }
   return [
-    '混合检索 RRF 融合和 Cross-Encoder 精排是怎么配合的？',
-    'IndexManifest 和 WAL 崩溃恢复怎么保证索引一致？',
+    '混合检索 RRF 融合和 Cross-Encoder 精排是怎么配合的？IndexManifest 和 WAL 崩溃恢复怎么保证索引一致？（测多跳）',
     'PDF 解析的 MarkItDown、PyMuPDF 与 Hybrid 模式有什么区别？',
     '火星轨道空间站 2099 年所得税率是多少？（测拒答）',
   ]
@@ -240,6 +251,38 @@ function handleResultClick(result: RetrievalResultItem) {
   })
 }
 
+function handleAgentHitSelect(turn: ChatTurn, hit: AgentStepHit) {
+  const matchedResult = turn.results.find((item) => item.chunk_id === hit.chunk_id)
+  selectEvidence({
+    documentId: hit.document_id ?? matchedResult?.document_id ?? null,
+    sourceName: hit.source_name,
+    page: hit.page,
+    pages: hit.pages,
+    chunkId: hit.chunk_id,
+    snippet: matchedResult?.text ?? hit.snippet,
+    pdfAvailable: hit.pdf_available || Boolean(matchedResult?.pdf_available),
+  })
+}
+
+function handleClaimSelect(turn: ChatTurn, claim: VerifiedClaimItem) {
+  if (!claim.matched_chunk_id) return
+  const matchedResult = turn.results.find((item) => item.chunk_id === claim.matched_chunk_id)
+  const matchedCit = turn.citations.find((item) => item.chunk_id === claim.matched_chunk_id)
+  selectEvidence({
+    documentId:
+      claim.matched_document_id ?? matchedResult?.document_id ?? matchedCit?.document_id ?? null,
+    sourceName:
+      claim.matched_source_name ?? matchedResult?.source_name ?? matchedCit?.source_name ?? '文档',
+    page: claim.matched_page ?? matchedResult?.page ?? matchedCit?.page ?? null,
+    pages: claim.matched_pages.length
+      ? claim.matched_pages
+      : (matchedResult?.pages ?? matchedCit?.pages ?? []),
+    chunkId: claim.matched_chunk_id,
+    snippet: claim.evidence_snippet ?? matchedResult?.text ?? matchedCit?.snippet ?? null,
+    pdfAvailable: Boolean(matchedResult?.pdf_available ?? matchedCit?.pdf_available ?? true),
+  })
+}
+
 function handleDrawerChunkSelect(chunk: DocumentChunkItem) {
   activeChunkId.value = chunk.chunk_id
   activeHighlightSnippet.value = chunk.text
@@ -264,12 +307,17 @@ function syncActiveTurn(shouldPersist = false) {
     activeTurnId.value,
     {
       status: turnStatus,
+      mode: sse.mode.value,
       stages: [...sse.stages.value],
+      agentSteps: [...sse.agentSteps.value],
+      subQueries: [...sse.subQueries.value],
       results: [...sse.results.value],
       citations: [...sse.citations.value],
       answerable: sse.answerable.value,
       noAnswerReason: sse.noAnswerReason.value,
       answerText: sse.answerText.value,
+      answerSource: sse.answerSource.value,
+      verification: sse.verification.value,
       synthesisSkipped: sse.synthesisSkipped.value,
       noAnswer: sse.noAnswer.value,
       traceId: sse.traceId.value,
@@ -281,17 +329,20 @@ function syncActiveTurn(shouldPersist = false) {
   )
 }
 
-async function submitQuery(preset?: string) {
+async function submitQuery(preset?: string, modeOverride?: RetrievalMode) {
   if (isStreaming.value) return
   const raw = preset ?? queryInput.value
   const trimmed = raw.trim()
   if (!trimmed) return
 
+  const effectiveMode = modeOverride ?? retrievalMode.value
   queryInput.value = ''
   const turn = chatStore.createTurn({
     query: trimmed,
     collection: selectedCollection.value || null,
     topK: topK.value,
+    mode: effectiveMode,
+    maxSteps: effectiveMode === 'agentic' ? agenticMaxSteps.value : undefined,
   })
   activeTurnId.value = turn.id
   userPinnedUp.value = false
@@ -302,6 +353,9 @@ async function submitQuery(preset?: string) {
     query: trimmed,
     topK: turn.topK,
     collection: turn.collection,
+    mode: effectiveMode,
+    maxSteps: effectiveMode === 'agentic' ? agenticMaxSteps.value : undefined,
+    verifyClaims: true,
   })
 
   syncActiveTurn(true)
@@ -416,8 +470,10 @@ function cleanChunkPreview(text: string): string {
 watch(
   () => [
     sse.stages.value.length,
+    sse.agentSteps.value.length,
     sse.results.value.length,
     sse.answerText.value.length,
+    sse.verification.value?.total_claims ?? 0,
     sse.status.value,
   ],
   async () => {
@@ -472,6 +528,37 @@ watch(
           <span v-if="chatStore.turns.length" class="badge mono">{{ chatStore.turns.length }} 轮</span>
         </h2>
         <div class="qa-controls">
+          <div
+            class="mode-switch"
+            role="radiogroup"
+            aria-label="选择检索模式"
+            title="标准单跳：极速单轮混合检索；深度多跳：自动拆解复杂/跨文档问题、相邻扩窗并执行句级核验"
+          >
+            <button
+              type="button"
+              role="radio"
+              class="mode-btn"
+              :aria-checked="retrievalMode === 'standard'"
+              :class="{ active: retrievalMode === 'standard' }"
+              :disabled="isStreaming"
+              @click="retrievalMode = 'standard'"
+            >
+              <Zap :size="12" />
+              <span>单跳</span>
+            </button>
+            <button
+              type="button"
+              role="radio"
+              class="mode-btn"
+              :aria-checked="retrievalMode === 'agentic'"
+              :class="{ active: retrievalMode === 'agentic' }"
+              :disabled="isStreaming"
+              @click="retrievalMode = 'agentic'"
+            >
+              <Sparkles :size="12" />
+              <span>多跳 Agentic</span>
+            </button>
+          </div>
           <UiSelect
             v-model="selectedCollection"
             class="control-select"
@@ -535,8 +622,18 @@ watch(
 
               <!-- 系统检索与回答区域 -->
               <div class="assistant-block">
+                <AgentTimelineCard
+                  v-if="turn.mode === 'agentic' && (turn.agentSteps.length || turn.status === 'streaming')"
+                  :steps="turn.agentSteps"
+                  :sub-queries="turn.subQueries"
+                  :streaming="turn.status === 'streaming'"
+                  :elapsed-ms="turn.elapsedMs"
+                  :active-chunk-id="activeChunkId"
+                  @select-hit="handleAgentHitSelect(turn, $event)"
+                />
+
                 <StagePipelineBar
-                  v-if="turn.stages.length"
+                  v-else-if="turn.stages.length"
                   :stages="turn.stages"
                   :streaming="turn.status === 'streaming'"
                   :elapsed-ms="turn.elapsedMs"
@@ -582,10 +679,16 @@ watch(
                   </div>
                 </div>
 
-                <!-- 大模型生成回答或离线证据说明 -->
-                <div v-if="turn.answerText" class="answer-card">
-                  <MarkdownPreview :content="turn.answerText" />
-                </div>
+                <!-- 大模型生成回答或离线抽取式摘要（带句级引证核验） -->
+                <ClaimVerifiedAnswer
+                  v-if="turn.answerText"
+                  :answer-text="turn.answerText"
+                  :answer-source="turn.answerSource"
+                  :verification="turn.verification"
+                  :active-chunk-id="activeChunkId"
+                  :streaming="turn.status === 'streaming'"
+                  @select-claim="handleClaimSelect(turn, $event)"
+                />
                 <div v-else-if="turn.synthesisSkipped" class="callout callout-muted">
                   <Info :size="14" />
                   <span>{{ turn.synthesisSkipped.message }}</span>
@@ -841,8 +944,51 @@ watch(
   flex-wrap: wrap;
 }
 
+.mode-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 7px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  gap: 2px;
+}
+
+.mode-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 5px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.12s ease;
+  white-space: nowrap;
+}
+
+.mode-btn:hover:not(:disabled):not(.active) {
+  color: var(--text-primary);
+}
+
+.mode-btn.active {
+  background: var(--bg-surface);
+  color: var(--accent);
+  font-weight: 600;
+  box-shadow: var(--shadow-sm);
+}
+
+.mode-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
 .control-select {
-  width: 150px;
+  width: 140px;
 }
 
 .control-topk {

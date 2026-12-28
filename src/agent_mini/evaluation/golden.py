@@ -8,6 +8,8 @@ from typing import Any
 
 from agent_mini.libs.evaluator.lightweight import LightweightEvaluator
 from agent_mini.libs.evaluator.quality import BaseQualityEvaluator, QualityEvaluationInput
+from agent_mini.retrieval.agentic import AgenticRetrievalOrchestrator
+from agent_mini.retrieval.claim_verifier import build_extractive_summary, verify_answer_claims
 from agent_mini.retrieval.pipeline import RetrievalPipeline
 
 
@@ -39,26 +41,80 @@ def evaluate_golden(
     cases: list[GoldenCase],
     top_k: int,
     quality_evaluator: BaseQualityEvaluator | None = None,
+    retrieval_mode: str = "standard",
+    agentic_max_steps: int = 3,
+    manifest_store: Any | None = None,
+    include_claim_verification: bool = False,
 ) -> dict[str, Any]:
     evaluator = LightweightEvaluator()
+    normalized_mode = retrieval_mode.strip().lower()
+    if normalized_mode not in {"standard", "agentic"}:
+        raise ValueError("retrieval_mode must be 'standard' or 'agentic'.")
+    orchestrator = (
+        AgenticRetrievalOrchestrator(
+            pipeline=pipeline,
+            manifest_store=manifest_store,
+            max_steps=agentic_max_steps,
+        )
+        if normalized_mode == "agentic"
+        else None
+    )
     case_metrics: list[dict[str, Any]] = []
     quality_cases: list[dict[str, Any]] = []
     successful_quality_metrics: list[dict[str, float | str]] = []
     quality_error_count = 0
     for case in cases:
-        response = pipeline.query(case.query, top_k=top_k, collection=case.collection)
-        case_metrics.append(
-            evaluator.evaluate(
-                query=case.query,
-                results=response.results,
-                expected_chunk_ids=case.expected_chunk_ids,
-                expected_sources=case.expected_sources,
-                expected_evidence_texts=case.expected_evidence_texts,
-                expected_pages=case.expected_pages,
-                expected_answerable=case.expected_answerable,
-                answered=response.answerable,
+        agentic_result = None
+        if orchestrator is not None:
+            agentic_result = orchestrator.run(
+                case.query,
+                top_k=top_k,
+                collection=case.collection,
+                include_extractive_summary=include_claim_verification,
+                verify_claims=include_claim_verification,
             )
+            response = agentic_result.response
+        else:
+            response = pipeline.query(case.query, top_k=top_k, collection=case.collection)
+
+        metric = evaluator.evaluate(
+            query=case.query,
+            results=response.results,
+            expected_chunk_ids=case.expected_chunk_ids,
+            expected_sources=case.expected_sources,
+            expected_evidence_texts=case.expected_evidence_texts,
+            expected_pages=case.expected_pages,
+            expected_answerable=case.expected_answerable,
+            answered=response.answerable,
         )
+        if agentic_result is not None:
+            metric["agent_steps"] = len(agentic_result.steps)
+            metric["sub_query_count"] = len(agentic_result.sub_queries)
+
+        if include_claim_verification and response.answerable and response.results:
+            verification = agentic_result.verification if agentic_result is not None else None
+            if verification is None:
+                answer_text = response.answer
+                answer_source = "llm" if answer_text else "extractive"
+                if not answer_text:
+                    answer_text = build_extractive_summary(
+                        case.query,
+                        response.results,
+                        response.citations,
+                        max_sentences=4,
+                    )
+                if answer_text:
+                    verification = verify_answer_claims(
+                        answer_text,
+                        response.results,
+                        response.citations,
+                        answer_source=answer_source,
+                    )
+            if verification is not None and verification.total_claims > 0:
+                metric["claim_grounded_rate"] = verification.grounded_ratio
+                metric["claim_supported_rate"] = verification.supported_ratio
+
+        case_metrics.append(metric)
         if quality_evaluator is None:
             continue
         if not response.answer:

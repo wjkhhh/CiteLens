@@ -1,7 +1,7 @@
 # 功能：定义 Web API 请求体、响应契约及只读演示模式异常类型。
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -20,6 +20,20 @@ class QueryRequest(BaseModel):
     query: str = Field(..., min_length=1, description="检索或问答问题")
     top_k: int = Field(default=5, ge=1, le=50, description="返回最大分块数")
     collection: str | None = Field(default=None, description="可选集合过滤")
+    mode: Literal["standard", "agentic"] = Field(
+        default="standard",
+        description="检索模式：standard（单跳）或 agentic（可控多跳）",
+    )
+    max_steps: int = Field(
+        default=3,
+        ge=2,
+        le=4,
+        description="Agentic 多跳模式最大执行步数上限（2~4）",
+    )
+    verify_claims: bool = Field(
+        default=False,
+        description="是否启用离线抽取式摘要与句级引证核验",
+    )
 
 
 class IngestRequest(BaseModel):
@@ -90,6 +104,16 @@ class EvaluationRunRequest(BaseModel):
     reranker_provider: str | None = Field(
         default=None,
         description="可选：本次评测临时切换的精排模式（none / cross_encoder，仅内存生效）",
+    )
+    retrieval_mode: str | None = Field(
+        default=None,
+        description="可选：本次评测临时切换检索模式（standard / agentic，仅内存生效）",
+    )
+    agentic_max_steps: int | None = Field(
+        default=None,
+        ge=2,
+        le=4,
+        description="可选：Agentic 多跳模式最大步数（2~4，仅内存生效）",
     )
 
 

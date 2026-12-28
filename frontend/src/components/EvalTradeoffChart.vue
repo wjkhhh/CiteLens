@@ -4,7 +4,14 @@ import { computed, ref } from 'vue'
 import { formatDurationMs, formatRunParamsShort, type EvalRunRecord } from '@/utils/evalHistory'
 import { computeParetoFrontierIds } from '@/utils/evalReport'
 
-type ChartMetricKey = 'hit' | 'mrr' | 'page_hit' | 'no_answer_correct' | 'evidence_text_recall'
+type ChartMetricKey =
+  | 'hit'
+  | 'mrr'
+  | 'source_coverage'
+  | 'page_hit'
+  | 'no_answer_correct'
+  | 'evidence_text_recall'
+  | 'claim_grounded_rate'
 
 const props = defineProps<{
   runs: EvalRunRecord[]
@@ -21,9 +28,11 @@ const emit = defineEmits<{
 const metricOptions: Array<{ key: ChartMetricKey; label: string }> = [
   { key: 'hit', label: '找对资料 (Hit@K)' },
   { key: 'mrr', label: '排序靠前 (MRR)' },
+  { key: 'source_coverage', label: '来源覆盖' },
   { key: 'page_hit', label: '页码命中' },
   { key: 'no_answer_correct', label: '拒答判定' },
   { key: 'evidence_text_recall', label: '证据覆盖' },
+  { key: 'claim_grounded_rate', label: '句级核验' },
 ]
 
 const selectedMetric = ref<ChartMetricKey>('hit')
@@ -123,7 +132,10 @@ const plottedPoints = computed<PlottedPoint[]>(() => {
     if (cur.x > SVG_W - 70) {
       cur.labelDx = -26
     }
-    if (cur.y < PAD.top + 18) {
+    if (cur.y < PAD.top + 36 && cur.x < PAD.left + 165) {
+      cur.labelDx = 11
+      cur.labelDy = 15
+    } else if (cur.y < PAD.top + 18) {
       cur.labelDy = 15
     }
     for (let j = 0; j < i; j += 1) {
@@ -360,9 +372,11 @@ function fmtPct(val: number | undefined): string {
               <th>生效参数</th>
               <th class="nowrap-cell">Hit@K</th>
               <th class="nowrap-cell">MRR</th>
+              <th class="nowrap-cell">来源覆盖</th>
               <th class="nowrap-cell">页码命中</th>
               <th class="nowrap-cell">拒答判定</th>
               <th class="nowrap-cell">证据覆盖</th>
+              <th class="nowrap-cell">句级核验</th>
               <th class="nowrap-cell">纯耗时</th>
               <th class="nowrap-cell">定位</th>
             </tr>
@@ -383,9 +397,11 @@ function fmtPct(val: number | undefined): string {
               <td class="mono">{{ formatRunParamsShort(run.params) }}</td>
               <td class="mono nowrap-cell">{{ fmtPct(run.summary.averages.hit) }}</td>
               <td class="mono nowrap-cell">{{ fmtPct(run.summary.averages.mrr) }}</td>
+              <td class="mono nowrap-cell">{{ fmtPct(run.summary.averages.source_coverage) }}</td>
               <td class="mono nowrap-cell">{{ fmtPct(run.summary.averages.page_hit) }}</td>
               <td class="mono nowrap-cell">{{ fmtPct(run.summary.averages.no_answer_correct) }}</td>
               <td class="mono nowrap-cell">{{ fmtPct(run.summary.averages.evidence_text_recall) }}</td>
+              <td class="mono nowrap-cell">{{ fmtPct(run.summary.averages.claim_grounded_rate) }}</td>
               <td class="mono nowrap-cell">{{ formatDurationMs(run.summary.timing?.eval_ms) }}</td>
               <td class="nowrap-cell">
                 <span v-if="paretoIds.has(run.id)" class="badge badge-success">甜点前沿</span>

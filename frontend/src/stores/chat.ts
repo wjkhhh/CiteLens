@@ -3,7 +3,10 @@ import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import type {
   CitationItem,
+  ClaimVerificationReport,
+  RetrievalMode,
   RetrievalResultItem,
+  SseAgentStepEvent,
   SseNoAnswerEvent,
   SseStageEvent,
   SseSynthesisSkippedEvent,
@@ -17,14 +20,20 @@ export interface ChatTurn {
   query: string
   collection: string | null
   topK: number
+  mode: RetrievalMode
+  maxSteps?: number
   createdAt: string
   status: TurnStatus
   stages: SseStageEvent[]
+  agentSteps: SseAgentStepEvent[]
+  subQueries: string[]
   results: RetrievalResultItem[]
   citations: CitationItem[]
   answerable: boolean | null
   noAnswerReason: string | null
   answerText: string
+  answerSource: 'llm' | 'extractive' | null
+  verification: ClaimVerificationReport | null
   synthesisSkipped: SseSynthesisSkippedEvent | null
   noAnswer: SseNoAnswerEvent | null
   traceId: string | null
@@ -47,6 +56,11 @@ function loadStoredTurns(): ChatTurn[] {
       .filter((item): item is ChatTurn => Boolean(item && typeof item === 'object' && 'id' in item))
       .map((turn) => ({
         ...turn,
+        mode: turn.mode === 'agentic' ? 'agentic' : 'standard',
+        agentSteps: Array.isArray(turn.agentSteps) ? turn.agentSteps : [],
+        subQueries: Array.isArray(turn.subQueries) ? turn.subQueries : [],
+        answerSource: turn.answerSource ?? null,
+        verification: turn.verification ?? null,
         status: turn.status === 'streaming' ? 'aborted' : turn.status,
       }))
       .slice(-MAX_STORED_TURNS)
@@ -72,20 +86,28 @@ export const useChatStore = defineStore('chat', () => {
     query: string
     collection: string | null
     topK: number
+    mode?: RetrievalMode
+    maxSteps?: number
   }): ChatTurn {
     const turn: ChatTurn = {
       id: `turn-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       query: params.query.trim(),
       collection: params.collection,
       topK: params.topK,
+      mode: params.mode ?? 'standard',
+      maxSteps: params.maxSteps,
       createdAt: new Date().toISOString(),
       status: 'streaming',
       stages: [],
+      agentSteps: [],
+      subQueries: [],
       results: [],
       citations: [],
       answerable: null,
       noAnswerReason: null,
       answerText: '',
+      answerSource: null,
+      verification: null,
       synthesisSkipped: null,
       noAnswer: null,
       traceId: null,

@@ -26,6 +26,9 @@ interface StageBar {
 }
 
 const STAGE_LABELS: Record<string, string> = {
+  agent_plan: '多跳子问题规划',
+  agent_search: '多跳并行检索',
+  agent_expand: '上下文相邻扩窗',
   dense_retrieve: '语义检索',
   sparse_retrieve: '关键词检索',
   fusion: '综合排序',
@@ -33,6 +36,7 @@ const STAGE_LABELS: Record<string, string> = {
   rerank: '二次精排',
   no_answer: '可信度门槛',
   answer_synthesis: '组织回答',
+  claim_verify: '句级引证核验',
   load: 'PDF 解析',
   split: '文本切分',
   embed: '向量编码',
@@ -46,6 +50,9 @@ const STAGE_LABELS: Record<string, string> = {
 }
 
 const STAGE_DESCRIPTIONS: Record<string, string> = {
+  agent_plan: '分析复杂或跨文档问句，将其拆解为多个独立子问题以防单主题挤占。',
+  agent_search: '并行执行多轮子检索并按均衡轮询融合，确保多个主题与来源都能进入候选池。',
+  agent_expand: '调用相邻分块上下文工具向前后扩窗，补全跨页表格、公式或被截断的段落。',
   dense_retrieve: '在向量库中按语义相似度查找与问题最接近的文本片段。',
   sparse_retrieve: '在关键词索引中按字面匹配查找包含问题关键词的文本片段。',
   fusion: '把语义检索与关键词检索的结果合并去重，并按综合排名重新排序。',
@@ -53,6 +60,7 @@ const STAGE_DESCRIPTIONS: Record<string, string> = {
   rerank: '用精排模型逐个给候选片段打分，并据此调整最终顺序。',
   no_answer: '检查命中数量与相关度，判断现有资料是否足以回答问题。',
   answer_synthesis: '把命中的片段和引用交给模型，整理成带来源的回答。',
+  claim_verify: '将回答拆解为逐条陈述，对照检索原文校验词项与关键数值支撑度。',
   load: '读取 PDF 并提取正文与版面信息。',
   split: '把长文档切分成适合检索和引用的文本片段。',
   embed: '把文本片段转换成可用于语义检索的向量。',

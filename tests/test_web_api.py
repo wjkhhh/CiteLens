@@ -1459,6 +1459,8 @@ def test_evaluation_datasets_discovers_benchmark_goldens(web_env: SimpleNamespac
             "top_k": web_env.settings.retrieval_top_k,
             "candidate_multiplier": web_env.settings.retrieval_candidate_multiplier,
             "reranker_provider": "none",
+            "retrieval_mode": "standard",
+            "agentic_max_steps": 3,
         }
         assert "available" in body["reranker_capability"]
         assert "warmed_up" in body["reranker_capability"]
@@ -1510,6 +1512,8 @@ def test_evaluation_run_supports_in_memory_overrides_and_readonly_safety(
             "candidate_multiplier": 6,
             "reranker_provider": "none",
             "reranker_model": None,
+            "retrieval_mode": "standard",
+            "agentic_max_steps": None,
         }
         assert strict_body["payload"]["timing"]["eval_ms"] >= 0.0
         assert strict_body["payload"]["timing"]["warmup_ms"] == 0.0
@@ -1756,3 +1760,96 @@ def test_web_api_mcp_rpc_exposes_context_pages_resources_and_prompts(
         assert prompt_resp.status_code == 200
         prompt_text = prompt_resp.json()["response"]["result"]["messages"][0]["content"]["text"]
         assert ANSWERABLE_QUERY in prompt_text
+
+
+def test_query_stream_agentic_and_claim_verification_events(indexed_env: SimpleNamespace) -> None:
+    pytest.importorskip("fastapi")
+    with _make_client(indexed_env.service, demo_readonly=True) as client:
+        # 1. Agentic mode streams live agent_step events, extractive summary, and claim verification
+        agentic_resp = client.post(
+            "/api/query/stream",
+            json={
+                "query": (
+                    "How does photosynthesis use chlorophyll? How do mitochondria generate ATP?"
+                ),
+                "top_k": 3,
+                "collection": "default",
+                "mode": "agentic",
+                "max_steps": 3,
+                "verify_claims": True,
+            },
+        )
+        assert agentic_resp.status_code == 200
+        frames = _parse_sse(agentic_resp.text)
+        event_names = [name for name, _ in frames]
+        assert "agent_step" in event_names
+        assert "results" in event_names
+        assert "answer_delta" in event_names
+        assert "verification" in event_names
+        assert event_names[-1] == "done"
+
+        results_data = next(data for name, data in frames if name == "results")
+        assert results_data["mode"] == "agentic"
+        assert results_data["answer_source"] == "extractive"
+        assert results_data["answerable"] is True
+
+        verification_data = next(data for name, data in frames if name == "verification")
+        assert verification_data["answer_source"] == "extractive"
+        assert verification_data["total_claims"] >= 1
+        assert verification_data["supported_count"] >= 1
+        assert verification_data["claims"][0]["matched_document_id"] == indexed_env.document_id
+
+        # 2. Standard mode with verify_claims=True also produces extractive summary + verification
+        std_resp = client.post(
+            "/api/query/stream",
+            json={
+                "query": ANSWERABLE_QUERY,
+                "top_k": 3,
+                "collection": "default",
+                "mode": "standard",
+                "verify_claims": True,
+            },
+        )
+        assert std_resp.status_code == 200
+        std_frames = _parse_sse(std_resp.text)
+        std_names = [name for name, _ in std_frames]
+        assert "answer_delta" in std_names
+        assert "verification" in std_names
+        assert "synthesis_skipped" not in std_names
+
+
+def test_evaluation_run_supports_agentic_mode_and_claim_grounded_rate(
+    indexed_env: SimpleNamespace,
+) -> None:
+    pytest.importorskip("fastapi")
+    golden = _write_golden(indexed_env.settings.data_dir)
+    with _make_client(indexed_env.service, demo_readonly=True) as client:
+        resp = client.post(
+            "/api/evaluation/run",
+            json={
+                "golden_path": str(golden),
+                "top_k": 3,
+                "quality_provider": "none",
+                "retrieval_mode": "agentic",
+                "agentic_max_steps": 3,
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["status"] == "ok"
+        payload = body["payload"]
+        assert payload["retrieval_params"]["retrieval_mode"] == "agentic"
+        assert payload["retrieval_params"]["agentic_max_steps"] == 3
+        assert "claim_grounded_rate" in payload["averages"]
+        assert payload["averages"]["claim_grounded_rate"] >= 0.5
+        assert payload["cases"][0]["agent_steps"] >= 2
+
+        invalid = client.post(
+            "/api/evaluation/run",
+            json={
+                "golden_path": str(golden),
+                "top_k": 3,
+                "retrieval_mode": "unsupported_mode",
+            },
+        )
+        assert invalid.status_code == 400

@@ -194,6 +194,62 @@ export interface CitationItem {
   source_name: string
 }
 
+export type RetrievalMode = 'standard' | 'agentic'
+
+export type ClaimStatus = 'supported' | 'weak' | 'unsupported'
+
+export interface AgentStepHit {
+  chunk_id: string
+  document_id: string | null
+  source_name: string
+  page: number | null
+  pages: number[]
+  score: number | null
+  snippet: string
+  pdf_available: boolean
+}
+
+export interface SseAgentStepEvent {
+  step_index: number
+  action: string
+  tool: string
+  title: string
+  status: 'running' | 'done' | 'skipped' | 'error' | string
+  elapsed_ms: number
+  summary: string
+  input: Record<string, unknown>
+  output: Record<string, unknown>
+  hits: AgentStepHit[]
+}
+
+export interface VerifiedClaimItem {
+  index: number
+  text: string
+  status: ClaimStatus
+  support_score: number
+  cited_indices: number[]
+  matched_chunk_id: string | null
+  matched_document_id: string | null
+  matched_source_name: string | null
+  matched_page: number | null
+  matched_pages: number[]
+  evidence_snippet: string | null
+  reason: string
+}
+
+export interface ClaimVerificationReport {
+  answer_source: 'llm' | 'extractive' | string
+  method: string
+  total_claims: number
+  supported_count: number
+  weak_count: number
+  unsupported_count: number
+  supported_ratio: number
+  grounded_ratio: number
+  elapsed_ms: number
+  claims: VerifiedClaimItem[]
+}
+
 export interface SseStageEvent {
   stage: string
   label: string
@@ -231,6 +287,11 @@ export interface SseResultsEvent {
   trace_id: string | null
   trace_summary: TraceSummary
   stages: SseStageEvent[]
+  mode?: RetrievalMode
+  answer_source?: 'llm' | 'extractive' | null
+  agent_steps?: SseAgentStepEvent[]
+  sub_queries?: string[]
+  planner?: string | null
 }
 
 export interface SseAnswerDeltaEvent {
@@ -264,6 +325,9 @@ export interface SseDoneEvent {
   no_answer_reason: string | null
   elapsed_ms: number
   stage_count: number
+  mode?: RetrievalMode
+  step_count?: number
+  supported_ratio?: number
 }
 
 export interface SseErrorEvent {
@@ -333,6 +397,10 @@ export interface EvaluationCaseResult {
   page_hit?: number
   page_rank?: number | null
   page_mrr?: number
+  claim_grounded_rate?: number
+  claim_supported_rate?: number
+  agent_steps?: number
+  sub_query_count?: number
   retrieved_chunk_ids?: string[]
   retrieved_sources?: string[]
 }
@@ -345,6 +413,8 @@ export interface EvaluationRetrievalParams {
   candidate_multiplier?: number
   reranker_provider?: 'none' | 'cross_encoder' | string
   reranker_model?: string | null
+  retrieval_mode?: RetrievalMode | string
+  agentic_max_steps?: number | null
 }
 
 export interface RerankerCapability {

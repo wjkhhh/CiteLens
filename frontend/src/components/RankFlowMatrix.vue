@@ -34,7 +34,11 @@ const WARMUP_LABELS: Record<string, string> = {
   failed: '预热失败',
 }
 
-const fusionStage = computed(() => props.stages.find((s) => s.stage === 'fusion'))
+const fusionStage = computed(
+  () =>
+    props.stages.find((s) => s.stage === 'fusion') ??
+    props.stages.find((s) => s.stage === 'agent_search'),
+)
 const selectionStage = computed(() => props.stages.find((s) => s.stage === 'candidate_selection'))
 const rerankStage = computed(() => props.stages.find((s) => s.stage === 'rerank'))
 

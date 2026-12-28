@@ -433,6 +433,43 @@ def build_api_router(
 
     @router.post("/query")
     def query_sync(request: QueryRequest) -> dict[str, Any]:
+        if request.mode == "agentic":
+            from agent_mini.retrieval.agentic import AgenticRetrievalOrchestrator
+
+            pipeline = service.factories.retrieval_pipeline(service.settings)
+            manifests = service.factories.manifest_store(service.settings).list_all()
+            orchestrator = AgenticRetrievalOrchestrator(
+                pipeline=pipeline,
+                manifests=manifests,
+                max_steps=request.max_steps,
+            )
+            agentic_res = orchestrator.run(
+                request.query.strip(),
+                top_k=request.top_k,
+                collection=request.collection or None,
+                max_steps=request.max_steps,
+                include_extractive_summary=True,
+                verify_claims=True,
+            )
+            enriched = enrich_retrieval_payload(
+                agentic_res.response.to_dict(),
+                manifests,
+                collection=request.collection or None,
+            )
+            enriched["mode"] = "agentic"
+            enriched["answer_source"] = agentic_res.answer_source
+            enriched["agent_steps"] = [step.to_dict() for step in agentic_res.steps]
+            enriched["sub_queries"] = list(agentic_res.sub_queries)
+            enriched["planner"] = agentic_res.planner
+            enriched["verification"] = (
+                agentic_res.verification.to_dict() if agentic_res.verification else None
+            )
+            return {
+                "status": "ok",
+                "message": "query_complete",
+                "payload": enriched,
+            }
+
         result = service.query(request.query, request.collection or None, request.top_k)
         data = result.to_dict()
         if result.status == "ok":
@@ -453,6 +490,9 @@ def build_api_router(
             query=request.query,
             top_k=request.top_k,
             collection=request.collection or None,
+            mode=request.mode,
+            max_steps=request.max_steps,
+            verify_claims=request.verify_claims,
         )
         return StreamingResponse(
             generator,
@@ -538,6 +578,8 @@ def build_api_router(
                 "top_k": service.settings.retrieval_top_k,
                 "candidate_multiplier": service.settings.retrieval_candidate_multiplier,
                 "reranker_provider": _normalize_eval_reranker(service.settings.reranker_provider),
+                "retrieval_mode": "standard",
+                "agentic_max_steps": 3,
             },
             "reranker_capability": current_reranker_capability(service.settings),
         }
@@ -596,6 +638,20 @@ def build_api_router(
             effective_reranker = requested_reranker
         else:
             effective_reranker = _normalize_eval_reranker(service.settings.reranker_provider)
+
+        if request.retrieval_mode is not None:
+            requested_mode = request.retrieval_mode.strip().lower()
+            if requested_mode not in {"standard", "agentic"}:
+                raise HTTPException(
+                    status_code=400,
+                    detail="retrieval_mode must be 'standard' or 'agentic'.",
+                )
+            effective_mode = requested_mode
+        else:
+            effective_mode = "standard"
+        effective_max_steps = (
+            request.agentic_max_steps if request.agentic_max_steps is not None else 3
+        )
 
         eval_settings = replace(
             service.settings,
@@ -665,6 +721,9 @@ def build_api_router(
             top_k=request.top_k,
             quality_provider=normalized_provider,
             confirmed_external=request.confirmed_external,
+            retrieval_mode=effective_mode,
+            agentic_max_steps=effective_max_steps,
+            include_claim_verification=True,
         ).to_dict()
         eval_elapsed_ms = round((time.perf_counter() - eval_started) * 1000, 1)
         payload = result.get("payload")
@@ -679,6 +738,8 @@ def build_api_router(
                 "reranker_model": (
                     eval_settings.reranker_model if effective_reranker == "cross_encoder" else None
                 ),
+                "retrieval_mode": effective_mode,
+                "agentic_max_steps": effective_max_steps if effective_mode == "agentic" else None,
             }
             payload["timing"] = {
                 "total_ms": round(warmup_ms + eval_elapsed_ms, 1),

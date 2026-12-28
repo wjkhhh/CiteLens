@@ -266,6 +266,9 @@ class DashboardService:
         top_k: int,
         quality_provider: str = "none",
         confirmed_external: bool = False,
+        retrieval_mode: str = "standard",
+        agentic_max_steps: int = 3,
+        include_claim_verification: bool = False,
     ) -> OperationResult:
         path = Path(golden_path).resolve()
         if path.suffix.lower() != ".jsonl" or not path.is_file():
@@ -295,6 +298,10 @@ class DashboardService:
                 cases=load_golden_cases(path),
                 top_k=top_k,
                 quality_evaluator=quality_evaluator,
+                retrieval_mode=retrieval_mode,
+                agentic_max_steps=agentic_max_steps,
+                manifest_store=self.factories.manifest_store(self.settings),
+                include_claim_verification=include_claim_verification,
             )
         except Exception as exc:
             return _safe_error(exc)

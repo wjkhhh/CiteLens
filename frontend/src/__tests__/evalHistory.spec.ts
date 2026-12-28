@@ -216,10 +216,55 @@ describe('evalHistory & A/B diff utilities', () => {
         top_k: 5,
         candidate_multiplier: 5,
         reranker_provider: 'cross_encoder',
+        retrieval_mode: 'agentic',
+        agentic_max_steps: 3,
       }),
-    ).toBe('语义70/词法30 · 门槛0.20 · Top 5 · 初筛5× · 精排开')
+    ).toBe('语义70/词法30 · 门槛0.20 · Top 5 · 初筛5× · 精排开 · Agentic(3步)')
     expect(formatDurationMs(345)).toBe('345 ms')
     expect(formatDurationMs(2350)).toBe('2.35 s')
     expect(formatDurationMs(18420)).toBe('18.4 s')
+  })
+
+  it('tracks Agentic retrieval mode parameter diffs and claim_grounded_rate metric diffs', () => {
+    const base = makeRun('std', 1, {
+      params: {
+        dense_weight: 0.7,
+        sparse_weight: 0.3,
+        min_score: 0.2,
+        top_k: 5,
+        retrieval_mode: 'standard',
+      },
+      summary: {
+        ...makeRun('std', 1).summary,
+        averages: {
+          ...makeRun('std', 1).summary.averages,
+          source_coverage: 0.83,
+          claim_grounded_rate: 0.9,
+        },
+      },
+    })
+    const cand = makeRun('ag', 2, {
+      params: {
+        dense_weight: 0.7,
+        sparse_weight: 0.3,
+        min_score: 0.2,
+        top_k: 5,
+        retrieval_mode: 'agentic',
+        agentic_max_steps: 3,
+      },
+      summary: {
+        ...makeRun('ag', 2).summary,
+        averages: {
+          ...makeRun('ag', 2).summary.averages,
+          source_coverage: 0.96,
+          claim_grounded_rate: 1.0,
+        },
+      },
+    })
+
+    const report = compareEvalRuns(base, cand)
+    expect(report.paramDiffs).toContain('检索模式：标准单跳 → Agentic 多跳 (3步)')
+    expect(report.metricDiffs.source_coverage?.deltaPctText).toBe('+13.0%')
+    expect(report.metricDiffs.claim_grounded_rate?.deltaPctText).toBe('+10.0%')
   })
 })

@@ -27,6 +27,9 @@ const expanded = ref(props.defaultExpanded)
 
 const PLAIN_LABELS: Record<string, string> = {
   started: '准备检索',
+  agent_plan: '多跳规划',
+  agent_search: '多跳并行检索',
+  agent_expand: '上下文扩窗',
   dense_retrieve: '语义检索',
   sparse_retrieve: '关键词检索',
   fusion: '综合排序',
@@ -34,6 +37,7 @@ const PLAIN_LABELS: Record<string, string> = {
   rerank: '二次精排',
   no_answer: '可信度检查',
   answer_synthesis: '组织回答',
+  claim_verify: '句级核验',
   error: '执行异常',
 }
 

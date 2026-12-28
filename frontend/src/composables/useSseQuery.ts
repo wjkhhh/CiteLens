@@ -2,7 +2,10 @@
 import { ref } from 'vue'
 import type {
   CitationItem,
+  ClaimVerificationReport,
+  RetrievalMode,
   RetrievalResultItem,
+  SseAgentStepEvent,
   SseAnswerDeltaEvent,
   SseDoneEvent,
   SseErrorEvent,
@@ -71,12 +74,17 @@ function parseSseBlock(block: string): ParsedSseFrame | null {
 export function useSseQuery() {
   const status = ref<StreamStatus>('idle')
   const currentQuery = ref('')
+  const mode = ref<RetrievalMode>('standard')
   const stages = ref<SseStageEvent[]>([])
+  const agentSteps = ref<SseAgentStepEvent[]>([])
+  const subQueries = ref<string[]>([])
   const results = ref<RetrievalResultItem[]>([])
   const citations = ref<CitationItem[]>([])
   const answerable = ref<boolean | null>(null)
   const noAnswerReason = ref<string | null>(null)
   const answerText = ref('')
+  const answerSource = ref<'llm' | 'extractive' | null>(null)
+  const verification = ref<ClaimVerificationReport | null>(null)
   const synthesisSkipped = ref<SseSynthesisSkippedEvent | null>(null)
   const noAnswer = ref<SseNoAnswerEvent | null>(null)
   const traceId = ref<string | null>(null)
@@ -90,12 +98,17 @@ export function useSseQuery() {
     abort()
     status.value = 'idle'
     currentQuery.value = ''
+    mode.value = 'standard'
     stages.value = []
+    agentSteps.value = []
+    subQueries.value = []
     results.value = []
     citations.value = []
     answerable.value = null
     noAnswerReason.value = null
     answerText.value = ''
+    answerSource.value = null
+    verification.value = null
     synthesisSkipped.value = null
     noAnswer.value = null
     traceId.value = null
@@ -131,6 +144,18 @@ export function useSseQuery() {
     }
   }
 
+  function applyAgentStepEvent(stepEvent: SseAgentStepEvent) {
+    completeStartedStage()
+    const existingIndex = agentSteps.value.findIndex(
+      (item) => item.step_index === stepEvent.step_index,
+    )
+    if (existingIndex >= 0) {
+      agentSteps.value.splice(existingIndex, 1, stepEvent)
+    } else {
+      agentSteps.value.push(stepEvent)
+    }
+  }
+
   function dispatchFrame(frame: ParsedSseFrame) {
     let payload: unknown
     try {
@@ -142,6 +167,9 @@ export function useSseQuery() {
       case 'stage':
         applyStageEvent(payload as SseStageEvent)
         break
+      case 'agent_step':
+        applyAgentStepEvent(payload as SseAgentStepEvent)
+        break
       case 'results': {
         const data = payload as SseResultsEvent
         answerable.value = data.answerable
@@ -150,11 +178,25 @@ export function useSseQuery() {
         citations.value = data.citations
         traceId.value = data.trace_id
         traceSummary.value = data.trace_summary
+        if (data.mode) mode.value = data.mode
+        if (data.answer_source !== undefined) answerSource.value = data.answer_source
+        if (Array.isArray(data.sub_queries)) subQueries.value = data.sub_queries
+        if (Array.isArray(data.agent_steps) && !agentSteps.value.length) {
+          agentSteps.value = data.agent_steps
+        }
         break
       }
       case 'answer_delta': {
         const data = payload as SseAnswerDeltaEvent
         answerText.value += data.delta
+        break
+      }
+      case 'verification': {
+        const report = payload as ClaimVerificationReport
+        verification.value = report
+        if (report.answer_source === 'llm' || report.answer_source === 'extractive') {
+          answerSource.value = report.answer_source
+        }
         break
       }
       case 'synthesis_skipped':
@@ -188,6 +230,9 @@ export function useSseQuery() {
     query: string
     topK: number
     collection?: string | null
+    mode?: RetrievalMode
+    maxSteps?: number
+    verifyClaims?: boolean
   }): Promise<void> {
     const trimmed = params.query.trim()
     if (!trimmed) return
@@ -196,14 +241,20 @@ export function useSseQuery() {
     const controller = new AbortController()
     activeController = controller
 
+    const requestedMode: RetrievalMode = params.mode ?? 'standard'
     status.value = 'streaming'
     currentQuery.value = trimmed
+    mode.value = requestedMode
     stages.value = []
+    agentSteps.value = []
+    subQueries.value = []
     results.value = []
     citations.value = []
     answerable.value = null
     noAnswerReason.value = null
     answerText.value = ''
+    answerSource.value = null
+    verification.value = null
     synthesisSkipped.value = null
     noAnswer.value = null
     traceId.value = null
@@ -212,17 +263,22 @@ export function useSseQuery() {
     errorMessage.value = null
 
     try {
+      const requestBody: Record<string, unknown> = {
+        query: trimmed,
+        top_k: params.topK,
+        collection: params.collection || null,
+      }
+      if (params.mode !== undefined) requestBody.mode = requestedMode
+      if (typeof params.maxSteps === 'number') requestBody.max_steps = params.maxSteps
+      if (typeof params.verifyClaims === 'boolean') requestBody.verify_claims = params.verifyClaims
+
       const response = await fetch('/api/query/stream', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Accept: 'text/event-stream',
         },
-        body: JSON.stringify({
-          query: trimmed,
-          top_k: params.topK,
-          collection: params.collection || null,
-        }),
+        body: JSON.stringify(requestBody),
         signal: controller.signal,
       })
 
@@ -288,12 +344,17 @@ export function useSseQuery() {
   return {
     status,
     currentQuery,
+    mode,
     stages,
+    agentSteps,
+    subQueries,
     results,
     citations,
     answerable,
     noAnswerReason,
     answerText,
+    answerSource,
+    verification,
     synthesisSkipped,
     noAnswer,
     traceId,

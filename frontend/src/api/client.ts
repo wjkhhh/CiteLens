@@ -183,6 +183,8 @@ export const apiClient = {
     min_score?: number
     candidate_multiplier?: number
     reranker_provider?: 'none' | 'cross_encoder'
+    retrieval_mode?: 'standard' | 'agentic'
+    agentic_max_steps?: number
   }): Promise<OperationResultResponse<EvaluationSummaryPayload>> {
     const body: Record<string, unknown> = {
       golden_path: params.golden_path,
@@ -198,6 +200,12 @@ export const apiClient = {
     }
     if (params.reranker_provider) {
       body.reranker_provider = params.reranker_provider
+    }
+    if (params.retrieval_mode) {
+      body.retrieval_mode = params.retrieval_mode
+    }
+    if (typeof params.agentic_max_steps === 'number') {
+      body.agentic_max_steps = params.agentic_max_steps
     }
     return requestJson<OperationResultResponse<EvaluationSummaryPayload>>('/api/evaluation/run', {
       method: 'POST',

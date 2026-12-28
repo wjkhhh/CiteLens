@@ -61,6 +61,11 @@ export interface EvalComparisonReport {
 }
 
 export const DEFAULT_CANDIDATE_MULTIPLIER = 3
+export const DEFAULT_AGENTIC_MAX_STEPS = 3
+
+export function isAgenticMode(params: EvaluationRetrievalParams): boolean {
+  return (params.retrieval_mode ?? 'standard').toLowerCase() === 'agentic'
+}
 
 export function isRerankerEnabled(params: EvaluationRetrievalParams): boolean {
   const provider = (params.reranker_provider ?? 'none').toLowerCase()
@@ -81,7 +86,10 @@ export function formatRunParamsShort(params: EvaluationRetrievalParams): string 
   const mult = params.candidate_multiplier ?? DEFAULT_CANDIDATE_MULTIPLIER
   const multSuffix = mult !== DEFAULT_CANDIDATE_MULTIPLIER ? ` · 初筛${mult}×` : ''
   const rerankSuffix = isRerankerEnabled(params) ? ' · 精排开' : ''
-  return `语义${densePct}/词法${sparsePct} · 门槛${params.min_score.toFixed(2)} · Top ${params.top_k}${multSuffix}${rerankSuffix}`
+  const agenticSuffix = isAgenticMode(params)
+    ? ` · Agentic(${params.agentic_max_steps ?? DEFAULT_AGENTIC_MAX_STEPS}步)`
+    : ''
+  return `语义${densePct}/词法${sparsePct} · 门槛${params.min_score.toFixed(2)} · Top ${params.top_k}${multSuffix}${rerankSuffix}${agenticSuffix}`
 }
 
 export function formatRunOptionLabel(run: EvalRunRecord): string {
@@ -157,6 +165,7 @@ const METRIC_KEYS = [
   'page_hit',
   'no_answer_correct',
   'evidence_text_recall',
+  'claim_grounded_rate',
 ] as const
 
 const EPSILON = 0.0005
@@ -253,6 +262,24 @@ export function compareEvalRuns(
       }
     }
 
+    // 3b. 来源覆盖度变化（跨文档多跳重点关注）
+    if (
+      candCase.expected_answerable &&
+      Math.abs(candCase.source_coverage - baseCase.source_coverage) >= 0.05
+    ) {
+      if (candCase.source_coverage > baseCase.source_coverage) {
+        posSignals += 1
+        changes.push(
+          `来源覆盖：${Math.round(baseCase.source_coverage * 100)}% → ${Math.round(candCase.source_coverage * 100)}%`,
+        )
+      } else {
+        negSignals += 1
+        changes.push(
+          `来源覆盖：${Math.round(baseCase.source_coverage * 100)}% → ${Math.round(candCase.source_coverage * 100)}%`,
+        )
+      }
+    }
+
     // 4. 排序分 (MRR) 明显变动
     if (candCase.expected_answerable && Math.abs(candCase.mrr - baseCase.mrr) >= 0.05) {
       if (candCase.mrr > baseCase.mrr) {
@@ -314,6 +341,15 @@ export function compareEvalRuns(
   const candRerank = isRerankerEnabled(candidate.params)
   if (baseRerank !== candRerank) {
     paramDiffs.push(`本地精排：${baseRerank ? '开启' : '关闭'} → ${candRerank ? '开启' : '关闭'}`)
+  }
+  const baseAgentic = isAgenticMode(baseline.params)
+  const candAgentic = isAgenticMode(candidate.params)
+  const baseSteps = baseline.params.agentic_max_steps ?? DEFAULT_AGENTIC_MAX_STEPS
+  const candSteps = candidate.params.agentic_max_steps ?? DEFAULT_AGENTIC_MAX_STEPS
+  if (baseAgentic !== candAgentic || (baseAgentic && candAgentic && baseSteps !== candSteps)) {
+    const baseLabel = baseAgentic ? `Agentic 多跳 (${baseSteps}步)` : '标准单跳'
+    const candLabel = candAgentic ? `Agentic 多跳 (${candSteps}步)` : '标准单跳'
+    paramDiffs.push(`检索模式：${baseLabel} → ${candLabel}`)
   }
 
   let timingDiff: TimingDiffItem | null = null
