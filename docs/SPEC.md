@@ -17,7 +17,7 @@
 - MVP 默认实现混合检索：Dense Embedding + Sparse BM25 + RRF 融合，可选接入 Rerank。
 - MVP 必须返回可追溯 citations，并具备低置信拒答机制。
 - MVP 必须记录最小 Query/Ingestion Trace，方便定位检索和摄取问题。
-- 阶段 H 已交付 Dashboard、Ragas/DeepEval optional evaluator 与 Image Caption 检索增强；多格式文档和 Agentic RAG 保留到阶段 I。
+- 阶段 H 已交付 Dashboard、Ragas/DeepEval optional evaluator 与 Image Caption 检索增强；阶段 I 专项已交付 CiteLens Web 全栈工作台、完整只读 MCP 三原语、Agentic Multi-hop 检索与句级引证核验；多格式摄取与多租户云端部署继续保留到后续阶段。
 - 保持本地优先、易部署、可观测、可扩展的工程形态。
 
 ## 3. MVP 范围与分层交付
@@ -119,6 +119,8 @@ M2 用于增强可视化、评估和检索质量：
 - Rerank 支持三种模式：none、Cross-Encoder、LLM Rerank；可配置原 fusion 与 reranker 排名的加权 RRF，默认权重 `0.0` 保持纯 reranker 兼容行为。
 - Rerank 失败、超时或未配置时，应回退到 Fusion 排名。
 - M2 可选 `finance_period` 在 Fusion 后、Rerank 前重排完整候选；生效时 Rerank fallback 使用选择后的顺序。
+- 阶段 I 新增可控步数 Agentic Multi-hop 检索编排（`mode=agentic`，`max_steps=2..4`）：支持离线确定性 + 可选 LLM 双模式子查询拆解（防代词追问误拆）、置信度锚定均衡多跳融合与相邻分块 `get_chunk_context` 扩窗，并严格遵守既有 `no-answer` 门控。
+- 阶段 I 新增句级引证核验（`claim_verifier`）：无外部 LLM 时可基于 Top-K 证据生成离线抽取式摘要（`answer_source=extractive`），开启外部 LLM 时直接核验生成回答（`answer_source=llm`）；逐句比对语义词项与数值/实体锚点，输出 `supported/weak/unsupported` 及精确 `evidence_snippet` 定位。
 - 查询结果必须包含可追溯引用，至少包括 source、chunk id、page 或等价定位信息、score。
 - no-answer 判定必须配置化，至少包含 `min_score`、`min_sources`、`citation_required`。
 - 当没有满足阈值的 citation 时，禁止生成确定性回答，应返回明确的 no-answer 响应和可诊断原因。
@@ -129,14 +131,17 @@ M2 用于增强可视化、评估和检索质量：
 - 本地传输协议优先采用 Stdio。
 - stdout 仅输出合法 MCP 消息，日志和调试信息必须输出到 stderr 或日志文件。
 - 支持 JSON-RPC 2.0 协议处理和 `initialize` 阶段能力协商。
-- MCP Server 已暴露三项只读工具：`query_knowledge_hub(query, top_k?, collection?)`、`list_collections(include_documents?)` 与 `get_document_summary(document_id? | source?, collection?, max_chunks?)`，同时服务 Stdio 与 FastAPI `/api/mcp/rpc` 协议沙盒。
+- MCP Server 已暴露完整三类只读 MCP 原语（同时服务 Stdio 与 FastAPI `/api/mcp/rpc` 协议沙盒）：
+  - 5 项只读 Tools：`query_knowledge_hub(query, top_k?, collection?, source?, document_id?)`、`list_collections(include_documents?)`、`get_document_summary(document_id? | source?, collection?, max_chunks?)`、`get_chunk_context(chunk_id, window?, document_id?)`、`get_document_pages(document_id? | source?, start_page, end_page?, collection?)`。
+  - 3 类只读 Resources / Templates：`citelens://collections`、`citelens://documents/{document_id}`、`citelens://documents/{document_id}/page/{page}`（缺失返回标准 `-32002`）。
+  - 2 项 Prompts：`grounded_qa_with_citations`、`compare_documents`。
 - MCP Tool 返回应优先包含清晰 Markdown 文本，并附带结构化 citations。
 - 对支持多模态内容的 Client，可在 M2 返回图片资源链接或图片内容作为补充。
 
 ### 6.4 可插拔组件
 
 - LLM 层通过 `BaseLLM` 和 Factory 封装，支持 Azure OpenAI、OpenAI、Ollama、DeepSeek 等 provider。
-- Embedding 层通过 `BaseEmbedding` 和 Factory 封装；当前默认实现为 `HashEmbedding`，Ollama/OpenAI/sentence-transformers 等真实 provider 尚未接入。
+- Embedding 层通过 `BaseEmbedding` 和 Factory 封装；默认实现为 `HashEmbedding`，并已接入 `dashscope`、`volcengine`、`openai_compatible` 兼容外部 provider；Ollama/sentence-transformers 本地语义 provider 仍在 backlog。
 - Splitter 层通过 `BaseSplitter` 和 Factory 封装，默认实现为 Recursive Splitter。
 - VectorStore 层通过 `BaseVectorStore` 和 Factory 封装，当前默认实现为本地 JSON 版 `ChromaStore`；真实 Chroma、FAISS 等 provider 尚未接入；Qdrant REST provider 已接入。
 - Reranker 层通过 `BaseReranker` 和 Factory 封装，默认提供 NoneReranker 作为回退。
@@ -145,17 +150,12 @@ M2 用于增强可视化、评估和检索质量：
 
 ### 6.5 可观测性与 Dashboard
 
-- MVP 应记录 Query Trace：当前阶段名为 `dense_retrieve`、`sparse_retrieve`、`fusion`、`no_answer`。
+- MVP 应记录 Query Trace：标准阶段名为 `dense_retrieve`、`sparse_retrieve`、`fusion`、`candidate_selection`、`rerank`、`no_answer`、`answer_synthesis`；Agentic 多跳模式额外记录 `agent_plan`、`agent_search`、`agent_expand`、`claim_verify`。
 - MVP 应记录 Ingestion Trace：`load`、`split`、`embed`、`upsert` 等阶段。
 - 每个阶段应记录 `elapsed_ms`、`method`、输入输出数量、候选分数、错误与 fallback 信息。
 - Trace 默认持久化为 JSON Lines：`logs/ingestion_trace.jsonl` 和 `logs/query_trace.jsonl`。
-- 阶段 H 已实现基于 Streamlit 的本地 Dashboard，包含六个页面：
-  - 系统总览：展示当前组件配置和数据统计。
-  - 数据浏览器：查看文档、Chunk、metadata 和图片。
-  - Ingestion 管理：上传文件、触发摄取、查看进度、删除文档。
-  - Query 追踪：查看查询历史、Dense/Sparse 对比、Rerank 前后变化。
-  - Ingestion 追踪：查看摄取历史和阶段耗时。
-  - 评估面板：运行评估任务并查看指标。
+- 阶段 H 已实现基于 Streamlit 的本地六页 Dashboard（系统总览、数据浏览器、Ingestion 管理、Query 追踪、Ingestion 追踪、评估面板）。
+- 阶段 I 专项已交付 **CiteLens Web 全栈可观测工作台**（FastAPI 可选 `web` extra + Vue 3 / TypeScript / Pinia / `pdfjs-dist`）：覆盖溯源问答与 PDF 物理页标黄联动（含单跳/Agentic 多跳流式时间线与句级核验透视）、检索耗时瀑布与排名矩阵、文档管理、多存储对账恢复、MCP 三原语协议沙盒、内存级调参与帕累托权衡散点图，并支持 `AGENT_MINI_DEMO_READONLY=true` 公网只读演示保护。
 - Dashboard 应基于 Trace 中的 `method` 和 `provider` 字段动态渲染，避免组件切换后需要改 UI。
 
 ### 6.6 评估体系
@@ -180,6 +180,8 @@ M2 用于增强可视化、评估和检索质量：
 - `scripts/evaluate.py`：运行评估集并输出指标。
 - `scripts/prepare_public_benchmark.py`：列出、受控下载或离线转换允许的公开 PDF 基准；下载必须显式指定 PDF 数量和总容量上限。
 - `scripts/start_dashboard.py`：M2 启动 Streamlit Dashboard。
+- `scripts/start_web_api.py` / `scripts/run_web.ps1`：阶段 I 启动 FastAPI + Vue 3 CiteLens Web 工作台（支持 `-Mode dev|prod`、`-DemoReadOnly`、`-SeedDemo`）。
+- `scripts/seed_demo_docs.py`：生成多页演示 PDF 与离线评估集 `data/golden/web_demo.jsonl`。
 - `scripts/verify.ps1`：统一运行 lint、test、build、e2e 或对应 Python 验证命令。
 
 ## 7. 非功能需求
@@ -280,10 +282,11 @@ M2 用于增强可视化、评估和检索质量：
 | `AGENT_MINI_SETTINGS` | 否 | `config/settings.yaml` | 配置文件路径 |
 | `AGENT_MINI_DATA_DIR` | 否 | `data` | 本地数据目录 |
 | `AGENT_MINI_LOG_DIR` | 否 | `logs` | 日志和 trace 目录 |
-| `AGENT_MINI_PDF_PARSER` | 否 | `markitdown` | PDF 解析器：`markitdown` 或 `pymupdf` |
-| `AGENT_MINI_EMBEDDING_PROVIDER` | 否 | `hash` | 当前仅支持 `hash` |
-| `AGENT_MINI_VECTOR_STORE_PROVIDER` | 否 | `local_chroma` | 当前仅支持 `local_chroma` |
-| `AGENT_MINI_SPARSE_STORE_PROVIDER` | 否 | `bm25` | 当前仅支持 `bm25` |
+| `AGENT_MINI_PDF_PARSER` | 否 | `markitdown` | PDF 解析器：`markitdown`、`pymupdf` 或实验性 `hybrid` |
+| `AGENT_MINI_EMBEDDING_PROVIDER` | 否 | `hash` | 支持 `hash`、`dashscope`、`volcengine`、`openai_compatible` |
+| `AGENT_MINI_VECTOR_STORE_PROVIDER` | 否 | `local_chroma` | 支持 `local_chroma`、`qdrant` |
+| `AGENT_MINI_SPARSE_STORE_PROVIDER` | 否 | `bm25` | 支持 `bm25` |
+| `AGENT_MINI_DEMO_READONLY` | 否 | `false` | 开启 Web 工作台公网只读演示模式（写操作统一返回结构化 `403`） |
 
 ## 11. 验收与验证要求
 
@@ -308,7 +311,7 @@ M2 用于增强可视化、评估和检索质量：
 - 阶段 F：端到端 MVP 验收。
 - 阶段 G：M1 稳定性强化。
 - 阶段 H：Dashboard 与高级评估扩展，已完成。
-- 阶段 I：M3 长期扩展，尚未开始。
+- 阶段 I（专项已交付）：CiteLens Web 全栈工作台、完整只读 MCP 三原语、可控 Agentic Multi-hop 检索与句级引证核验已完成；多格式摄取与多租户云端部署继续保留在后续规划中。
 
 ## 13. 风险与待确认事项
 
@@ -347,4 +350,12 @@ YAML 中禁止 `embedding.api_key`、`vision.api_key`、`llm.api_key`、`qdrant.
 
 OpenAI-compatible Embedding 每批请求默认 `max_retries=2`、`retry_backoff_seconds=1.0`，仅对 timeout、连接异常、HTTP 408/429/5xx 执行有界指数退避；永久性 4xx、URL/响应/数量/维度校验错误不得重试。Embedding 重试不得改变 Vision、LLM、Qdrant 的请求语义，最终失败继续交由既有摄取事务执行回滚。
 
-视觉只在内存中提取图片，默认每 PDF 20 个图片引用、最小 64×64 px、单图最大 4 MiB、请求超时 60 秒；SHA256 去重请求但保留页引用。失败只记录安全原因并保留文本摄取。caption 可进入独立 `index_text`，并经 citation、MCP、Dashboard 和 Trace 返回。live 验收必须先运行安全诊断，再由用户显式运行 `scripts/verify_volcengine_services.ps1 -Settings <local.yaml> -EnvFile <local.env>`；缺凭据/关闭服务是 `SKIP`，显式不完整或调用失败是 `FAIL`。离线 fake-provider 测试不构成 live 成功。视觉工程基线由 `scripts/verify_vision_caption_baseline.py` 显式运行：默认使用内置九图，也可通过严格 JSONL 加载业务用例；单次运行可覆盖模型、UTF-8 Prompt 文件和安全变体标签，用于分次执行 A/B。输出仅含请求成功率、确定性概念覆盖、整例通过率、延迟、标准 token usage 和安全变体元数据，不输出 Prompt、caption 或 provider 正文，也不进入默认验证。OCR、真实业务 golden 数据采集、视觉重试/批量并发/缓存、Secret Manager、出站网络策略及部署/多租户仍延期，且不因此启动阶段 I。
+视觉只在内存中提取图片，默认每 PDF 20 个图片引用、最小 64×64 px、单图最大 4 MiB、请求超时 60 秒；SHA256 去重请求但保留页引用。失败只记录安全原因并保留文本摄取。caption 可进入独立 `index_text`，并经 citation、MCP、Dashboard 和 Trace 返回。live 验收必须先运行安全诊断，再由用户显式运行 `scripts/verify_volcengine_services.ps1 -Settings <local.yaml> -EnvFile <local.env>`；缺凭据/关闭服务是 `SKIP`，显式不完整或调用失败是 `FAIL`。离线 fake-provider 测试不构成 live 成功。视觉工程基线由 `scripts/verify_vision_caption_baseline.py` 显式运行：默认使用内置九图，也可通过严格 JSONL 加载业务用例；单次运行可覆盖模型、UTF-8 Prompt 文件和安全变体标签，用于分次执行 A/B。输出仅含请求成功率、确定性概念覆盖、整例通过率、延迟、标准 token usage 和安全变体元数据，不输出 Prompt、caption 或 provider 正文，也不进入默认验证。OCR、真实业务 golden 数据采集、视觉重试/批量并发/缓存、Secret Manager、出站网络策略及部署/多租户仍延期。
+
+## 16. 阶段 I 专项：CiteLens Web 工作台、Agentic Multi-hop 与句级引证核验（2026-12）
+
+- Web 适配层（`src/agent_mini/web_api/`）作为 `[project.optional-dependencies] web` 提供，核心运行时保持 `dependencies = []`；支持 `AGENT_MINI_DEMO_READONLY=true` 只读演示模式、GZip 压缩、文件指纹读缓存与 SPA 静态托管。
+- `POST /api/query/stream` 在保持既有 `mode=standard, verify_claims=false` 事件契约兼容的前提下，支持 `mode=agentic`、`max_steps=2..4` 与 `verify_claims=true`，实时流式输出 `agent_step`（规划、多跳子检索、相邻分块扩窗、句级核验）与 `verification` 报告。
+- `POST /api/evaluation/run` 支持内存级临时覆盖 `dense_weight`、`sparse_weight`、`min_score`、`candidate_multiplier`、`reranker_provider`（`none|cross_encoder`）、`retrieval_mode`（`standard|agentic`）与 `agentic_max_steps`，并输出 `claim_grounded_rate` 及预热/纯评测拆分耗时，支撑前端帕累托前沿散点图与 A/B 对比。
+- 离线默认模式在 `verify_claims=true` 时生成显式标注为 `answer_source=extractive` 的抽取式证据摘要并执行句级核验；开启外部 LLM 时自动切换为 LLM 规划/生成与真实幻觉拦截核验。
+- 新增 14 题跨文档/跨页多跳专项基准 `data/golden/cn_multihop_benchmark.jsonl` 与原有 67 题中文技术基准 `data/golden/cn_tech_benchmark.jsonl` 共同用于单跳 vs Agentic 多跳离线对照验证。

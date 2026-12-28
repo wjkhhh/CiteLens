@@ -4,10 +4,10 @@
 
 ## 1. 当前阶段
 
-- 阶段名称：阶段 H 已完成；阶段 I 未开始
-- 目标：保持阶段 H 默认离线、可选依赖和安全降级边界，阶段 I 仅在明确授权后启动。
-- 状态：M2 Dashboard、高级评估、精排治理和 Image Caption 已完成，并通过跨模块离线 E2E 收口。
-- 最近完成：M2 财务期间候选选择和固定快照离线 A/B 已交付；selector 验收通过，联合 MMARCO 链路被上线门否决，生产 profile 继续关闭。
+- 阶段名称：阶段 A-H 已完成；阶段 I 专项已交付（CiteLens Web 工作台 + Agentic Multi-hop + 句级引证核验）
+- 目标：保持核心运行时零强依赖、离线确定性与安全降级边界；多格式摄取与多租户云端部署按后续需求触发。
+- 状态：CiteLens Vue 3 + FastAPI 全栈工作台、完整只读 MCP 三原语、可控 Agentic Multi-hop 检索、句级引证核验与帕累托 A/B 对比已完成并通过全仓前后端验证。
+- 最近完成：交付 `AgenticRetrievalOrchestrator`、`claim_verifier`、流式轨迹/核验前端组件与 14 题跨文档多跳基准，跨文档来源覆盖提升 `+12.5%`、页码命中达 `100.0%`；后端 610 tests + 前端 59 Vitest 全绿。
 
 ## 2. 执行原则
 
@@ -107,10 +107,11 @@
 - [x] 完成本地 `0.2` / 真实 DashScope `0.53` 阈值分离、非隔离离线 build 和 Phase H 跨模块 E2E。
 - [x] 阶段 H 聚焦测试 67 passed；最终 `scripts/verify.ps1` 为 Ruff、263 tests、sdist/wheel build、3 E2E 全部通过，exit 0。
 
-### 阶段 I：M3 长期扩展
+### 阶段 I：M3 长期扩展与专项交付
 
-- [ ] 多格式文档摄取。
-- [ ] Agentic RAG tools。
+- [x] CiteLens Web 全栈可观测工作台（FastAPI + Vue 3 + TypeScript + PDF 物理页标黄 + 性能优化 + 只读演示模式）。
+- [x] 完整只读 MCP 三原语（5 Tools / Resources / Prompts）与可控步数 Agentic Multi-hop 检索 + 句级引证核验 + 帕累托 A/B 对比。
+- [ ] 多格式文档摄取（Markdown / DOCX / 目录增量同步）。
 - [ ] 云端部署、权限控制、多租户和并发能力。
 
 ## 4. 验证策略
@@ -169,10 +170,13 @@ MVP 验证阶段：
 | 2026-07-23 | 阶段 H / P0 | Cross-Encoder 增加 `idle/warming/ready/failed` 后台预热状态机；预热期查询直接回退 RRF 且不触发熔断；新增 `scripts/warm_reranker.py`，真实缓存 MMARCO 预热返回 `ready`（约 75 秒） | 完成 |
 | 2026-08-28 | 阶段 H / M2 收口 | 完成六页面 Dashboard、Ragas/DeepEval optional evaluator、Image Caption 独立索引文本、阈值/离线 build 契约和跨模块 E2E；首个 PDF chunk 页码/caption 关联缺陷已回归修复；最终验证为 263 tests、3 E2E、build、Ruff 全通过 | 完成 |
 | 2026-09-03 | 阶段 H / M2 公开基准 | 新增固定官方来源的 `list/fetch/convert` 工具、容量/路径/PDF/重定向校验、原子写入、SHA256 来源清单，以及 retrieval/vision-review/parser 三类规范化输出；三源各 2 PDF 实机抽样完成 | 完成 |
+| 2026-09-06 | 阶段 H / M2 候选选择 | 交付 `finance_period` 确定性候选选择与固定快照离线 A/B；联合 MMARCO 未过上线门，保持默认关闭 | 完成 |
+| 2026-12-21 ~ 12-22 | 阶段 I 专项 / CiteLens 工作台 | 交付 FastAPI + Vue 3/TS 六页可观测工作台、PDF 物理页标黄、结构感知切分 `recursive-structured-v2`、PDF 页眉页脚去噪、MCP 五工具 + Resources + Prompts、全栈性能优化（首屏 `3,873→410 ms`，`/api/overview` `2,354→4.3 ms`）与帕累托散点图 | 完成 |
+| 2026-12-27 | 阶段 I 专项 / Agentic 与核验 | 交付可控步数 Agentic Multi-hop 编排器与句级引证核验器、SSE `agent_step`/`verification` 事件流、`AgentTimelineCard`/`ClaimVerifiedAnswer` 前端交互、14 题跨文档多跳基准及 4 组帕累托实测；全仓 610 pytest + 59 Vitest + 4 E2E + 构建通过 | 完成 |
 
 ## 6. 待确认事项
 
-- 是否以及何时进入阶段 I，必须由明确的多格式、Agentic RAG 或生产部署需求触发。
+- 阶段 I 专项（CiteLens 工作台、完整只读 MCP 三原语、可控 Agentic Multi-hop 检索与句级核验）已交付；多格式摄取、多租户与生产云端部署等其余 M3 事项按明确需求再启动。
 - 默认 embedding 继续使用离线 HashEmbedding；是否增加本地 Ollama fallback 留待真实使用需求确认。
 - 公开真实 PDF 小样本已接入；业务私有视觉 golden 的人工 `concept_groups`、参考答案指标、olmOCR 原生评分器、进程隔离模型预热和生产 Dashboard 鉴权/部署继续留在 backlog。
 - 当前本地 JSON 版 `ChromaStore` 是否替换为真实 Chroma，需先有明确的兼容性或性能收益证据。
@@ -247,9 +251,11 @@ rebuild-by-source 不承担首次摄取；source_missing 返回后不改变存�
 - [x] Python 3.11.7 下完整验证通过：Ruff check/format（178 files）、560 tests、sdist/wheel build 和 4 E2E 全通过。
 - [ ] 下一任务：评估财务/表格 reranker 并扩充公司、年份、表格及语义负例；当前小样本、来源年份偏差及词元覆盖指标不能保证最终答案正确，不据此放宽阈值。
 
-## 13. 阶段 I 专项：CiteLens Web 全栈工作台、切分去噪与 MCP 三工具收口
+## 13. 阶段 I 专项：CiteLens Web 全栈工作台、完整只读 MCP 三原语与 Agentic 核验收口
 
 - [x] 新增 FastAPI 后端适配层（`src/agent_mini/web_api/`，作为 `[project.optional-dependencies] web` 引入，保持核心 `dependencies = []`），覆盖只读演示模式（`AGENT_MINI_DEMO_READONLY=true` 写操作统一返回结构化 `403`）、SSE 流式检索问答、安全 PDF 预览、Trace 查询、一致性维护、MCP RPC 转发与 SPA 静态托管。
-- [x] 搭建 Vue 3 + TypeScript + Pinia + Vite + `pdfjs-dist` 六大工作台页面，完成自研 SSE 帧解析与中断、PDF 物理页跳页标黄与 Canvas 并发渲染取消、Pointer Events 可拖拽双栏、无障碍自定义 `UiSelect`、纯原生 SVG 耗时瀑布与帕累托甜点散点图、2×2 内存级临时调参抽屉（含本地精排开关、无依赖自动置灰、进程内缓存复用与预热/纯推理耗时拆分）、A/B 差异对比与 Markdown 报告导出。
+- [x] 搭建 Vue 3 + TypeScript + Pinia + Vite + `pdfjs-dist` 六大工作台页面，完成自研 SSE 帧解析与中断、PDF 物理页跳页标黄与 Canvas 并发渲染取消、Pointer Events 可拖拽双栏、无障碍自定义 `UiSelect`、纯原生 SVG 耗时瀑布与帕累托甜点散点图（7 项纵轴指标）、5 项内存级临时调参抽屉（融合权重、拒答门槛、初筛倍数、本地精排开关与单跳/Agentic 多跳模式切换，无依赖自动置灰、进程内缓存复用与预热/纯推理耗时拆分）、A/B 差异对比与 Markdown 报告导出。
 - [x] 升级结构感知递归切分器（`recursive-structured-v2`，接入 `ingestion.chunk_size` / `chunk_overlap` 配置）、新增零依赖多页 PDF 规则去噪（`clean_pdf_pages`）与 BM25 双语轻量停用词过滤（`cjk-bigram-stopwords-v3`）。
-- [x] 扩展 MCP Server 只读工具集：在 `query_knowledge_hub` 之外新增 `list_collections` 与 `get_document_summary`，并同步更新 Web MCP 调试沙盒 6 套预设模板、对外品牌 `CiteLens`、高清截图与 8 分镜演示动图。
+- [x] 扩展 MCP Server 至完整只读三原语：5 项 Tools（`query_knowledge_hub` 含单文档过滤、`list_collections`、`get_document_summary`、`get_chunk_context`、`get_document_pages`）、3 类 Resources/Templates 与 2 项 Prompts，并同步更新 Web MCP 调试沙盒四类交互模板、对外品牌 `CiteLens`、实机高清截图与全流程演示动图。
+- [x] 交付可控步数 **Agentic Multi-hop 检索编排器**（`src/agent_mini/retrieval/agentic.py`，离线确定性 + 可选 LLM 双模式子查询规划、均衡多跳融合与相邻分块 `get_chunk_context` 扩窗）与 **句级引证核验器**（`src/agent_mini/retrieval/claim_verifier.py`，离线抽取式证据摘要 + 词项/数值/实体锚点句级核验与精确证据句定位）。
+- [x] 扩展 SSE 多事件流（`agent_step` / `verification`）、Web 工作台单跳/多跳切换、`AgentTimelineCard.vue` 流式工具时间线与 `ClaimVerifiedAnswer.vue` 句级核验交互（干净阅读 + 核验透视开关 + 点击句子联动右侧 PDF 精确标黄），并在效果评测看板、帕累托散点图与 Markdown 报告中接入 `retrieval_mode=standard|agentic` 与 `claim_grounded_rate` 对比，新增 14 题跨文档/跨页多跳专项基准 `data/golden/cn_multihop_benchmark.jsonl`。

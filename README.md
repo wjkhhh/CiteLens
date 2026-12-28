@@ -2,38 +2,38 @@
 
 一个本地优先的**文档知识库检索问答与可观测调试工作台**（Vue 3 + TypeScript + FastAPI + MCP）。
 
-无需外部云账号或数据库，克隆后即可在本地离线运行完整链路：导入 PDF 文档 → 结构化切分与混合检索 → SSE 流式多轮问答与拒答保护 → 点击引用精准跳转 PDF 物理页标黄 → 检索耗时瀑布与排序追踪 → 内存级调参试跑、A/B 对比、帕累托权衡散点图与 Markdown 报告导出。需要更强语义或生成能力时，可通过配置无缝切换至外部向量模型、Qdrant、本地 Cross-Encoder 精排与对话大模型。
+无需外部云账号或数据库，克隆后即可在本地离线运行完整链路：导入 PDF 文档 → 结构化切分与混合检索 → 单跳 / Agentic 多跳 SSE 流式问答、句级引证核验与拒答保护 → 点击任意句子、轨迹命中或引用角标精准跳转 PDF 物理页标黄 → 检索耗时瀑布与排序追踪 → 内存级调参试跑、A/B 对比、帕累托权衡散点图与 Markdown 报告导出。需要更强语义或生成能力时，可通过配置无缝切换至外部向量模型、Qdrant、本地 Cross-Encoder 精排与对话大模型。
 
 ![CiteLens 工作台全流程演示](docs/assets/workbench-demo.gif)
 
 ## 核心工程亮点
 
-- **流式溯源问答与 PDF 物理页标黄联动**：基于原生 `fetch + ReadableStream` 实现自定义 SSE 帧解析与 `AbortController` 请求取消；集成离线 `pdfjs-dist` 渲染器，通过取消在途渲染任务避免快切页的 Canvas 并发冲突，支持点击引用角标精准跳页、文本层自动标黄、快捷键操作以及基于 Pointer Events 的可拖拽持久化双栏。
-- **零外部图表库的可观测可视化**：手写响应式原生 SVG 实现检索阶段耗时瀑布图、多路召回至精排的排名跃迁对比，以及多轮实验「准度 vs 纯耗时」权衡散点图（内置帕累托甜点前沿计算与 CPU 毫秒抖动容差），并封装无障碍通用下拉组件 `UiSelect` 统一全站交互体验。
-- **安全的内存级调参、A/B 差异对比与实验闭环**：在「效果评测」看板支持不改磁盘配置的 4 项临时试跑参数（融合权重、拒答门槛、初筛倍数、本地精排开关，缺少精排依赖时自动置灰拦截）；服务端实现 Cross-Encoder 进程内内存复用与评测前显式预热，拆分统计预热与纯评测耗时；前端支持 `localStorage` 配额自降级留存、逐题变好/退化筛选及一键导出 Markdown 实验报告。
-- **离线零强依赖与高可信工程底座**：`pyproject.toml` 核心运行时保持 `dependencies = []`；支持公网只读演示模式（`AGENT_MINI_DEMO_READONLY=true` 锁定写操作返回结构化 `403`）；内置**规则版 PDF 页眉页脚去噪**、**结构感知递归切分**、**BM25 双语停用词过滤**、**完整只读 MCP 协议原语**（5 项只读 Tools 含单文档检索与上下文/页码展开 + `resources/*` + `prompts/*`）、多存储一致性对账与 WAL 崩溃恢复，配套 **55 项前端 Vitest 单测**与 **603 项后端 pytest / E2E 测试**。
+- **流式溯源问答、Agentic 多跳轨迹与句级引证核验**：基于原生 `fetch + ReadableStream` 实现自定义 SSE 多事件状态机（`stage` / `agent_step` / `results` / `answer_delta` / `verification`）与 `AbortController` 请求取消；支持「单跳 / 多跳 Agentic」一键切换、实时流式展示子查询拆解与相邻上下文扩窗时间线（点击轨迹命中胶囊直跳 PDF）、离线抽取式证据摘要 / LLM 回答的**句级引证核验**（含干净阅读与「核验透视」切换，点击任意句子精准定位右侧 PDF 物理页并标黄对应证据句）；集成离线 `pdfjs-dist` 渲染器，通过取消在途渲染任务避免快切页的 Canvas 并发冲突，以及基于 Pointer Events 的可拖拽持久化双栏。
+- **零外部图表库的可观测可视化**：手写响应式原生 SVG 实现检索阶段耗时瀑布图、多路召回至精排的排名跃迁对比，以及多轮实验「准度 vs 纯耗时」权衡散点图（内置帕累托甜点前沿计算与 CPU 毫秒抖动容差，支持 7 项纵轴指标含来源覆盖与句级核验），并封装无障碍通用下拉组件 `UiSelect` 统一全站交互体验。
+- **安全的内存级调参、A/B 差异对比与实验闭环**：在「效果评测」看板支持不改磁盘配置的 5 项临时试跑参数（融合权重、拒答门槛、初筛倍数、本地精排开关、单跳/Agentic 多跳模式与步数上限，缺少精排依赖时自动置灰拦截）；服务端实现 Cross-Encoder 进程内内存复用与评测前显式预热，拆分统计预热与纯评测耗时；前端支持 `localStorage` 配额自降级留存、逐题变好/退化筛选及一键导出 Markdown 实验报告。
+- **离线零强依赖与高可信工程底座**：`pyproject.toml` 核心运行时保持 `dependencies = []`；支持公网只读演示模式（`AGENT_MINI_DEMO_READONLY=true` 锁定写操作返回结构化 `403`）；内置**规则版 PDF 页眉页脚去噪**、**结构感知递归切分**、**BM25 双语停用词过滤**、**完整只读 MCP 协议原语**（5 项只读 Tools 含单文档检索与上下文/页码展开 + `resources/*` + `prompts/*`）、多存储一致性对账与 WAL 崩溃恢复，配套 **59 项前端 Vitest 单测**与 **610 项后端 pytest / E2E 测试**。
 
 ## 工作台实机界面
 
-> 以下截图均来自本地离线模式（零外部 API 费用），中文演示语料包含《Hello 算法》TypeScript 版、浙大《大模型基础》RAG / Prompt 章节与香港生成式 AI 官方指引（共 507 页，67 道人工核验基准题）。
+> 以下截图与动图均来自本地离线模式（零外部 API 费用），中文演示语料包含《Hello 算法》TypeScript 版、浙大《大模型基础》RAG / Prompt 章节与香港生成式 AI 官方指引（共 507 页，含 67 道中文技术基准题与 14 道跨文档多跳专项题；`data/` 目录由 `.gitignore` 忽略、不随仓库分发，克隆后可直接运行 `scripts/seed_demo_docs.py` 生成内置演示 PDF 与 `data/golden/web_demo.jsonl`）。
 
-### 1. 多轮流式问答、可拖拽分栏与 PDF 物理页标黄联动
-点击任意引用角标，右侧自动切换对应 PDF、跳至精准物理页并高亮命中原文，支持页码直达、适应宽度、逐处高亮切换与拖拽调节左右栏宽：
+### 1. Agentic 多跳轨迹、句级引证核验与 PDF 物理页精准标黄联动
+支持「单跳 / 多跳 Agentic」一键切换、实时展示子查询拆解与上下文扩窗时间线，并提供「干净阅读 + 核验透视」切换；点击回答任意一句、轨迹命中胶囊或引用角标，右侧自动切换对应 PDF、跳至精准物理页并标黄支撑原句，支持页码直达、适应宽度与拖拽调节左右栏宽：
 
-![知识问答与 PDF 物理页联动](docs/assets/workbench-workspace.png)
+![知识问答、句级核验与 PDF 物理页联动](docs/assets/workbench-workspace.png)
 
-### 2. 检索过程耗时瀑布与排名变化追踪
-类似浏览器 DevTools 的阶段耗时瀑布图，悬停或点击即可查看每步耗时占比、候选数量、排名跃迁及精排预热回退状态：
+### 2. 检索过程耗时瀑布（含多跳阶段）与候选排名变化追踪
+类似浏览器 DevTools 的阶段耗时瀑布图，覆盖标准检索阶段与 Agentic 多跳规划/并行检索/上下文扩窗/句级核验阶段，悬停或点击即可查看每步耗时占比、候选排名跃迁及精排预热回退状态：
 
 ![检索过程追踪瀑布图](docs/assets/workbench-traces.png)
 
-### 3. 内存级临时调参、本地精排开关与 A/B 跑分对比
-无需改写配置文件或重建索引，即可在 2×2 抽屉内动态调整融合权重、拒答门槛、初筛倍数与本地精排开关，并直观对比两轮实验的指标涨跌、纯推理耗时差异与逐题变好/退化明细：
+### 3. 内存级临时调参（含单跳/多跳切换）、本地精排开关与 A/B 跑分对比
+无需改写配置文件或重建索引，即可在 5 项临时试跑抽屉内动态调整融合权重、拒答门槛、初筛倍数、本地精排开关及标准单跳 / Agentic 多跳模式（2~4 步），并直观对比两轮实验的指标涨跌、纯推理耗时差异与逐题变好/退化明细：
 
 ![临时调参与 A/B 差异对比](docs/assets/workbench-evaluation.png)
 
-### 4. 原生 SVG「准度 vs 纯耗时」权衡散点图与报告导出
-累计跑过 2 轮以上即可展开零依赖原生 SVG 散点图，支持切换 5 项纵轴指标、自动标出帕累托「甜点前沿」，并一键下载/复制结构化 Markdown 实验报告：
+### 4. 原生 SVG「准度 vs 纯耗时」帕累托权衡散点图与报告导出
+累计跑过 2 轮以上即可展开零依赖原生 SVG 散点图，支持切换 7 项纵轴指标（含来源覆盖与句级核验）、自动标出帕累托「甜点前沿」，并一键下载/复制结构化 Markdown 实验报告：
 
 ![多轮实验权衡散点图与速览矩阵](docs/assets/workbench-evaluation-tradeoff.png)
 
@@ -49,13 +49,28 @@
 | **中文技术集（67 题）** | **结构化切分（开本地精排）** | `91.0%` | **`91.0%` (零退化)** | **`91.8%` (+4.9%)** | **`66.5%`** | `40.6 s` |
 | **MMLongBench 英文（13 题）** | 旧版硬切 → **结构化切分** | `92.3%` → **`100.0%`** | `84.6%` → **`92.3%`** | `63.6%` → **`72.7%`** | — | `0.41 s` → `0.49 s` |
 
+## 单跳 vs Agentic 多跳帕累托实证对比（本地离线基准）
+
+新增可控步数的 Agentic 多跳编排器（子查询规划 → 多跳均衡融合 → `get_chunk_context` 相邻扩窗 → 句级引证核验）与 14 题跨文档/跨页多跳专项集（`data/golden/cn_multihop_benchmark.jsonl`），在默认离线模式下测得 4 组帕累托权衡数据：
+
+| 测试集 | 对比方案 | 来源覆盖 | PDF 页码命中 | 证据原文覆盖 | MRR | 句级核验 | 纯评测耗时 |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **跨文档多跳集（14 题）** | 标准单跳（关精排） | `83.3%` | `91.7%` | `36.3%` | `85.7%` | `100.0%` | `1.79 s` |
+| **跨文档多跳集（14 题）** | **Agentic 多跳（关精排）** | **`95.8%` (+12.5%)** | `91.7%` | **`37.2%` (+0.9%)** | `85.7%` | `100.0%` | **`2.08 s`** |
+| **跨文档多跳集（14 题）** | 标准单跳（开精排） | `87.5%` | `91.7%` | `29.6%` | `85.7%` | `100.0%` | `9.78 s` |
+| **跨文档多跳集（14 题）** | **Agentic 多跳（开精排）** | **`95.8%` (+8.3%)** | **`100.0%` (+8.3%)** | `33.8%` | `85.7%` | `100.0%` | `16.59 s` |
+| **中文技术集（67 题）** | 标准单跳（关精排） | `98.4%` | `88.5%` | `61.7%` | `89.6%` | `100.0%` | `7.36 s` |
+| **中文技术集（67 题）** | **Agentic 多跳（关精排）** | `98.4%` | `88.5%` | `61.4%` | `89.6%` | `100.0%` | `7.99 s` |
+| **中文技术集（67 题）** | 标准单跳（开精排） | `98.4%` | `88.5%` | `63.6%` | `88.8%` | `100.0%` | `42.8 s` |
+| **中文技术集（67 题）** | **Agentic 多跳（开精排）** | `98.4%` | **`91.8%` (+3.3%)** | **`66.8%` (+5.1%)** | **`89.6%` (零退化)** | `100.0%` | `66.7 s` |
+
 ## 系统架构一览
 
 ```mermaid
 flowchart LR
     U[Vue 3 + TS 工作台] -->|SSE 流式问答 / REST| API[FastAPI 后端适配层]
     U -->|PDF 物理页渲染与标黄| PDFJS[pdfjs-dist 离线 Worker]
-    API --> SVC[DashboardService / RetrievalPipeline]
+    API --> SVC[DashboardService / Retrieval / Agentic & 句级核验]
     API --> MCP[MCP JSON-RPC 2.0 Server]
     SVC --> VEC[向量索引 Chroma / Qdrant]
     SVC --> BM25[关键词索引 BM25]
@@ -94,29 +109,27 @@ powershell -ExecutionPolicy Bypass -File scripts\verify.ps1
 
 ## 核心工程能力与项目背景
 
-agent-mini 覆盖 MVP、M1、M2 及阶段 I Web 全栈工作台。当前具备 PDF 摄取、hybrid retrieval、可选 LLM/Cross-Encoder 精排、MCP `query_knowledge_hub`、citations/no-answer、trace、轻量与可选生成质量评估、Image Caption 检索增强、Streamlit 管理台以及 Vue 3 + TypeScript 可观测 Web 工作台。阶段 G 的 PDF fallback、文档一致性治理和崩溃恢复能力继续保留。
+agent-mini（对外工作台品牌 **CiteLens**）覆盖 MVP、M1、M2 及阶段 I 专项交付。当前具备 PDF 摄取与去噪、结构感知切分、hybrid retrieval、可控步数 Agentic Multi-hop 检索编排、离线/LLM 双模式句级引证核验、可选 LLM/Cross-Encoder 精排、完整只读 MCP 三原语（5 Tools / Resources / Prompts）、citations/no-answer、trace、轻量与可选生成质量评估、Image Caption 检索增强、Streamlit 管理台以及 Vue 3 + TypeScript + FastAPI 可观测 Web 工作台。阶段 G 的 PDF fallback、文档一致性治理和崩溃恢复能力继续保留。
 
 ## 当前能力
 
-- Python 包结构：`src/agent_mini/`、`tests/`、`pyproject.toml`
-- 配置加载：`Settings.load()` 支持 YAML 和环境变量覆盖
-- PDF 摄取：MarkItDown first、PyMuPDF fallback；可选 hybrid 将 Markdown 结构映射到物理页
+- Python 包结构：`src/agent_mini/`、`tests/`、`pyproject.toml`（核心 `dependencies = []`）
+- 配置加载：`Settings.load()` / `load_runtime_settings()` 支持 YAML 和受控 `.env` 白名单覆盖
+- PDF 摄取与清洗：MarkItDown first、PyMuPDF fallback、实验性 hybrid 物理页映射，内置零依赖规则去噪 `clean_pdf_pages`
 - 文件完整性：SHA256 + SQLite 摄取历史，支持重复文件跳过
-- Chunking：保留 `source`、`page`、`chunk_index`、offset metadata
-- Dense 索引：当前本地 JSON 版 `ChromaStore`
-- Sparse 索引：BM25 JSON 持久化
-- IndexManifest：成功摄取后记录 chunk/vector/BM25 写入清单
-- DocumentManager：支持按 source 删除向量、BM25、SQLite history 和 manifest，并通过 CLI 提供轻量 reconcile 报告
-- Provider 工厂：统一创建 embedding、vector store、BM25、ingestion/retrieval pipeline
-- Retrieval：Dense + Sparse + RRF Fusion；可选 LLM 或本地 Cross-Encoder Top-M rerank
+- Chunking：结构感知递归切分器 `RecursiveSplitter`（`recursive-structured-v2`），保留 `source`、`page`/`pages`、`chunk_index`、`start_offset`、`end_offset`
+- Dense 索引：本地 JSON 版 `ChromaStore` 与可选 Qdrant REST Provider
+- Sparse 索引：BM25 JSON 持久化（`cjk-bigram-stopwords-v3` 双语分词与停用词过滤，自动迁移旧索引）
+- IndexManifest & WAL：成功摄取后记录跨存储清单，支持 `DocumentManager` 删除/重建/对账修复与进程强杀 WAL 恢复
+- Retrieval：Dense + Sparse + RRF Fusion；可选 LLM 或本地 Cross-Encoder Top-M rerank；支持可控步数 Agentic Multi-hop 检索（子查询拆解 + 均衡多跳融合 + `get_chunk_context` 扩窗）与句级引证核验（`claim_verifier`）
 - no-answer：支持 Dense `min_score`、可选 CrossEncoder `min_rerank_score`、`min_sources`、`citation_required`
-- Trace：`logs/ingestion_trace.jsonl`、`logs/query_trace.jsonl`
-- Evaluation：golden JSONL + hit/MRR/no-answer/source coverage 指标
-- MCP：最小 JSON-RPC/Stdio Server，暴露 `query_knowledge_hub` tool
-- LLM answer synthesis：默认关闭，开启后仅基于已检索 chunks 生成答案
+- Trace：`logs/ingestion_trace.jsonl`、`logs/query_trace.jsonl`（覆盖标准阶段与 `agent_plan`/`agent_search`/`agent_expand`/`claim_verify`）
+- Evaluation：golden JSONL + hit/MRR/no-answer/source coverage/page_hit/evidence_text_recall/claim_grounded_rate 指标，内置 67 题中文技术集与 14 题跨文档多跳专项集
+- MCP：零强依赖 JSON-RPC 2.0 / Stdio & HTTP 沙盒 Server，提供 5 项只读 Tools、3 类 Resources/Templates 与 2 项 Prompts
+- LLM answer synthesis：默认关闭，开启后仅基于已检索 chunks 生成答案；Web 工作台在离线 `verify_claims=true` 时支持显式标注的抽取式证据摘要
 - Image Caption：结构化保存，默认不参与检索；显式启用后只增强索引文本，可选接入 OpenAI-compatible 火山视觉 Caption
 - Quality Evaluation：Ragas/DeepEval 独立 optional extras，默认不导入、不联网
-- Dashboard：六页面本地单用户管理台，Streamlit 为独立 optional extra
+- 可视化工作台：保留 Streamlit 六页管理台，并新增 Vue 3 + TypeScript + FastAPI 全栈可观测工作台（支持 `AGENT_MINI_DEMO_READONLY=true` 只读演示模式）
 
 ## 安装
 
@@ -494,15 +507,15 @@ query/MCP 合同和默认离线验证保持不变。真实 Qdrant、阿里 embed
 
 ## 当前限制
 
-- MCP Server 当前为最小 JSON-RPC/Stdio 实现，尚未接入官方 SDK。
-- `ChromaStore` 当前不是 `chromadb`，而是保留接口名的 JSON 持久化实现。
-- 默认 `HashEmbedding` 适合 deterministic MVP 和测试；真实语义检索可切换到 `dashscope` embedding。
-- Splitter 当前是无外部依赖的 `RecursiveSplitter`，不是 LangChain splitter。
-- LLM Top-M 与本地 Cross-Encoder provider 已接入；Cross-Encoder 已通过显式缓存模型预热和 18 用例质量基线验证，默认 provider 仍为 `none`。
-- DeepSeek LLM provider 已可 smoke 验证；query/MCP 可通过 `AGENT_MINI_ENABLE_LLM_ANSWER=true` 显式开启自然语言答案合成，默认仍只返回检索结果和 citations。
+- MCP Server 当前为无外部依赖的轻量 JSON-RPC 2.0 / Stdio 实现，已覆盖 5 项只读 Tools、Resources 与 Prompts，但尚未迁移到官方 `mcp` Python SDK。
+- `ChromaStore` 当前不是 `chromadb`，而是保留接口名的 JSON 持久化实现；外部向量库支持 Qdrant REST Provider。
+- 默认 `HashEmbedding` 适合 deterministic MVP 和离线验证；真实语义检索可切换到 `dashscope` / `volcengine` / `openai_compatible` embedding。
+- Splitter 当前是无外部依赖的结构感知递归切分器 `RecursiveSplitter`（`recursive-structured-v2`），不是 LangChain splitter。
+- LLM Top-M 与本地 Cross-Encoder provider 已接入；Cross-Encoder 已通过显式缓存模型预热、进程内内存复用与多轮评测验证，默认 provider 仍为 `none`。
+- DeepSeek / OpenAI-compatible LLM provider 已可 smoke 验证；query/MCP 可通过 `AGENT_MINI_ENABLE_LLM_ANSWER=true` 显式开启自然语言答案合成，离线默认模式支持显式标注的抽取式证据摘要与句级引证核验。
 - 真实 ingest/query 验证已提供 opt-in 脚本，但仍不进入默认 `scripts/verify.ps1`，以免外部网络或服务状态影响本地回归。
-- DocumentManager 当前已提供库级能力和独立 CLI；MCP 管理工具尚未实现。rebuild/repair 与进程内补偿已完成，但持久化 WAL 和 forced-process-exit recovery 已完成并有回归覆盖。
-- 文本可提取 PDF 已支持 MarkItDown -> PyMuPDF fallback；OCR、复杂表格和高级版面质量仍未实现。
+- DocumentManager 已提供库级能力、独立 CLI 与 Web 工作台对账界面；持久化 WAL 与 forced-process-exit recovery 已完成并有回归覆盖，WAL 定期压缩（Compaction）与 MCP 写管理入口仍在 backlog。
+- 文本可提取 PDF 已支持 MarkItDown / PyMuPDF / hybrid 与页眉页脚去噪；扫描件 OCR、多格式（Markdown/DOCX）摄取与多租户鉴权仍在 backlog。
 
 ## Image Caption 元数据与检索增强
 
@@ -569,6 +582,8 @@ JSONL 与 A/B 扩展的完整离线验证通过 Ruff（149 files）、432 个 py
 - 验收标准：[docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)
 - 实施计划：[docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md)
 - 优化 backlog：[docs/OPTIMIZATION_BACKLOG.md](docs/OPTIMIZATION_BACKLOG.md)
+- 全栈性能优化记录：[docs/PERFORMANCE_OPTIMIZATION.md](docs/PERFORMANCE_OPTIMIZATION.md)
+- 财务精排校准记录：[docs/FINANCE_RERANKER_CALIBRATION.md](docs/FINANCE_RERANKER_CALIBRATION.md)
 
 ### 精排治理说明
 
@@ -677,10 +692,10 @@ $env:AGENT_MINI_DEMO_READONLY = "true"
 
 ### 5. 六大前端工作台模块
 
-1. **溯源问答与 PDF 联动工作台（`/`）**：原生 `fetch + ReadableStream` 自研 SSE 解析与 `AbortController` 中断控制，实时展示检索阶段进度条、生成答案或离线证据摘要、可解释拒答卡片，以及基于 `pdfjs-dist` 的 PDF 物理页渲染、文本高亮叠加、分块原文对照抽屉、键盘快捷键与 Pointer Events 可拖拽持久化双栏。
-2. **检索链路可观测面板（`/traces`）**：阶段耗时瀑布图 + Dense / BM25 / RRF / Rerank 排名跃迁对比矩阵 + Cross-Encoder `warming_up` 非阻塞回退提示 + JSONL 损坏行容错告警。
+1. **溯源问答与 PDF 联动工作台（`/`）**：原生 `fetch + ReadableStream` 自研多事件 SSE 状态机（`stage` / `agent_step` / `results` / `answer_delta` / `verification`）与 `AbortController` 中断控制，支持「单跳 / 多跳 Agentic」一键切换、实时流式工具轨迹时间线（点击命中胶囊直跳 PDF）、离线证据摘要或 LLM 回答的**句级引证核验**（默认干净阅读 + 一键「核验透视」+ 点击任意句子精准定位右侧 PDF 物理页并标黄原文），以及基于 `pdfjs-dist` 的离线 PDF 渲染、分块抽屉、快捷键与 Pointer Events 可拖拽持久化双栏。
+2. **检索链路可观测面板（`/traces`）**：阶段耗时瀑布图（覆盖标准阶段与 `agent_plan` / `agent_search` / `agent_expand` / `claim_verify`）+ Dense / BM25 / RRF / Rerank 排名跃迁对比矩阵 + Cross-Encoder `warming_up` 非阻塞回退提示 + JSONL 损坏行容错告警。
 3. **文档库与摄取中心（`/documents`）**：Collection 筛选、解析器徽章（`markitdown` / `pymupdf` / `hybrid` 物理页映射统计）、分块检视器、PDF 拖拽上传（只读模式自动锁定）与摄取 Trace。
 4. **多存储一致性对账与崩溃恢复看板（`/consistency`）**：可视化呈现 SQLite、IndexManifest、Vector Store 与 BM25 四方对齐健康度，提供 Reconcile 对账、Repair 修复与 WAL 挂起事务恢复。
-5. **MCP JSON-RPC 2.0 协议沙盒（`/mcp`）**：内置 `initialize`、`tools/list`、`query_knowledge_hub`、`list_collections`、`get_document_summary` 与错误边界共 6 套预设模板，实时对比原始 JSON-RPC、Markdown 渲染与 `structuredContent`。
-6. **评测基准与调参对比看板（`/evaluation`）**：支持选择本地基准集运行离线评测；内置 2×2 内存级临时调参抽屉（融合权重、拒答门槛、初筛放大倍数与本地精排开关，缺依赖时自动置灰）、本地跑分留存、A/B 指标/耗时/逐题差异对比、原生 SVG「准度 vs 纯耗时」帕累托甜点散点图，以及一键导出 Markdown 实验报告。
+5. **MCP JSON-RPC 2.0 协议沙盒（`/mcp`）**：按「只读工具 (Tools)」「数据资源 (Resources)」「提示词模板 (Prompts)」「协议握手与边界」四类分组内置完整交互模板，实时对比原始 JSON-RPC、Markdown 渲染与 `structuredContent`。
+6. **评测基准与调参对比看板（`/evaluation`）**：支持选择本地基准集（含 67 题中文技术集与 14 题跨文档多跳专项集）运行离线评测；内置 5 项内存级临时调参抽屉（融合权重、拒答门槛、初筛放大倍数、本地精排开关、单跳/Agentic 多跳模式与步数上限，缺依赖时自动置灰）、本地跑分留存、A/B 指标/耗时/逐题差异对比、原生 SVG「准度 vs 纯耗时」帕累托甜点散点图（7 项纵轴指标含来源覆盖与句级核验），以及一键导出 Markdown 实验报告。
 

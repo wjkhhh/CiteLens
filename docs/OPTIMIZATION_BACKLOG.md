@@ -56,7 +56,7 @@
 - 当前状态：已完成 append-only JSONL WAL、启动时自动恢复、管理 CLI recover，以及跨存储写入前的 snapshot、新 chunk ID 和 manifest ID 持久化。
 - 验证：单元测试覆盖 WAL 快照和模拟恢复；另有子进程在 manifest 写入后执行 `os._exit(86)` 的回归测试，验证下一进程可清理 vector、BM25、SQLite history 与 manifest，并终结 WAL 事务。
 - 已解决：Windows SQLite 连接现已显式关闭，真实 PDF 验证后的临时目录清理不再受 `history.sqlite3` 文件锁影响。
-- 剩余风险：该机制已覆盖受控进程中断；机器掉电、磁盘损坏、远端 Qdrant 不可用或恢复过程中再次失败仍可能需要人工执行 `manage_documents.py recover` 或 reconcile。
+- 剩余风险：该机制已覆盖受控进程中断；机器掉电、磁盘损坏、远端 Qdrant 不可用或恢复过程中再次失败仍可能需要人工执行 `manage_documents.py recover` 或 reconcile。此外 `ingestion.wal.jsonl` 目前为只追加模式（实机长期摄取可增长至数十 MB，读路径已通过流式读取与指纹缓存缓解），后续可增加 **WAL Compaction / Checkpoint** 定期截断已提交历史事务。
 ## 3. Image Caption 检索策略
 
 - 已完成：结构化 `image_captions`、页码传播、独立 `index_text`、可配置 Dense/BM25 增强、citation/MCP/Dashboard 输出和旧索引兼容均已落地；默认正文与默认检索行为不变。
@@ -70,11 +70,11 @@
 - 当前边界：现有 golden 没有参考答案，只评估 reference-free 的 faithfulness、answer/response relevancy 和 context utilization/relevancy；provider 原生分数不合并、不直接横向比较。
 - 后续工作：补充带人工参考答案的 golden schema 后，再评估 context precision/recall；另行记录真实 judge 的成本、延迟、稳定性和跨 provider 校准基线。
 
-## 5. Streamlit Dashboard
+## 5. Streamlit Dashboard 与 Web 工作台
 
-- 已完成：六页本地 Dashboard、独立 service 层、JSONL 容错读取、安全 PDF 上传、文档治理确认门、轻量/可选质量评估和离线 smoke 已落地；默认安装不依赖 Streamlit。
-- 当前边界：仅支持本地单用户；页面不提供认证、HTTP API、远程部署、多租户或并发写入协调。
-- 后续工作：只有出现明确的共享部署需求后，才设计鉴权、审计、并发控制和独立服务边界，不在当前阶段顺手扩展。
+- 已完成：六页本地 Streamlit Dashboard、独立 service 层与离线 smoke 已落地；阶段 I 专项另已交付基于 FastAPI + Vue 3 + TypeScript + `pdfjs-dist` 的 CiteLens 全栈可观测工作台，支持 `AGENT_MINI_DEMO_READONLY=true` 公网只读演示保护、全栈读缓存与 GZip 压缩；默认安装不依赖 Streamlit 或 FastAPI。
+- 当前边界：写管理与私有数据仍面向本地单用户；公网演示模式锁定所有写操作，不包含登录鉴权、多租户或并发写入协调。
+- 后续工作：只有出现明确的多人协作共享部署需求后，才设计鉴权、审计、并发控制和独立服务边界；另外前端问答页可后续补充「Bad Case 一键收藏入 Golden Set」在线反馈飞轮，并在需要预览未内嵌中文字体的 CID PDF 时为 `pdfjs-dist` 配置按需静态 `cMapUrl` 资源。
 
 ## 6. Rerank provider 扩展
 
@@ -89,12 +89,13 @@
 - 修改位置：`docs/SPEC.md` 的非目标、数据摄取链路、项目阶段；新增对应验收集。
 - 触发信号：用户知识库主数据源不是 PDF，或需要演示跨格式知识库。
 
-## 8. Agentic RAG 工具扩展
+## 8. Agentic RAG 工具扩展与引证核验
 
-- 建议内容：在 MCP Server 端暴露更细粒度 tools，例如 `list_directory`、`preview_document`、`verify_fact`、`self_check`，支持多步检索和自主验证。
-- 何时修改：标准 `query_knowledge_hub` 稳定，且出现跨文档对比、多步研究、事实核查等复杂查询需求时修改。
-- 修改位置：`docs/SPEC.md` 的 MCP 服务能力、接口契约、实施计划未来阶段。
-- 触发信号：单次检索无法可靠回答复杂问题，需要 Client/Agent 自主拆解任务。
+- 已完成（2026-12）：
+  - MCP Server 已扩展至完整只读三原语：5 项 Tools（`query_knowledge_hub` 含单文档过滤、`list_collections`、`get_document_summary`、`get_chunk_context`、`get_document_pages`）、3 类 Resources/Templates 与 2 项 Prompts。
+  - 已交付可控步数（2~4 步）的 `AgenticRetrievalOrchestrator`（离线确定性 + 可选 LLM 双模式子查询规划、防代词误拆、置信度锚定均衡多跳融合与相邻分块扩窗）及 `claim_verifier`（离线抽取式摘要 / LLM 回答的句级词项与数值锚点核验），并在工作台接入流式时间线、核验透视切换与帕累托 A/B 对比。
+- 当前边界：句级核验默认采用零依赖的词项/数值/实体锚点判定；离线模式核验对象为抽取式证据摘要，真实自由生成幻觉拦截需在开启外部 LLM 后观测。
+- 后续工作：后续可按需接入可选 Cross-Encoder / LLM-as-Judge 语义级句级核验器、跨轮对话指代消歧以及面向多格式文档的目录探索工具（如 `list_directory`）。
 
 ## 9. 云端部署与权限控制
 

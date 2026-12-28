@@ -1,13 +1,15 @@
 # 验收标准
 
-本文档定义项目各阶段完成时必须满足的验收条件。当前项目已完成阶段 A-H；阶段 H 完成 M2 Dashboard、高级评估、精排治理和 Image Caption，阶段 I 尚未开始。
+本文档定义项目各阶段完成时必须满足的验收条件。当前项目已完成阶段 A-H，并交付阶段 I 专项（CiteLens Web 全栈工作台、完整只读 MCP 三原语、Agentic Multi-hop 检索、句级引证核验与帕累托 A/B 对比）；多格式摄取与多租户云端部署尚未启动。
 
 ## 1. 当前验收状态
 
-- 当前阶段：阶段 H 已完成；阶段 I 未开始。
-- 最近完成：M2 财务期间候选选择、固定快照离线 A/B 和默认关闭的上线决策；既有 query/MCP 合同及默认离线验证不变。
-- 最新验证命令：`powershell -ExecutionPolicy Bypass -File scripts/verify.ps1`。
-- 最新验证结果：2026-09-06，Python 3.11.7 下 `scripts/verify.ps1` 通过 Ruff check/format（178 files）、560 tests、非隔离 sdist/wheel build 和 4 E2E，exit 0。
+- 当前阶段：阶段 A-H 已完成；阶段 I 专项（CiteLens Web 工作台 + Agentic Multi-hop + 句级核验）已交付。
+- 最近完成：可控步数 Agentic Multi-hop 检索编排、离线/LLM 双模式句级引证核验、前端流式时间线与核验透视联动、14 题跨文档多跳基准及 4 组帕累托 A/B 实测。
+- 最新验证命令：
+  - 后端：`powershell -ExecutionPolicy Bypass -File scripts/verify.ps1`
+  - 前端：`npm --prefix frontend run typecheck`、`npm --prefix frontend test`、`npm --prefix frontend run build`
+- 最新验证结果：2026-12-27，Python 3.11.7 下 `scripts/verify.ps1` 通过 Ruff check/format（192 files）、**610 tests**、非隔离 sdist/wheel build 和 4 E2E（exit 0）；前端通过 `vue-tsc`、**13 测试套件 / 59 项 Vitest** 与 Vite 生产构建。
 - 当前验证注意：请确保使用项目 `.venv`（Python 3.11.7）运行验证。
 
 ## 2. 总体验收
@@ -182,11 +184,11 @@
 
 - 当前 `ChromaStore` 是本地 JSON 持久化实现，保留 ChromaStore 接口名；不是真实 `chromadb` 依赖。
 - 当前默认 embedding 是 `HashEmbedding`，用于本地 deterministic MVP 和测试；不代表真实语义检索质量。
-- 当前 Splitter 是无外部依赖的 `RecursiveSplitter`，不是 LangChain `RecursiveCharacterTextSplitter`。
-- 默认 PDF 解析使用可选的 MarkItDown-first / PyMuPDF fallback chain；复杂 PDF、表格、扫描件和 OCR 仍未实现。
-- DeepSeek/OpenAI-compatible LLM adapter 已接入并可 smoke 验证；query/MCP 的 LLM 生成回答必须显式开启，默认关闭。
-- MCP Server 当前为最小 JSON-RPC/Stdio 实现，尚未接入官方 MCP SDK。
-- DocumentManager 当前已提供库级能力和本地 CLI；尚未提供 MCP 管理入口。跨存储失败使用进程内 best-effort 补偿；持久化 WAL 与 forced-process-exit recovery 已完成并有回归覆盖。
+- 当前 Splitter 是无外部依赖的结构感知递归切分器 `RecursiveSplitter`（`recursive-structured-v2`），非 LangChain `RecursiveCharacterTextSplitter`。
+- 默认 PDF 解析使用可选的 MarkItDown-first / PyMuPDF fallback chain（并支持实验性 `hybrid`）；扫描件 OCR 与复杂版面还原仍未实现。
+- DeepSeek/OpenAI-compatible LLM adapter 已接入并可 smoke 验证；query/MCP 的 LLM 生成回答必须显式开启，默认关闭（Web 工作台在 `verify_claims=true` 时可生成显式标注的离线抽取式摘要）。
+- MCP Server 当前为无外部依赖的轻量 JSON-RPC/Stdio 实现，已完整覆盖 5 项只读 Tools、3 类 Resources/Templates 与 2 项 Prompts，尚未迁移到官方 MCP SDK。
+- DocumentManager 当前已提供库级能力、本地 CLI 与 Web 工作台对账/恢复界面；尚未提供 MCP 写管理入口。持久化 WAL 与 forced-process-exit recovery 已完成，WAL 定期压缩（Compaction）仍在 backlog。
 
 ## 12. 自动化验证
 
@@ -194,21 +196,25 @@
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/verify.ps1
+npm --prefix frontend run typecheck
+npm --prefix frontend test
+npm --prefix frontend run build
 ```
 
 当前期望结果：
 
 - [x] `ruff check .` 通过。
 - [x] `ruff format --check .` 通过。
-- [x] `pytest` 通过。
+- [x] `pytest` 通过（610 passed）。
 - [x] `python -m build --no-isolation` 通过。
 - [x] e2e 已覆盖 MCP stdio、阶段 F MVP 闭环和阶段 H 跨模块闭环。
+- [x] 前端 `vue-tsc`、Vitest（59 passed）与 `vite build` 全部通过。
 
 ## 13. M1/M2/M3 扩展触发条件
 
 - M1：PDF fallback、`DocumentManager` / `IndexManifest`、跨存储 reconcile、MCP 边界测试强化。
 - M2：Streamlit Dashboard、Rerank provider、Ragas/DeepEval optional evaluator、Image Caption 策略。
-- M3：多格式摄取、Agentic RAG、云端部署、权限控制、多租户和并发能力。
+- M3：多格式摄取、Agentic RAG（其中可控步数 Agentic Multi-hop 检索与句级核验已在阶段 I 专项交付）、云端部署、权限控制、多租户和并发能力。
 
 ## 14. 阶段 G 最终一致性验收
 
@@ -292,3 +298,12 @@ powershell -ExecutionPolicy Bypass -File scripts/verify.ps1
 - [x] 复现设置 `HF_HUB_OFFLINE=1`、`TRANSFORMERS_OFFLINE=1`，运行 `evaluate_finance_rerankers.py evaluate --candidate-selection-profile finance_period --candidate-pool 15 --rank-constant 60 --top-k 3`；完整输入/模型/验收命令见 [财务校准记录](FINANCE_RERANKER_CALIBRATION.md#2026-09-06-财务期间候选选择m2)。未下载模型、未调用外部 API 或写 Qdrant。
 - [x] Python 3.11.7 下完整 `scripts/verify.ps1` 通过 Ruff check/format（178 files）、560 tests、sdist/wheel build 和 4 E2E。
 - [ ] 财务/表格 reranker 联合上线仍未通过；下一任务扩充语义负例并比较财务/表格模型。20 条校准用例（10 正例）和来源年份信号不能证明通用回答正确性。
+
+## 18. 2026-12-27 阶段 I 专项：Agentic Multi-hop、句级引证核验与帕累托 A/B 对比
+
+- [x] 后端新增零强依赖的 `AgenticRetrievalOrchestrator`（可控步数 2~4 步、离线确定性 + 可选 LLM 双模式子查询拆解、防代词误拆、置信度排序均衡多跳融合、相邻分块 `get_chunk_context` 扩窗与 `no-answer` 门控保护）。
+- [x] 后端新增 `claim_verifier`：支持离线确定性抽取式证据摘要（`answer_source=extractive`）与句级引证核验（`supported/weak/unsupported`、数值/技术实体幻觉惩罚与精确 `evidence_snippet` 抽取），同时兼容外部 LLM 真实回答核验。
+- [x] SSE `/api/query/stream` 在保持既有 `mode=standard, verify_claims=false` 契约零变更的前提下，支持 `mode=agentic`、`max_steps`、`verify_claims=true` 并流式下发 `agent_step` 与 `verification` 帧；`/api/evaluation/run` 支持内存级 `retrieval_mode=standard|agentic` 与 `agentic_max_steps` 切换并输出 `claim_grounded_rate`。
+- [x] 前端新增 `AgentTimelineCard.vue` 与 `ClaimVerifiedAnswer.vue`，接入 `WorkspaceView.vue` 单跳/多跳切换与三端 PDF 跳页标黄联动，扩展 `EvaluationView.vue` / `EvalTradeoffChart.vue` / `evalHistory.ts` / `evalReport.ts` 以支持多跳帕累托对比与 Markdown 导出。
+- [x] 新增 14 题跨文档/跨页多跳基准 `data/golden/cn_multihop_benchmark.jsonl`；实测跨文档集上 `Agentic（关精排）` 仅增耗时 `0.29 s`（`1.79s → 2.08s`）即令来源覆盖 `+12.5%`（`83.3% → 95.8%`），`Agentic（开精排）` 令跨文档页码命中达 `100.0%`，67 题中文集上页码命中 `88.5% → 91.8%`、证据覆盖 `61.7% → 66.8%` 且 MRR 零退化。
+- [x] 全仓验证通过：`powershell -ExecutionPolicy Bypass -File scripts/verify.ps1`（Ruff 192 files、**610 passed**、sdist/wheel build、4 E2E 全绿，exit 0）与前端 `vue-tsc` + **13 套件 / 59 项 Vitest** + `vite build` 全部通过。

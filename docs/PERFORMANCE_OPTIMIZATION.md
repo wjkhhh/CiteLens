@@ -83,3 +83,5 @@
 - **前端校验**：`npm --prefix frontend run typecheck`（0 错误）、`npm --prefix frontend test`（**12 个测试套件 / 55 项 Vitest 全通过**，含新增 `workbenchStore.spec.ts`）、`npm --prefix frontend run build` 通过。
 - **后端全量验收**：`powershell -ExecutionPolicy Bypass -File scripts/verify.ps1` 全绿（Ruff 189 文件无报错且格式一致、**598 项 pytest 全通过**、Wheel/SDist 构建成功、4 项 E2E 全通过）。
 - **浏览器实测**：全流程 6 个页面切换与分块抽屉验证 **0 console errors**、**0 HTTP 4xx/5xx errors**。
+
+> 后续状态同步（2026-12-27）：在阶段 I 新增 Agentic 多跳检索与句级引证核验后，上述全栈性能优化策略继续生效，自动化回归已扩充至 **13 个测试套件 / 59 项前端 Vitest 单测**与 **610 项后端 pytest / 4 项 E2E**。

@@ -62,6 +62,7 @@ coverage.xml
 *.py,cover
 .hypothesis/
 .pytest_cache/
+.ruff_cache/
 cover/
 uv.lock
 
@@ -109,9 +110,10 @@ celerybeat.pid
 
 # Environments
 .env
-config/*.local.yaml
-config/vision-golden.local.jsonl
-config/vision-prompt.local.txt
+.env.*
+!.env.*.example
+.deepeval/
+config/*.local.*
 .venv
 env/
 venv/
@@ -139,3 +141,13 @@ cython_debug/
 
 # PyCharm
 .idea/
+
+# Local logs, frontend caches, OS files, and key material
+*.log
+frontend/coverage/
+frontend/.vite/
+*.tsbuildinfo
+Thumbs.db
+Desktop.ini
+*.pem
+*.key
